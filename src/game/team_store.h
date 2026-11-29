@@ -73,6 +73,7 @@ namespace blitz::teamdata {
         // Slot order: slot i holds franchise order[i] (Advanced's menu order). Teams keep their data.
         void reorder(const std::vector<std::string>& order);
         Team* find(const std::string& franchise);
+        Team* at(size_t slot) { return slot < teams.size() ? &teams[slot] : nullptr; }  // a league pak's team k
         // A whole new set of teams (a league pak's, built on NFL teams): slot i holds teams[i]; clash(i, j) says
         // whether teams i and j can't both wear home jerseys.
         void replace(std::vector<Team> t, const std::vector<std::vector<bool>>& clash);

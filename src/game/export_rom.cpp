@@ -71,6 +71,7 @@ namespace blitz {
         int play_clock = 0;
         int first_down = 30, touchback = 20, two_point = 90;
         bool pat_miss = false, one_ot = false;
+        std::string league_left_out;
     };
     ExportRules export_rules();
     int export_venue(const std::string& abbr);
@@ -199,6 +200,7 @@ namespace {
             if (e.one_ot && r.swap(A(0x8030211C), 0x24020006, 0x24020004)) any = true;
             if (any) done.push_back("Realism rules");
         }
+        if (!e.league_left_out.empty()) done.push_back("(" + e.league_left_out + " left out: app only)");
         bool codes = opt("export_codes") && (!e.flags.empty() || !e.flags_play.empty());
         bool home = opt("export_home") && e.home_field;
         if (codes || home) {

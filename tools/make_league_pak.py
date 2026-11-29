@@ -60,6 +60,32 @@ def load_league(name):
     return cfg
 
 
+def cpu_skill_key(ct):
+    """The league config's optional per-team "cpu_skill" (3..11: the hidden CPU strength at team +0x0C that drives catches,
+    interceptions and field goals; without it the team takes its NFL base team's) as the pack.json key the app reads."""
+    if "cpu_skill" not in ct:
+        return {}
+    v = ct["cpu_skill"]
+    if not isinstance(v, int) or isinstance(v, bool) or not 3 <= v <= 11:
+        raise SystemExit(f"{ct['id']}: cpu_skill {v!r} isn't a whole number 3..11")
+    return {"cpu_skill": v}
+
+
+def import_skill(a):
+    """--skill: the config's cpu_skill per team into an existing pack.json, in place; every other key stays as it was."""
+    path = Path(a.out) / "pack.json"
+    pack = json.loads(path.read_text())
+    want = {ct["id"]: cpu_skill_key(ct) for ct in a.cfg["teams"]}
+    have = {t["id"] for t in pack["teams"]}
+    if have != set(want):
+        raise SystemExit(f"{path}: teams {sorted(have)} don't match the config's {sorted(want)}")
+    for t in pack["teams"]:
+        t.pop("cpu_skill", None)
+        t.update(want[t["id"]])
+    path.write_text(json.dumps(pack, indent=1, ensure_ascii=False) + "\n")
+    print(f"{path}: cpu_skill " + " ".join(f"{t['id']}={t.get('cpu_skill', '-')}" for t in pack["teams"]))
+
+
 def team_ratings(t):
     r = t.get("ratings", [])
     return dict(zip(RATING_NAMES, r)) if isinstance(r, list) else {k: r[k] for k in RATING_NAMES if k in r}
@@ -286,12 +312,57 @@ def helmet_shell(info):
     return Image.new("RGBA", (w, h), c)
 
 
+# A league's own rules (pack.json "league": {"rules"}; src/game/content_pack_tp.cpp parse_league_rules, league_rules.h):
+# each key optional, each value one Settings → Rules → Realism can show. App builds before 1.0.7 refuse a league with
+# "rules": post such a pak for newer builds only (make pak-league NEWER=1 MIN_BUILD=<the 1.0.7 build>; docs/RELEASE.md).
+RULES_KEYS = {"name": str, "downs": (3, 4), "first_down": (30, 20, 10), "two_point_from": (10, 3, 2),
+              "touchback": (20, 25, 35), "single": ("off", "2026", "classic"), "single_spot": range(20, 46),
+              "interception_touchback": range(20, 46), "pat_miss": bool}
+
+
+def league_rules(cfg):
+    """The league config's "rules", checked as the app checks them (or None)."""
+    r = cfg.get("rules")
+    if r is None:
+        return None
+    if not isinstance(r, dict):
+        raise SystemExit("rules: must be an object")
+    for k, v in r.items():
+        want = RULES_KEYS.get(k)
+        if want is None:
+            raise SystemExit(f"rules: unknown key {k!r} (one of {', '.join(RULES_KEYS)})")
+        if want is str:
+            ok = isinstance(v, str) and 1 <= len(v) <= 20
+        elif want is bool:
+            ok = isinstance(v, bool)
+        else:
+            ok = not isinstance(v, bool) and v in want
+        if not ok:
+            raise SystemExit(f"rules: {k} = {v!r} isn't allowed")
+    return r
+
+
+def import_rules(a):
+    """--rules: the config's "rules" into --out's existing pack.json (none: taken out), in place; nothing else changes."""
+    path = Path(a.out) / "pack.json"
+    pack = json.loads(path.read_text())
+    r = league_rules(a.cfg)
+    pack["league"].pop("rules", None)
+    if r is not None:
+        pack["league"]["rules"] = r
+    path.write_text(json.dumps(pack, indent=1, ensure_ascii=False) + "\n")
+    print(f"{path}: rules {json.dumps(r) if r else 'none'}")
+
+
 def pack_header(cfg):
-    """pack.json without its teams, from the league config (the game reads league name, modes, ladder, ladder_done)."""
+    """pack.json without its teams, from the league config (the game reads league name, modes, ladder, ladder_done,
+    rules)."""
     league = {"name": cfg["name"], "modes": cfg.get("modes", ["arcade"])}
     for k in ("ladder", "ladder_done"):
         if k in cfg:
             league[k] = cfg[k]
+    if league_rules(cfg) is not None:
+        league["rules"] = cfg["rules"]
     return {"format": "blitz-pack/2", "id": cfg["id"], "title": cfg["title"], "version": cfg["version"],
             "requires_rom": "blitz2000-teamplus", "league": league}
 
@@ -328,8 +399,18 @@ def main(argv=None):
                     "right_arm_assets.json): each set's right sleeve gets its own texture (tools/uv_override.py --sleeves)")
     ap.add_argument("--cart", help="a cart-only texture manifest (JSON, or its folder: {\"sets\": [{team_id, set_id, file, "
                     "sha256}]}): each set's \"cart_files\", what Export ROM puts on the cart instead of the set's own part")
+    ap.add_argument("--skill", action="store_true", help="stamp the league config's per-team \"cpu_skill\" into --out's "
+                    "pack.json (an already built pack: changes nothing else)")
+    ap.add_argument("--rules", action="store_true", help="stamp the league config's \"rules\" into --out's pack.json "
+                    "(an already built pack: changes nothing else)")
     a = ap.parse_args(argv)
     a.cfg = load_league(a.league)
+    if a.rules:
+        a.out = a.out or str(ROOT / a.cfg["out"])
+        return import_rules(a)
+    if a.skill:
+        a.out = a.out or str(ROOT / a.cfg["out"])
+        return import_skill(a)
     if a.cart:
         a.out = a.out or str(ROOT / a.cfg["out"])
         return import_cart(a)
@@ -392,6 +473,7 @@ def main(argv=None):
             "id": tid, "base": base, "city": city, "nickname": nick, "select": select, "abbr": abbr,
             "vs_helmet_right": f"{tid.lower()}_vsr.wms",
             "ratings": team_ratings(ct),
+            **cpu_skill_key(ct),
             "players": players(t, rng),
         })
     for name, (tid, data) in sorted(written.items()):
@@ -814,6 +896,7 @@ def import_handoff(a):
             raise SystemExit(f"{tid}: the art was made on {ta['base']}, the league config says {base}")
         bf = base_files(rom, ents, base)
         team = {"id": tid, "base": base, "city": ct["city"], "nickname": ct["nickname"], "select": ct["select"], "abbr": ct["abbr"]}
+        team.update(cpu_skill_key(ct))
 
         # 2D roles: each file at its own scale (team_art.json file_specs), to the base team's slot.
         specs = ta.get("file_specs", {})

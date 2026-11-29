@@ -23,6 +23,7 @@ namespace blitz {
     void art_install_extras(uint8_t* rdram);
     bool advanced_mode();  // adv_mode.cpp
     bool original_game();  // adv_mode.cpp: Original 1999
+    void league_rules_sync();  // house_rules.cpp
 #endif
 
     // libultra's osViModeTable as linked into Blitz's boot data (0x50 bytes per mode).
@@ -49,6 +50,7 @@ namespace blitz {
         // New game files, in the order Export ROM keeps them (each kind of cart keeps the files up to its mark):
 #if BLITZ_MODERN
         if (!original) league_register_files();  // a league pak's images under new names (files/added)
+        league_rules_sync();  // house_rules.cpp: Realism holds the league's rules, or the player's own again
 #endif
         fs_mark(0);
         if (!original) {

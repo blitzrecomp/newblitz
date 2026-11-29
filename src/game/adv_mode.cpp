@@ -24,6 +24,7 @@ namespace blitz {
     const SeasonData* pack_season();  // content_pack_tp.cpp: the active pack's season, else the built-in one
     bool season_content();  // content_dirs.cpp: the 2026 Season is here (bundled or the pak)
     bool league_selected();  // season_settings.cpp: League is a league pack, not NFL 2026
+    void league_lineups_row(bool others_hidden);  // season_settings.cpp: a league pak's Lineups row (shown with a current lineup)
     void season_option_changed(const char* id, recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant prev,
                                recomp::config::OptionChangeContext ctx);
 }
@@ -120,6 +121,7 @@ namespace blitz {
         season.update_option_hidden("league", o);
         season.update_option_hidden("rosters", o || league);
         for (const char* id : {"lineups", "roster_room"}) season.update_option_hidden(id, o || none || league);
+        blitz::league_lineups_row(o || none || !league);  // a league pak with a current lineup has its own Lineups row
         season.update_option_hidden("season_mode", o || none);
         // Content updates (rosters, uniforms and the posted paks, 1.0.6) mean something in either game: the paks come
         // either way, so the switch for them is always there.

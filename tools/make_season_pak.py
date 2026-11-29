@@ -197,6 +197,13 @@ def check(data, want_id=None):
             pack = json.loads(body)
             if pack.get("format") != "blitz-pack/2" or pack.get("id") != parts[1]:
                 raise ValueError(f"the roster pack {parts[1]} can't be read")
+    for n, body in contents.items():  # a league's current lineup (packs/<id>/lineups/current.json, tools/league_roster.py --current)
+        parts = n.split("/")
+        if parts[0] == "packs" and len(parts) == 4 and parts[2] == "lineups" and parts[3] == "current.json":
+            cur, pack = json.loads(body), json.loads(contents.get(f"packs/{parts[1]}/pack.json", b"{}"))
+            ids = {t.get("id") for t in pack.get("teams", [])}
+            if cur.get("format") != "blitz-lineup/1" or not isinstance(cur.get("teams"), dict) or not (set(cur["teams"]) <= ids):
+                raise ValueError(f"{n} isn't a current lineup for {parts[1]}'s teams")
     if pak_id == PAK_ID and "packs/blitz2026/pack.json" not in contents:
         raise ValueError("the roster pack can't be read")
     return manifest
@@ -300,7 +307,24 @@ def build_other(args):
     with open(os.path.join(args.out, name), "wb") as f:
         f.write(data)
     cat_path = os.path.join(args.out, "catalog.json")
-    cat = merge_catalog(cat_path, args.id, entry)
+    if args.newer:
+        # Into the entry's "newer" list (src/game/season_pak.cpp catalog_entries): builds from min_build on take this one,
+        # older builds keep the entry's own (a pak with keys they'd refuse, such as a league's "rules").
+        try:
+            with open(cat_path) as f:
+                cat = json.load(f)
+        except (OSError, ValueError):
+            raise SystemExit(f"--newer: no {cat_path} with an entry for {args.id} to add to")
+        base = cat.get("paks", {}).get(args.id)
+        if not isinstance(base, dict):
+            raise SystemExit(f"--newer: {cat_path} has no entry for {args.id} (post the one older builds get first)")
+        if entry["min_build"] <= base.get("min_build", 0):
+            raise SystemExit(f"--newer: min_build {entry['min_build']} must be above the entry's own ({base.get('min_build', 0)})")
+        entry.pop("kind", None)
+        base["newer"] = [n for n in base.get("newer", []) if n.get("min_build") != entry["min_build"]] + [entry]
+        base["newer"].sort(key=lambda n: n.get("min_build", 0))
+    else:
+        cat = merge_catalog(cat_path, args.id, entry)
     with open(cat_path, "w") as f:
         json.dump(cat, f, indent=1)
         f.write("\n")
@@ -335,6 +359,8 @@ def main():
     o.add_argument("--min-build", type=int, default=OTHER_MIN_BUILD)
     o.add_argument("--auto", choices=["on", "off"], default="on",
                    help="off: offered in Add-Ons (Get, Check) but never downloaded by itself")
+    o.add_argument("--newer", action="store_true",
+                   help="add it to the catalog entry's \"newer\" list (builds from --min-build on), keeping the entry older builds get")
     o.add_argument("--out", default="build/paks")
     args = ap.parse_args()
 

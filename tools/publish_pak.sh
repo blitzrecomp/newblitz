@@ -22,7 +22,10 @@ cat=build/paks/catalog.json
 [ -f "$cat" ] || { echo "no $cat (make pak-2026, make pak-league)"; exit 2; }
 # id and file of each entry, one a line.
 entries="$(python3 -c 'import json,sys
-for k, v in json.load(open(sys.argv[1]))["paks"].items(): print(k, v["file"])' "$cat")"
+for k, v in json.load(open(sys.argv[1]))["paks"].items():
+    print(k, v["file"])
+    for n in v.get("newer", []): print(k, n["file"])  # versions for newer builds (season_pak.cpp catalog_entries)
+' "$cat")"
 if [ "$only_catalog" = 0 ]; then
     echo "$entries" | while read -r id file; do
         [ -n "$file" ] || continue

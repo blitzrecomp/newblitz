@@ -20,7 +20,8 @@
 //    and never at the end of a half.
 //  - Two-point tries by the clock: before the 4th quarter the CPU kicks; from the 4th on it follows the
 //    usual chart (go for two when behind by 2, 5, 9, 10, 12 or 16, or ahead by 1, 5 or 12).
-// Yards to go are measured to the first-down marker, so they hold for any first-down distance.
+// Yards to go are measured to the first-down marker, so they hold for any first-down distance. "4th down" is the last
+// down: the 3rd with a league's 3 downs (house_rules.cpp; the game's own 4th-down tests see it as the 4th too).
 //
 // Rolls use the game's own random seed (read, never advanced), so a game plays the same on Redo Play.
 #include <cstdint>
@@ -29,6 +30,10 @@
 
 #include "recomp.h"
 #include "recompui/config.h"
+
+namespace blitz {
+    int rules_last_down();  // house_rules.cpp: 4, or 3 with a league's 3 downs
+}
 
 namespace {
     constexpr const char* tab = "rules";
@@ -120,7 +125,7 @@ namespace blitz {
         c.add_bool_option("smart_calls", "Smarter Play Calling",
                           "The CPU calls its plays more like a coach. It kicks the field goal with 13 seconds or less "
                           "left in a half when one is in range (in the 4th quarter when the kick ties or takes the "
-                          "lead). It doesn't try field goals longer than 55 yards: it goes for it on 4th and short, "
+                          "lead). It doesn't try field goals longer than 55 yards: it goes for it on the last down and short, "
                           "or punts. It fakes punts and field goals far less often. It goes for two only from the "
                           "4th quarter on, by the usual chart. Off: the CPU calls plays as the game shipped.",
                           false);
@@ -146,7 +151,7 @@ extern "C" {
         }
         else if (call == 1 && !s.in_range()) {
             if (s.end_of_half() && s.seconds < last_play) call = 3;  // a deep throw beats a hopeless kick
-            else if (s.down == 4) call = s.togo <= 5 ? 2 : 0;
+            else if (s.down == blitz::rules_last_down()) call = s.togo <= 5 ? 2 : 0;  // 3rd with a league's 3 downs
             else call = 2;
         }
         if (call != was) {

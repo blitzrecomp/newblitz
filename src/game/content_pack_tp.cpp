@@ -36,6 +36,7 @@
 #include "rosters_live.h"
 #include "team_store.h"
 #include "league_sets.h"
+#include "league_rules.h"
 #include "uv_overrides.h"
 #include "blitz_soft_reset.h"
 namespace blitz {
@@ -53,6 +54,7 @@ namespace blitz {
     std::string rosters_pack_id();              // season_settings.cpp: League's pack id ("" the NFL)
     bool league_selected();                     // season_settings.cpp
     std::string league_id();                    // season_settings.cpp
+    bool league_lineup_current();               // season_settings.cpp: League Lineups says Current (not 2026 opening day)
     std::string league_title(const std::string& id);  // season_settings.cpp: "CFL 2026", NFL 2026 for ""
     void league_menu_notice(const std::string& title, const std::string& modes);  // season_settings.cpp
     void league_notice(const std::string& header, const std::string& msg);       // season_settings.cpp: our modal
@@ -149,6 +151,15 @@ namespace {
         std::vector<std::string> ladder_done;          // the 4 picks once every team is beaten
         std::vector<LeagueTeam> teams;
         std::vector<std::pair<std::string, std::string>> cart_files;  // Export ROM: (a set's own part file, the cart's)
+        // The "current" lineup (packs/<id>/lineups/current.json, a file 1.0.6 never reads): per team id, its players and
+        // optional ratings, laid over the opening roster by Settings -> Teams -> League Lineups (lineup_overlay).
+        struct CurrentTeam {
+            std::array<std::optional<int>, 5> ratings{};
+            std::vector<PlayerEdit> players;
+        };
+        std::map<std::string, CurrentTeam> current;
+        std::string current_label;  // "Nov 28": the date (or text) the button shows
+        std::optional<blitz::LeagueRules> rules;      // "rules": the league's own (league_rules.h), app only
     };
     struct Pack {
         std::string id, title, version;
@@ -453,9 +464,48 @@ namespace {
 
     // "league": {"name", "modes": ["arcade", "tournament"?, "play_editor"?], "ladder"?: tiers of team ids,
     // "ladder_done"?: 4 ids}, with "teams" as the complete list of the league's teams (2-31).
+    // "rules": {"name"?, "downs"? 3|4, "first_down"? 30|20|10, "two_point_from"? 10|3|2, "touchback"? 20|25|35,
+    // "single"? "off"|"2026"|"classic", "single_spot"? 20-45, "interception_touchback"? 20-45, "pat_miss"? bool}
+    // (league_rules.h). Only values Settings → Rules → Realism can show, so the player can change each one afterwards.
+    blitz::LeagueRules parse_league_rules(const json& r) {
+        blitz::LeagueRules out;
+        const std::string where = "league rules";
+        only_keys(r, {"name", "downs", "first_down", "two_point_from", "touchback", "single", "single_spot", "interception_touchback", "pat_miss"}, where);
+        if (r.contains("name")) out.name = text(r, "name", 20, false, where);
+        auto one_of = [&](const char* key, std::initializer_list<int> ok) {
+            int v = integer(r, key, -1000, 1000, where);
+            if (std::find(ok.begin(), ok.end(), v) == ok.end()) {
+                std::string list;
+                for (int o : ok) list += (list.empty() ? "" : ", ") + std::to_string(o);
+                fail(where + ": \"" + key + "\" must be one of " + list + " (got " + std::to_string(v) + ")");
+            }
+            return v;
+        };
+        if (r.contains("downs")) out.downs = one_of("downs", {3, 4});
+        if (r.contains("first_down")) out.first_down = one_of("first_down", {30, 20, 10});
+        if (r.contains("two_point_from")) out.two_point = 100 - one_of("two_point_from", {10, 3, 2});
+        if (r.contains("touchback")) out.touchback = one_of("touchback", {20, 25, 35});
+        if (r.contains("single")) {
+            std::string v = r["single"].is_string() ? r["single"].get<std::string>() : "";
+            if (v == "off") out.single = 0;
+            else if (v == "2026") out.single = 1;
+            else if (v == "classic") out.single = 2;
+            else fail(where + ": \"single\" is \"off\", \"2026\" or \"classic\" (got " + r["single"].dump() + ")");
+        }
+        if (r.contains("single_spot")) out.single_spot = integer(r, "single_spot", 20, 45, where);
+        if (r.contains("interception_touchback")) out.interception_touchback = integer(r, "interception_touchback", 20, 45, where);
+        if (r.contains("pat_miss")) {
+            if (!r["pat_miss"].is_boolean()) fail(where + ": \"pat_miss\" must be true or false");
+            out.pat_miss = r["pat_miss"].get<bool>();
+        }
+        out.fingerprint = r.dump();
+        return out;
+    }
+
     League parse_league(const json& l, const json& teams) {
         League out;
-        only_keys(l, {"name", "modes", "ladder", "ladder_done"}, "league");
+        only_keys(l, {"name", "modes", "ladder", "ladder_done", "rules"}, "league");
+        if (l.contains("rules")) out.rules = parse_league_rules(l["rules"]);
         out.name = text(l, "name", 15, false, "league");
         if (l.contains("modes")) {
             if (!l["modes"].is_array()) fail("league: \"modes\" must be a list");
@@ -657,6 +707,48 @@ namespace {
         return out;
     }
 
+    // "2026-11-28" -> "Nov 28"; anything else is shown as written.
+    std::string lineup_date(const std::string& iso) {
+        static const char* months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        int y = 0, m = 0, d = 0;
+        if (std::sscanf(iso.c_str(), "%d-%d-%d", &y, &m, &d) == 3 && m >= 1 && m <= 12 && d >= 1 && d <= 31)
+            return std::string(months[m - 1]) + " " + std::to_string(d);
+        return iso;
+    }
+
+    // A league pak's current lineup (packs/<id>/lineups/current.json, built by tools/league_roster.py --current):
+    //   {"format": "blitz-lineup/1", "as_of": "2026-11-28", "as_of_text"?: "end of season",
+    //    "teams": {"<team id>": {"ratings"?: {...}, "players": [...]}}}
+    // Teams it leaves out keep their opening roster. A team's players are the whole list (slot 3 named), as in pack.json.
+    // Kept apart from pack.json on purpose: 1.0.6 rejects unknown pack.json keys but never opens this file.
+    void parse_lineup(const json& root, League& lg) {
+        if (!root.is_object()) fail("lineups/current.json isn't an object");
+        only_keys(root, {"format", "as_of", "as_of_text", "teams"}, "current lineup");
+        if (root.value("format", "") != "blitz-lineup/1") fail("current lineup: \"format\" must be \"blitz-lineup/1\"");
+        std::string text_label = root.value("as_of_text", "");
+        std::string as_of = root.value("as_of", "");
+        if (as_of.empty() && text_label.empty()) fail("current lineup: \"as_of\" (a date) is missing");
+        lg.current_label = text_label.empty() ? "as of " + lineup_date(as_of) : text_label;
+        if (!root.contains("teams") || !root["teams"].is_object()) fail("current lineup: \"teams\" must be an object by team id");
+        for (const auto& [id, t] : root["teams"].items()) {
+            std::string where = "current lineup " + id;
+            if (std::none_of(lg.teams.begin(), lg.teams.end(), [&](const LeagueTeam& x) { return x.id == id; }))
+                fail(where + ": not a team of this pak");
+            only_keys(t, {"ratings", "players"}, where);
+            League::CurrentTeam ct;
+            if (t.contains("ratings")) {
+                only_keys(t["ratings"], {"passing", "rushing", "linemen", "defense", "special_teams"}, where + " ratings");
+                for (int k = 0; k < 5; k++)
+                    if (t["ratings"].contains(rating_names[k])) ct.ratings[k] = integer(t["ratings"], rating_names[k], 0, 5, where + " ratings");
+            }
+            ct.players = parse_players(t, where);
+            if (std::none_of(ct.players.begin(), ct.players.end(), [](const PlayerEdit& pe) { return pe.slot == 3 && pe.last; }))
+                fail(where + ": name at least the quarterback (slot 3)");
+            lg.current[id] = std::move(ct);
+        }
+        if (lg.current.empty()) fail("current lineup: no teams");
+    }
+
     Pack parse(const json& root) {
         Pack pack;
         only_keys(root, {"format", "id", "title", "version", "requires_rom", "order", "teams", "season", "league", "uv_overrides"}, "pack");
@@ -845,6 +937,7 @@ namespace {
     std::filesystem::path loaded_file;
 
     // Parses `file` into `active`; throws PackError / json::exception, leaving `active` and `loaded_file` untouched.
+    std::string lineup_problem;
     void load_pack_file(const std::filesystem::path& file) {
         std::ifstream in{file};
         if (!in) {
@@ -868,6 +961,27 @@ namespace {
             for (blitz::UvEntry& e : parsed->uv->entries) {
                 read(e.texture_file, e.texture);
                 for (blitz::UvCapTexture& c : e.caps) read(c.file, c.texture);
+            }
+        }
+        // A league pak's current lineup, beside pack.json. One that doesn't read is left out (the opening roster plays), with a
+        // notice: it never stops the pak.
+        if (parsed->league) {
+            std::filesystem::path cur = file.parent_path() / "lineups" / "current.json";
+            if (blitz::file_exists(cur)) {
+                try {
+                    std::ifstream cin_{cur};
+                    parse_lineup(json::parse(cin_), *parsed->league);
+                }
+                catch (const PackError& e) { lineup_problem = e.msg; }
+                catch (const json::exception& e) { lineup_problem = e.what(); }
+                if (!lineup_problem.empty()) {
+                    parsed->league->current.clear();
+                    parsed->league->current_label.clear();
+                    fprintf(stderr, "[pack] current lineup not used: %s\n", lineup_problem.c_str());
+                    blitz::league_notice("League Pak", blitz::league_title(blitz::league_id()) + "'s current lineup couldn't be read: " +
+                                                           lineup_problem + ". Playing the opening-day lineup.");
+                    lineup_problem.clear();
+                }
             }
         }
         active = std::move(parsed);
@@ -990,6 +1104,21 @@ namespace {
 
     void wr32(uint8_t* rdram, uint32_t a, uint32_t v) { MEM_W(0, guest(a)) = (int32_t)v; }
 
+    // A league team's players: the base team's go (unnamed slots are blank, and no NFL name calls), then the list's.
+    void set_league_players(blitz::teamdata::Team& lt, const std::vector<PlayerEdit>& players) {
+        for (int slot = 0; slot < (int)players_per_team; slot++) {
+            if (slot < 15) lt.set_last(slot, "");
+            lt.clear_call(slot);
+        }
+        for (const PlayerEdit& pe : players) {
+            if (pe.last) lt.set_last(pe.slot, *pe.last);
+            if (pe.number) lt.set_number(pe.slot, *pe.number);
+            if (pe.size) lt.set_scale(pe.slot, *pe.size);
+            if (pe.skin) lt.set_skin(pe.slot, *pe.skin);
+            if (pe.heavy) lt.set_heavy(pe.slot, *pe.heavy);
+        }
+    }
+
     // A league pak's teams, each built on its base franchise's record in `st` (the NFL teams as loaded): the records
     // and their clash matrix. Both engines (team+ blocks, the original game's tables) take them as they are.
     std::pair<std::vector<blitz::teamdata::Team>, std::vector<std::vector<bool>>> build_league(uint8_t* rdram, const League& lg,
@@ -1040,18 +1169,7 @@ namespace {
                 int32_t idx = blitz::fs_file_index(*t.vs_helmet_right);
                 if (idx >= 0 && (uint32_t)idx < blitz::fs_ram_count(rdram)) lt.set_vs_helmet_right((uint16_t)(idx + 1));
             }
-            // The base team's players go: unnamed slots are blank, and no NFL name calls.
-            for (int slot = 0; slot < (int)players_per_team; slot++) {
-                if (slot < 15) lt.set_last(slot, "");
-                lt.clear_call(slot);
-            }
-            for (const PlayerEdit& pe : t.players) {
-                if (pe.last) lt.set_last(pe.slot, *pe.last);
-                if (pe.number) lt.set_number(pe.slot, *pe.number);
-                if (pe.size) lt.set_scale(pe.slot, *pe.size);
-                if (pe.skin) lt.set_skin(pe.slot, *pe.skin);
-                if (pe.heavy) lt.set_heavy(pe.slot, *pe.heavy);
-            }
+            set_league_players(lt, t.players);
         }
         // Uniform clashes: the same home jersey always clashes; otherwise as the owners' NFL teams do,
         // plus any the pak lists.
@@ -1275,6 +1393,11 @@ namespace blitz {
         return active && active->league;
     }
 
+    const LeagueRules* league_rules() {
+        if (!league_active() || !active->league->rules) return nullptr;
+        return &*active->league->rules;
+    }
+
     // A league team's uniform sets (team: its index in the store, which is the pak's order), numbered as the Uniform
     // Picker counts them: 0 home, 1 away, 2 + k its k-th alternate ("uniform_sets" entries other than home and away).
     namespace {
@@ -1331,6 +1454,22 @@ namespace blitz {
             for (const LeagueTeam::Set& s : t.sets)
                 if (!s.clashes.empty()) return true;
         return false;
+    }
+
+    // League Lineups (season_settings.cpp): the label of a pak's current lineup ("as of Nov 28") from its file, or "" when
+    // there is none (or it can't be read: the pak plays its opening roster and the game says so at launch).
+    std::string league_current_label(const std::filesystem::path& pack_dir) {
+        try {
+            std::ifstream in{pack_dir / "lineups" / "current.json"};
+            if (!in) return {};
+            json j = json::parse(in);
+            if (!j.is_object() || j.value("format", "") != "blitz-lineup/1") return {};
+            std::string text = j.value("as_of_text", "");
+            if (!text.empty()) return text;
+            std::string d = j.value("as_of", "");
+            return d.empty() ? std::string{} : "as of " + lineup_date(d);
+        }
+        catch (...) { return {}; }
     }
 
     // The active league pak's per-set texture coordinates (uv_overrides.cpp), or nullptr.
@@ -1497,7 +1636,46 @@ namespace {
         }
     }
 
+    // A league pak's lineup: the opening roster (pack.json) or, where the pak has one and League Lineups says Current,
+    // each listed team's current players (and ratings), over the store's league teams. Laid fresh each time, so the choice
+    // flips either way; the next game (or menu load) reads it, like the NFL's Lineups. write: the running game too.
+    int league_laid = -1;  // the choice last laid on the store (0 opening, 1 current), -1 before the first
+    void league_lineup_lay(uint8_t* rdram, bool write, bool only_if_changed = false) {
+        if (!active || !active->league || active->league->current.empty()) return;
+        const League& lg = *active->league;
+        const bool current = blitz::league_lineup_current();
+        if (only_if_changed && league_laid == (int)current) return;
+        league_laid = (int)current;
+        blitz::teamdata::Store& st = blitz::teamdata::store();
+        for (size_t k = 0; k < lg.teams.size(); k++) {
+            blitz::teamdata::Team* t = st.at(k);
+            if (!t) break;
+            const LeagueTeam& lt = lg.teams[k];
+            auto it = current ? lg.current.find(lt.id) : lg.current.end();
+            const League::CurrentTeam* ct = it == lg.current.end() ? nullptr : &it->second;
+            set_league_players(*t, ct ? ct->players : lt.players);
+            for (int i = 0; i < 5; i++) {
+                const std::optional<int>& r = ct && ct->ratings[i] ? ct->ratings[i] : lt.ratings[i];
+                if (r) t->set_rating(i, *r);
+            }
+        }
+        static int logged = -1;
+        if (logged != (int)current) {
+            logged = (int)current;
+            fprintf(stderr, "[rosters] league lineup: %s\n", current ? ("All Starters, " + lg.current_label).c_str() : "2026 (opening day)");
+        }
+#if BLITZ_TEAMPLUS
+        if (write && rdram) st.write(rdram);  // a rating isn't a player record: the whole block
+#else
+        if (write && rdram) st.write_players(rdram);
+#endif
+    }
+
     void lineup_overlay(uint8_t* rdram) {
+        if (active && active->league) {
+            league_lineup_lay(rdram, true);
+            return;
+        }
         if (!active || active->id != "blitz2026" || active->league || franchise_by_slot.empty()) return;
         auto lineup = blitz::lineup_now(blitz::game_lineup_week(rdram));
         static std::string logged;
@@ -1519,6 +1697,10 @@ namespace blitz {
     // Export ROM's Rosters (export_rom.cpp), in the store it exports: 0 this week's lineups, 1 full strength, 2 this
     // week's with the Roster Room crews. -1 puts the app's own back (its Lineups setting and crews), in the game too.
     void export_rosters(int mode) {
+        if (active && active->league) {  // a league pak's cart wears the League Lineups choice (the store, which the export reads)
+            league_lineup_lay(mode < 0 ? monitor_rdram() : nullptr, mode < 0);
+            return;
+        }
         if (!active || active->id != "blitz2026" || active->league || franchise_by_slot.empty()) return;
         if (mode >= 0) lay_players(blitz::lineup_for_export(mode == 1), mode == 2);
         else if (uint8_t* rdram = monitor_rdram()) lineup_overlay(rdram);
@@ -1621,6 +1803,8 @@ namespace {
 // Before team select's loads (ovl_b_func_802F8594): tables found empty are written again, not read as file 0. The
 // runtime's dummy framebuffer used to zero them on a slow renderer (patch 0011); this stays as the safety net.
 extern "C" void blitz_e32_team_select(uint8_t* rdram) {
+    // League Lineups changed since the menus loaded: laid now, so this team select shows it (not only the next game).
+    if (teams_built && blitz::league_active()) league_lineup_lay(rdram, true, true);
     if (!teams_built || MEM_W(0, (gpr)(int32_t)first_uniform_part) != 0) return;
     fprintf(stderr, "[e32] team tables were empty at team select: written again\n");
     fflush(stderr);

@@ -195,8 +195,26 @@ namespace {
     std::vector<std::pair<std::string, json>> catalog_entries(const json& catalog) {
         std::vector<std::pair<std::string, json>> out;
         if (!catalog.is_object() || !catalog.contains("paks") || !catalog["paks"].is_object()) return out;
-        for (const auto& [id, e] : catalog["paks"].items()) {
-            if (blitz::valid_pak_id(id) && e.is_object() && e.value("available", true)) out.emplace_back(id, e);
+        for (const auto& [id, e0] : catalog["paks"].items()) {
+            if (!blitz::valid_pak_id(id) || !e0.is_object() || !e0.value("available", true)) continue;
+            // "newer" (1.0.7): versions of the pak for newer builds, each with its own file, size, sha256, version and
+            // min_build. A build takes the newest one it can read; an older build (1.0.6 reads only the entry itself)
+            // keeps the entry's own, so a pak with keys an old build refuses (a league's "rules") can be posted
+            // without taking the pak away from it.
+            json e = e0;
+            if (e.contains("newer") && e["newer"].is_array()) {
+                const int build = std::atoi(BLITZ_BUILD);
+                int best = -1;
+                for (const json& n : e0["newer"]) {
+                    int mb = n.is_object() ? n.value("min_build", 0) : -1;
+                    if (n.is_object() && n.contains("file") && mb <= build && mb > best) {
+                        best = mb;
+                        for (const auto& [k, v] : n.items()) e[k] = v;
+                    }
+                }
+                e.erase("newer");
+            }
+            out.emplace_back(id, e);
         }
         std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
             if (is_season(a.first) != is_season(b.first)) return is_season(a.first);

@@ -38,6 +38,7 @@ namespace blitz {
     void post_status(const std::string& msg);                      // notices.cpp
     void post_notice(const std::string& msg);
     std::vector<recompui::config::CycleChoice> league_choices();
+    std::string league_current_label(const std::filesystem::path& pack_dir);  // content_pack_tp.cpp
     void season_option_changed(const char* id, recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant prev,
                                recomp::config::OptionChangeContext ctx);
 #endif
@@ -49,6 +50,19 @@ namespace {
     constexpr const char* opt_rosters = "rosters";
     enum class Rosters : uint32_t { Auto = 0, Blitz2026 = 1, RomOwn = 2 };
     constexpr const char* opt_league = "league";  // "" NFL 2026, else an installed pack's id
+    constexpr const char* opt_league_lineups = "league_lineups";  // a league pak's Current or 2026 (opening day) players
+    enum class LeagueLineups : uint32_t { Current = 0, Opening = 1 };
+    // The row's description; updated: what the pak's current lineup says ("as of Nov 28" -> "Updated Nov 28").
+    std::string league_lineups_text(const std::string& updated) {
+        return "Who takes the field for the league's teams."
+               "<br /><br />"
+               "<b>All Starters (Healthy)</b>: the league's latest lineups with every starter in, injured or not." +
+               std::string(updated.empty() ? "" : " Updated " + updated + ".") +
+               "<br /><br />"
+               "<b>2026 (Opening Day)</b>: the rosters the league started the season with."
+               "<br /><br />"
+               "Takes effect from the next team select or game.";
+    }
 
 #if BLITZ_MODERN
     // NFL 2026 is the League row's first choice. BRANDING: the NFL season's name in the League row
@@ -59,6 +73,7 @@ namespace {
     // (the row asks every frame it's on screen, so a pause in the asking means it was away).
     struct Pack {
         std::string id, title;
+        std::string current;  // the label of its current lineup ("as of Nov 28"), "" when the pak has none
     };
     std::mutex packs_mutex;
     std::vector<Pack> packs;
@@ -86,10 +101,22 @@ namespace {
                 try {
                     nlohmann::json j = nlohmann::json::parse(in);
                     if (j.value("format", "") != "blitz-pack/2") continue;
-                    out.push_back({id, j.value("title", id)});
+                    out.push_back({id, j.value("title", id), ""});
                 }
                 catch (...) {
                 }
+            }
+        }
+        // The current lineup comes from the pack the game loads, which is <app folder>/packs/<id> before a bundled or
+        // installed one (content_pack_tp.cpp find_pack_file), whichever of them the list above named.
+        for (Pack& p : out) {
+            std::vector<std::filesystem::path> first{recomp::get_config_path() / "packs"};
+            for (const auto& c : blitz::content_dirs_newest_first()) first.push_back(c / "packs");  // content_pack_file's order: an installed pak over a bundled pack of its id
+            for (const std::filesystem::path& root : first) {
+                std::error_code ec;
+                if (!std::filesystem::exists(root / p.id / "pack.json", ec)) continue;
+                p.current = blitz::league_current_label(root / p.id);
+                break;
             }
         }
         return out;
@@ -131,7 +158,8 @@ namespace blitz {
             "Whose league you play: <b>NFL 2026</b>, or any league pack you've added (Add-Ons), like the CFL's."
             "<br /><br />"
             "A league pack brings its own teams and plays Arcade and Tournament (Season, Advanced and the Play Editor "
-            "are the NFL's). Rosters and Lineups are the NFL's, so they hide while a league pack is chosen."
+            "are the NFL's). Rosters and Lineups are the NFL's, so they hide while a league pack is chosen; a pack with a "
+            "current lineup has a Lineups choice of its own."
             "<br /><br />"
             "Left and right look through them; <b>× chooses</b> (or tap the name). Each league keeps its own saves. "
             "<b>Takes effect the next time the game starts</b>: during a game, New Blitz asks to restart now or later.",
@@ -177,6 +205,12 @@ namespace blitz {
             blitz::season_option_changed(opt_rosters, cur, prev, ctx);
         });
         add_lineups_option(c);
+        c.add_enum_option(
+            opt_league_lineups,
+            "Lineups",
+            league_lineups_text(""),
+            {{LeagueLineups::Current, "current", "All Starters (Healthy)"}, {LeagueLineups::Opening, "opening", "2026 (Opening Day)"}},
+            LeagueLineups::Current);
         c.on_json_parse_option("lineups", [](const nlohmann::json& v) -> recomp::config::ConfigValueVariant {
             auto l = blitz::league_migrate::lineups(v.is_string() ? v.get<std::string>() : std::string{});
             if (l.changed) lineups_legacy = true;  // Built-In or a pinned week: Current now
@@ -275,6 +309,35 @@ namespace blitz {
     }
 
     std::string league_id() { return league_value(); }
+
+    // The chosen league pak's current lineup label, "" when it has none (or the NFL is chosen).
+    std::string league_current_lineup() {
+        std::string id = league_value();
+        if (id.empty()) return {};
+        std::lock_guard lock{packs_mutex};
+        packs_fresh();
+        for (const Pack& p : packs) if (p.id == id) return p.current;
+        return {};
+    }
+
+    // League Lineups says Current (the default), not 2026 (opening day). Read each game; the pak decides whether it has one.
+    bool league_lineup_current() {
+        return std::get<uint32_t>(recompui::config::get_config("season").get_option_value(opt_league_lineups)) == (uint32_t)LeagueLineups::Current;
+    }
+
+    // League Lineups' row: shown only for a league pak with a current lineup, its first choice labelled with the date.
+    // (Called from original_settings_visibility, which runs when League or the installed paks change; the UI thread.)
+    void league_lineups_row(bool others_hidden) {
+        recomp::config::Config& season = recompui::config::get_config("season");
+        std::string label = others_hidden ? std::string{} : league_current_lineup();
+        season.update_option_hidden(opt_league_lineups, label.empty());
+        if (label.empty()) return;
+        try {
+            auto& opt = const_cast<recomp::config::ConfigOption&>(season.get_option(std::string{opt_league_lineups}));
+            opt.description = league_lineups_text(label.rfind("as of ", 0) == 0 ? label.substr(6) : label);
+        }
+        catch (...) {}
+    }
     bool league_selected() { return !league_value().empty(); }
 
     // League's pack, still installed? When it's gone (removed in Add-Ons, its pak gone), League goes back to NFL 2026 and

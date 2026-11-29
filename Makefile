@@ -281,10 +281,10 @@ pak-2026:   ## build/paks/season2026.nbpak (+ its versioned name and catalog.jso
 	$(PY) tools/make_season_pak.py build --pack packs/blitz2026 --rosters build/blitz-rosters --houston build/engine32/houston \
 		--app-folder $(SEASON_APP_FOLDER) --parts "$(SEASON_PARTS)" --out build/paks
 
-pak-league:   ## build/paks/<ID>-<VERSION>.nbpak from a league's roster pack, its entry put into build/paks/catalog.json (ID= TITLE= PACK= VERSION=; SUMMARY=, PARTS="<dir>=uniforms ...", AUTO=off, MIN_BUILD=<n>)
+pak-league:   ## build/paks/<ID>-<VERSION>.nbpak from a league's roster pack, its entry put into build/paks/catalog.json (ID= TITLE= PACK= VERSION=; SUMMARY=, PARTS="<dir>=uniforms ...", AUTO=off, MIN_BUILD=<n>; NEWER=1: for builds from MIN_BUILD on, the entry kept for older ones; OUT=<dir>)
 	@test -n "$(ID)" && test -n "$(TITLE)" && test -n "$(PACK)" && test -n "$(VERSION)" || { echo "usage: make pak-league ID=pac12 TITLE=\"Blitz: Pac-12\" PACK=packs/pac12 VERSION=2026.11.27"; exit 2; }
 	$(PY) tools/make_season_pak.py pak --id "$(ID)" --title "$(TITLE)" --pack "$(PACK)" --version "$(VERSION)" \
-		$(if $(SUMMARY),--summary "$(SUMMARY)") $(foreach p,$(PARTS),--part "$(p)") $(if $(AUTO),--auto $(AUTO)) $(if $(MIN_BUILD),--min-build $(MIN_BUILD)) --out build/paks
+		$(if $(SUMMARY),--summary "$(SUMMARY)") $(foreach p,$(PARTS),--part "$(p)") $(if $(AUTO),--auto $(AUTO)) $(if $(MIN_BUILD),--min-build $(MIN_BUILD)) $(if $(NEWER),--newer) --out $(or $(OUT),build/paks)
 
 .PHONY: pak-2026 pak-league
 

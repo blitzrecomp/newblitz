@@ -15,6 +15,18 @@ skin 0-5, heavy 0/1) and stops on any break: nothing is renamed or renumbered. D
 legal (the parser doesn't check them) and kept; each is listed, and one the research file doesn't document stops the run.
 
 An existing pack.json keeps its art keys (uniform_files, uniform_sets, vs_helmet_right, clashes_with) per team.
+
+CURRENT LINEUP (2026-11-28): with --current, the same checks run over each <research>/<ID>/selected_players_current.json
+and the result goes to <pack folder>/lineups/current.json (format blitz-lineup/1, src/game/content_pack_tp.cpp parse_lineup),
+not into pack.json: a shipped 1.0.6 app rejects unknown pack.json keys but never opens that file, so a pak with it still
+plays its opening roster there. pack.json is left as it is (the opening roster stays the pak's "2026"); every team in it
+must exist there, and each current team's ratings are written only where they differ from the opening bars.
+
+  .venv/bin/python tools/league_roster.py --current --research <dir>/league_pak_research/pac12 --pack <pak>/packs/pac12/pack.json
+                                          [--as-of 2026-11-28] [--as-of-text "end of season"]
+
+--as-of defaults to the files' "snapshot" (they must all agree); --as-of-text replaces the date on the Settings button
+(the CFL's "end of season").
 """
 import argparse
 import json
@@ -88,6 +100,41 @@ def team_players(path, tid):
     return sorted(players, key=lambda p: p["slot"]), ratings, dups, d
 
 
+def current_lineup(a, research, pack_path):
+    """lineups/current.json beside pack.json from every team's selected_players_current.json."""
+    pack = json.loads(pack_path.read_text())
+    opening = {t["id"]: t for t in pack["teams"]}
+    want = set(a.teams.split(",")) if a.teams else None
+    teams, report, snaps = {}, [], set()
+    for ct in load_league(a.league)["teams"]:
+        tid = ct["id"]
+        if want and tid not in want:
+            continue
+        if tid not in opening:
+            raise SystemExit(f"{tid}: not in {pack_path} (build the opening roster first)")
+        players, ratings, dups, d = team_players(research / tid / "selected_players_current.json", tid)
+        snaps.add(str(d.get("snapshot", "")))
+        team = {"players": players}
+        changed = {k: v for k, v in ratings.items() if opening[tid].get("ratings", {}).get(k) != v}
+        if changed:
+            team["ratings"] = changed
+        teams[tid] = team
+        old = {p["slot"]: p.get("last") for p in opening[tid]["players"]}
+        swaps = [f"{p['last']} (slot {p['slot']}, was {old.get(p['slot'])})" for p in players if old.get(p["slot"]) != p.get("last")]
+        report.append(f"{tid}: {len(players)} players, {len(swaps)} changed" + (": " + "; ".join(swaps) if swaps else "")
+                      + (f", ratings {changed}" if changed else "") + f", snapshot {d.get('snapshot')}")
+    snaps.discard("")
+    as_of = a.as_of or (snaps.pop() if len(snaps) == 1 else "")
+    if not as_of and not a.as_of_text:
+        raise SystemExit(f"the files' snapshots disagree or are missing ({sorted(snaps)}): pass --as-of YYYY-MM-DD")
+    out = {"format": "blitz-lineup/1", "as_of": as_of, **({"as_of_text": a.as_of_text} if a.as_of_text else {}), "teams": teams}
+    path = pack_path.parent / "lineups" / "current.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=1) + "\n")
+    print("\n".join(report))
+    print(f"{path}: {len(teams)} teams, as of {as_of}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--research", required=True, help="the league's research folder: <ID>/selected_players.json")
@@ -96,8 +143,13 @@ def main(argv=None):
     ap.add_argument("--teams", help="comma-separated ids (default: every team in the league config)")
     ap.add_argument("--modes", default="arcade,tournament")
     ap.add_argument("--version", default="2026.11.27")
+    ap.add_argument("--current", action="store_true", help="build <pack folder>/lineups/current.json from selected_players_current.json")
+    ap.add_argument("--as-of", help="with --current: the lineup's date (default: the files' snapshot)")
+    ap.add_argument("--as-of-text", help="with --current: what the Settings button says instead of the date")
     a = ap.parse_args(argv)
     research, pack_path = Path(a.research), Path(a.pack)
+    if a.current:
+        return current_lineup(a, research, pack_path)
     want = set(a.teams.split(",")) if a.teams else None
     old = json.loads(pack_path.read_text()) if pack_path.exists() else {}
     old_teams = {t["id"]: t for t in old.get("teams", [])}

@@ -69,6 +69,7 @@ namespace recompui {
         void set_accept_hint(const std::string &label);
         void set_restart_pending(std::function<std::string()> pending);
         void describe_header_button(const std::string &title, const std::string &text);
+        void place_option(const std::string &config_id, const std::string &option_id, const std::string &tab_id, bool first = false);
 
         recomp::config::Config &get_config(const std::string &id);
         bool has_config(const std::string &id);  // lite only

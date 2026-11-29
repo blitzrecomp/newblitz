@@ -69,6 +69,8 @@ int32_t blitz_play_clock_seconds(uint8_t* rdram, int32_t game_seconds);  // Sett
 void blitz_rules_play_ended(uint8_t* rdram);                // Rules → Realism: the play-outcome join
 int blitz_pat_missed(uint8_t* rdram);                       // Rules → Realism: Extra Points Can Miss
 int blitz_rules_end_tied_game(uint8_t* rdram, int32_t quarter);  // Rules → Realism: Overtime
+int32_t blitz_rules_last_down(uint8_t* rdram);              // Rules → Realism → Downs (league rules): 4, or 3
+int32_t blitz_down_seen(uint8_t* rdram, int32_t down);     // the down the 4th-down tests see (3rd reads as 4th with 3 downs)
 
 // Settings → General → Skip Intro Screens (src/game/config.cpp).
 int blitz_skip_intros(void);

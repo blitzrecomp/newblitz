@@ -182,6 +182,12 @@ at the same start, this one comes first and Cloud Sync's after it, one screen at
 - New, optional: `kind` (Add-Ons' label: `season`, `league`, …), `summary` (the row's line before it's installed),
   `auto` (default true; false: offered with Get, never pushed by itself), `available` (false: withdrawn, as before).
 - The season's switches (`headshots`, `live_rosters`) and the top-level `live_rosters.hub` are unchanged.
+- `newer` (1.0.7; src/game/season_pak.cpp `catalog_entries`): a list of the same pak for newer builds, each with its own
+  `version`, `file`, `size`, `sha256` and `min_build`. A build takes the newest one whose `min_build` it meets, in place
+  of the entry's own fields; 1.0.6 and older read only the entry itself. So a pak with keys an old build refuses (a
+  league's `"rules"`) goes to new builds while old ones keep the version they can read. `make pak-league ... NEWER=1
+  MIN_BUILD=<release build>` adds one (the entry must be there already); `tools/publish_pak.sh` uploads its files too.
+  The Worker checks only the entry's own `file`.
 
 ### A league pak
 
@@ -203,6 +209,36 @@ first build that reads them); set `--min-build` when they need a later one (`MIN
 first build that reads each: `uv_overrides` 968, per-cap `caps` 981, `cart_files` 994. **When posting a pak for a
 release, set `MIN_BUILD` to the release build** (docs/RELEASE.md, "Posting paks"). A league pak plays Arcade and
 Tournament only (a modes list in its pack.json, key name (unverified)); Season, Advanced and the Play Editor stay the NFL's.
+`rules` needs 1.0.7's build (see "League rules" below).
+
+**A current lineup** (2026-11-28, `src/game/content_pack_tp.cpp` parse_lineup): next to the opening roster in pack.json (the
+pak's "2026 (Opening Day)"), a league pak can carry `packs/<id>/lineups/current.json`. It is a **separate file on purpose**:
+shipped 1.0.6 checks pack.json's keys strictly and rejects unknown ones (so a `"current"` key would stop the whole pak
+loading there), but it opens only `pack.json` and `files/added/*` in a pack folder and its unpacker accepts any file
+under `packs/`. A pak with the file therefore installs and plays its opening roster on 1.0.6 unchanged, and newer builds
+add the choice. No `MIN_BUILD` bump is needed for it.
+
+```
+{"format": "blitz-lineup/1", "as_of": "2026-11-28", "as_of_text": "end of season",   // as_of_text optional (the CFL)
+ "teams": {"ORS": {"ratings": {"passing": 4},        // optional, only the bars that change
+                   "players": [ {"slot": 5, "last": "Legree", "number": 12, "skin": 4, "size": 1.0}, ... ]}}}
+```
+
+A team's `players` is the whole list in pack.json's shape (slot 3 named; the opening players go, as they do for pack.json), so
+an unchanged player is repeated. A team left out keeps its opening roster. Checked by the app (an unreadable file is
+ignored with a notice: the opening roster plays) and by `make_season_pak.py check` (the format, and teams of the pak).
+Build it from the design agent's `selected_players_current.json` files, with the opening roster's validation:
+
+```
+.venv/bin/python tools/league_roster.py --current --research <handoff>/league_pak_research/pac12 --pack $O/pack.json
+#   CFL: add --league cfl --as-of-text "end of season"; --as-of defaults to the files' snapshot
+```
+
+Settings → Teams → **Lineups** (`league_lineups`, season_settings.cpp) shows only while the chosen league's pak has the file:
+**All Starters (Healthy)** (the default; the current file, injured starters stay in; the date shows in the row's description as "Updated Nov 28") or **2026 (Opening Day)**. It takes effect from the next game or menu load, like the
+NFL's Lineups: the players are laid over the store's league teams at every ovl_b load (`league_lineup_lay`), either way
+round, so no restart. An exported league cart wears the choice (`export_rosters` lays it on the store the export reads).
+Saves and Quick Matchups keep working across the two: a lineup is team data, not saved state.
 
 **Per-set texture coordinates** (2026-11-28, `src/game/uv_overrides.cpp`): a league's pack.json may carry
 `"uv_overrides"` tables, and a set (a team's `"uv_override"` home/away, an alternate's `"uv_override"`) one of them plus
@@ -260,6 +296,27 @@ highest (22-30, the ones the game's 9-entry right-helmet list can name); the pak
 team select steps over N teams so each shows once; the main menu wraps over Arcade (and Tournament) and blanks Season
 and Play Editor; no Houston. The file is named "New Blitz <PAK ID> ...". Checked in ares with the CFL and Pac-12
 paks, never on a cartridge. Known gaps: docs/STATE.md.
+
+**League rules** (`"league": {"rules": {...}}`, 1.0.7; content_pack_tp.cpp `parse_league_rules`, src/game/league_rules.h,
+house_rules.cpp; research build/research/CFL_RULES_PLAN.md). A league's own rules, applied in the app's Arcade and
+Tournament while League Rules (Settings → Rules → Realism, on by default) is on. Every key is optional, and each value is
+one the Realism options can show, so the player can change it afterwards:
+
+```json
+"rules": {"name": "CFL Rules", "downs": 3, "first_down": 20, "two_point_from": 3, "single": "2026",
+          "single_spot": 40, "interception_touchback": 25, "pat_miss": true}
+```
+
+`downs` 3 or 4; `first_down` 30, 20 or 10; `two_point_from` 10, 3 or 2; `touchback` (a kickoff's) 20, 25 or 35;
+`single` `"off"`, `"2026"` (only the returner downed or staying in his end zone; a kick through or out of it untouched
+and a missed field goal score nothing, ball at `single_spot`) or `"classic"` (the CFL to 2025: those too);
+`single_spot` 20-45 (after a single or a no-score kick out of the end zone; after a missed field goal the better of
+it and the old line of scrimmage); `interception_touchback` 20-45; `pat_miss` true/false; `name` (1-20 characters).
+Unknown keys or values fail the pak. **Builds before 1.0.7 refuse a league with `"rules"`** (the league's keys are
+checked strictly), so post such a pak with `NEWER=1 MIN_BUILD=<the 1.0.7 build>` (above). `tools/leagues/cfl.json`
+carries the CFL's; `make_league_pak.py --league cfl --rules --out <pack folder>` stamps them into a built pack.json
+(the full importer writes them too). Export ROM leaves them out (carts play the player's own Realism). How Settings
+holds them: the player's own Realism and each league's are kept in `<app folder>/league_rules.json` (house_rules.cpp).
 
 `tools/uvo_check.py <dump> --pack $O` lists, for a dumped frame, each player's model and lists and checks every set's
 caps against the pak; `tools/dump_views.py <dump>` draws a dumped team-select player front, back, overhead and sides.

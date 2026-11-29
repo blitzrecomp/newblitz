@@ -1,6 +1,6 @@
 # State of the project after 1.0.6
 
-Internal (tools/public_exclude.txt leaves it out). Written 2026-11-28, while 1.0.6 was prepared and not yet shipped,
+Internal (tools/public_exclude.txt leaves it out). Written 2026-11-28 while 1.0.6 was prepared; 1.0.6 shipped that day (build 1014, docs/LAUNCH.md),
 as the hand-off for a quiet stretch: "this will likely be our last release for a bit". Start here, then follow the
 links. Anything marked "(unverified)" was taken from notes, not checked against the tree.
 
@@ -24,7 +24,7 @@ release), docs/HUMAN_TESTS.md (what still needs a device), docs/design/SEASON_PA
 - **1.0.5 (11-27, build 942):** Cloud Sync (6-digit pairing, encrypted saves, Worker `newblitz-saves`), Sync over
   Wi-Fi, Export/Import saves, Surface Duo and wide two-screen layouts, Settings → DS, Play Art, jersey numbers, end
   boards, per-controller buttons, Settings re-tabbed. PS5 1.0.5 is pinned but untested on a PS5.
-- **1.0.6 (prepared, not shipped):** see CHANGELOG.md's top section. Two league paks (CFL 2026, Pac-12 2026) and the
+- **1.0.6 (shipped 2026-11-28, build 1014):** see CHANGELOG.md's top section. Two league paks (CFL 2026, Pac-12 2026) and the
   redone NFL uniforms (a 2026 Season pak update that reaches every version); every posted pak loads by itself, Add-Ons
   Check, Open Folder on phones, Android picker exit; the USA v1.0 cartridge updated to v1.1 at import; freeze rescue
   between quarters; League selector (◀ ▶ look, × chooses, restart prompts); Lineups Current or All Starters; "Standard
@@ -154,8 +154,7 @@ All local or on the private repo; nothing below is merged into 1.0.6. Check with
   and run the app with `BLITZ_PAK_SERVER=http://127.0.0.1:<port>/`. `BLITZ_PAK_INSTALL=<file>` acts as Add… (the
   player's own pak), `BLITZ_TEST_METERED=1` plus `BLITZ_TEST_METERED_LIMIT=<bytes>` simulate mobile data. On
   Android, put the same `BLITZ_*=value` lines in `<app folder>/test_env.txt` (read at launch). **Remove test_env.txt
-  and stop the server afterwards**; the Duo's was pointed at a Mac on the LAN during 1.0.6 testing and may still be
-  there (unverified).
+  and stop the server afterwards** (the Duo's was removed after the 1.0.6 launch).
 - **adb over Wi-Fi:** after pairing once, a device that advertises itself (`adb mdns services`) connects by itself;
   don't also `adb connect` its address (two entries break plain commands). The Duo stops advertising after it sleeps:
   open Wireless debugging on it, read the IP:port, `adb connect <ip>:<port>` and use `-s`. A debug-signed dev APK

@@ -20,6 +20,7 @@
 #include "json/json.hpp"
 
 #include <cctype>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -30,6 +31,15 @@
 #endif
 #include "recompui/config.h"
 #include "util/file.h"
+#include <mutex>
+#include "league_rules.h"
+#if BLITZ_MODERN
+namespace blitz {
+    bool original_game();                         // adv_mode.cpp: Original 1999
+    std::string league_id();                      // season_settings.cpp: League's pack id ("" the NFL)
+    void post_status(const std::string& msg);     // notices.cpp: a toast
+}
+#endif
 
 namespace {
     constexpr uint32_t game_mode = 0x8028B998;  // 2 = Season
@@ -222,6 +232,13 @@ namespace {
         int two_point = 90;    // spot of the try after a touchdown (90 = the opponent's 10)
         bool pat_miss = false; // the free extra point misses about 6% of the time
         bool one_ot = false;   // after one overtime a tied game ends tied
+        // League Rules only (a league pak's "rules", league_rules.h; build/research/CFL_RULES_PLAN.md). Without them
+        // these stay as below and every hook that reads them changes nothing.
+        int downs = 4;          // 3: the CFL's three downs (the last down reads as the game's 4th)
+        int single = 0;         // the single (rouge): 0 none, 1 the 2026 CFL rule, 2 the CFL's rule to 2025
+        int single_spot = 40;   // the scored-upon team's spot after a single, or after a kick out of its end zone
+        int int_touchback = 20; // an interception or fumble downed in its own end zone
+        std::string league;     // "CFL Rules" when a league's rules are on, else ""
     };
     Realism realism;  // the current game's (set at the VS screen)
 
@@ -233,18 +250,32 @@ namespace {
     };
     const char* not_in_season_note = " Not in Season, like the game's own gameplay codes. Set before a game; it applies from the next one.";
     const std::vector<RealismChoice> realism_choices = {
+        // League Rules only (shown while a league pak with rules is the League): first, under the League Rules switch.
+        {"downs", "Downs",
+         "Downs to make a first down. Blitz and the NFL have 4; the CFL has 3: on 3rd down you can punt or kick a "
+         "field goal, and a 3rd down that comes up short turns the ball over. Only with a league's rules (League Rules "
+         "above); NFL 2026 always plays 4.",
+         {{"4 (Blitz)", 4}, {"3 (CFL)", 3}}},
+        {"single", "Single",
+         "The CFL's single point (the rouge) for a kick that ends in the other team's end zone; they then start at "
+         "their own 40. <b>2026 CFL</b>: only when the returner is tackled in his end zone or stays there (a kick "
+         "through or out of the end zone untouched, or a missed field goal wide of the posts, scores nothing). "
+         "<b>Classic CFL</b>: the rule to 2025, every kick that ends in or out of the end zone and every missed field "
+         "goal. Only with a league's rules (League Rules above).",
+         {{"Off (Blitz)", 0}, {"2026 CFL", 1}, {"Classic CFL", 2}}},
         {"first_down", "First Down",
          "Yards needed for a first down. Blitz uses 30; the NFL uses 10. The down and distance, the first-down "
          "line and the rules help box all follow. The No First Downs code still wins.",
          {{"30 yards (Blitz)", 30}, {"20 yards", 20}, {"10 yards", 10}}},
         {"kick_touchback", "Kickoff Touchback",
          "Where the ball goes after a kickoff touchback (the returner downed in his own end zone). Blitz uses the "
-         "20; the NFL has used the 25 and now the 35. Punts and interceptions in the end zone stay at the 20.",
+         "20; the NFL has used the 25 and now the 35. Punts and interceptions in the end zone stay at the 20. With "
+         "a league's Single on, that kickoff is a single instead.",
          {{"The 20 (Blitz)", 20}, {"The 25", 25}, {"The 35", 35}}},
         {"two_point", "Two-Point Try",
-         "Where a two-point try starts after a touchdown. Blitz uses the 10; the NFL uses the 2. The free extra "
-         "point is unchanged.",
-         {{"From the 10 (Blitz)", 90}, {"From the 2", 98}}},
+         "Where a two-point try starts after a touchdown. Blitz uses the 10; the NFL uses the 2 and the CFL the 3. "
+         "The free extra point is unchanged.",
+         {{"From the 10 (Blitz)", 90}, {"From the 2", 98}, {"From the 3 (CFL)", 97}}},
         {"overtime", "Overtime",
          "Blitz plays up to three full overtimes before a tie. <b>One, then a tie</b>: a game still tied after one "
          "overtime ends tied, as in the NFL's regular season.",
@@ -257,7 +288,183 @@ namespace {
         return ch.options[i < ch.options.size() ? i : 0].second;
     }
 
+    // ---- League Rules (a league pak's "rules", league_rules.h) ----
+    // Realism's options are the player's own while the League is NFL 2026. While a league pak with rules is the League
+    // and League Rules is on, the same options hold that league's rules instead: the first time (or when the pak's
+    // rules change, or League Rules is turned on again) they start from the pak's values on top of the player's own,
+    // and whatever the player changes afterwards is kept for that league. The player's own values come back whenever
+    // the league's rules aren't in force (NFL 2026, Original 1999, League Rules off). Both sets are kept in
+    // <app folder>/league_rules.json: {"holding": the league whose values the options hold now ("" the player's own),
+    // "own": {...}, "leagues": {id: {"rules": the pak's rules as written, "values": {...}}}}.
+    constexpr const char* league_rules_id = "league_rules";
+    constexpr const char* league_only[] = {"downs", "single"};
+    std::recursive_mutex league_mutex;
+    bool league_rules_ready = false;          // the pack is loaded (game start): the league's rules can be read
+    bool league_rules_fresh_pending = false;  // League Rules was turned on before that
+    nlohmann::json league_state;
+    bool league_state_read = false;
+
+    std::filesystem::path league_state_file() { return recompui::file::get_app_folder_path() / "league_rules.json"; }
+
+    nlohmann::json& league_file() {
+        if (!league_state_read) {
+            league_state_read = true;
+            try {
+                std::ifstream in{league_state_file()};
+                if (in) league_state = nlohmann::json::parse(in);
+            }
+            catch (...) {
+                fprintf(stderr, "[rules] league_rules.json unreadable: starting it again\n");
+            }
+            if (!league_state.is_object()) league_state = nlohmann::json::object();
+        }
+        return league_state;
+    }
+
+    void league_file_save() {
+        try {
+            std::ofstream(league_state_file()) << league_file().dump(2) << "\n";
+        }
+        catch (...) {
+        }
+    }
+
+    // Realism's options as rules.json stores them (each choice's index, Extra Points Can Miss a bool).
+    nlohmann::json realism_from_config() {
+        nlohmann::json j = nlohmann::json::object();
+        for (const RealismChoice& ch : realism_choices) j[ch.id] = std::get<uint32_t>(config().get_option_value(ch.id));
+        j[pat_miss_id] = std::get<bool>(config().get_option_value(pat_miss_id));
+        return j;
+    }
+    void realism_to_config(const nlohmann::json& j) {
+        for (const RealismChoice& ch : realism_choices) {
+            if (j.contains(ch.id) && j[ch.id].is_number_unsigned()) {
+                config().update_option_value(ch.id, std::min<uint32_t>(j[ch.id].get<uint32_t>(), (uint32_t)ch.options.size() - 1));
+            }
+        }
+        if (j.contains(pat_miss_id) && j[pat_miss_id].is_boolean()) config().update_option_value(pat_miss_id, j[pat_miss_id].get<bool>());
+    }
+    // A choice's index for a value, if it's one of its options.
+    void realism_set_value(nlohmann::json& j, const char* id, int value) {
+        for (const RealismChoice& ch : realism_choices) {
+            if (std::string(ch.id) != id) continue;
+            for (uint32_t i = 0; i < ch.options.size(); i++) {
+                if (ch.options[i].second == value) j[id] = i;
+            }
+        }
+    }
+
+#if BLITZ_MODERN
+    const blitz::LeagueRules* league_rules_now() {
+        if (!league_rules_ready || blitz::original_game()) return nullptr;  // before game start; Original 1999 has no league paks
+        return blitz::league_rules();
+    }
+#endif
+
+    bool league_rules_switch() {
+        try {
+            return std::get<bool>(config().get_option_value(league_rules_id));
+        }
+        catch (...) {
+            return false;
+        }
+    }
+
+    // The league whose rules should be in force now: its pack id, or "" (the player's own Realism).
+    std::string league_rules_target() {
+#if BLITZ_MODERN
+        if (league_rules_now() != nullptr && league_rules_switch()) return blitz::league_id();
+#endif
+        return {};
+    }
+
+    std::string league_rules_summary() {
+#if BLITZ_MODERN
+        const blitz::LeagueRules* r = league_rules_now();
+        if (r == nullptr) return {};
+        std::string out;
+        auto add = [&](const std::string& part) { out += (out.empty() ? "" : ", ") + part; };
+        if (r->downs) add(std::to_string(*r->downs) + " downs");
+        if (r->first_down) add(std::to_string(*r->first_down) + " yards for a first down");
+        if (r->single) add(*r->single == 0 ? std::string("no single") : *r->single == 1 ? std::string("the 2026 single") : std::string("the classic single"));
+        if (r->two_point) add("two-point try from the " + std::to_string(100 - *r->two_point));
+        if (r->touchback) add("kickoff touchback at the " + std::to_string(*r->touchback));
+        if (r->interception_touchback) add("interception touchback at the " + std::to_string(*r->interception_touchback));
+        if (r->pat_miss) add(*r->pat_miss ? "extra points can miss" : "free extra points");
+        return out;
+#else
+        return {};
+#endif
+    }
+
+    // League Rules' row and the league-only choices: shown only while a league pak with rules is the League.
+    void league_rules_visibility() {
+#if BLITZ_MODERN
+        const blitz::LeagueRules* r = league_rules_now();
+        bool show = r != nullptr;
+        bool held = show && league_rules_switch();
+        config().update_option_hidden(league_rules_id, !show);
+        for (const char* id : league_only) config().update_option_hidden(id, !held);
+        if (show) {
+            config().update_option_description(
+                league_rules_id,
+                "<b>" + r->name + "</b>, from the league pak: " + league_rules_summary() + ". They become the Realism "
+                "options below, and you can still change any of them (your changes are kept for this league). Turn "
+                "this off for Blitz's rules and your own Realism; turning it on again starts over from the pak's "
+                "rules. Arcade and Tournament, in this app only (an exported cart plays Blitz's rules). NFL 2026 always "
+                "plays your own Realism.");
+        }
+#endif
+    }
+
+    // Puts the right values into Realism's options (see above). fresh: the league's start from the pak's rules again.
+    void league_rules_sync(bool fresh) {
+        std::lock_guard lock{league_mutex};
+        nlohmann::json& st = league_file();
+        std::string target = league_rules_target();
+        std::string held = st.value("holding", std::string{});
+        if (target == held && !fresh) {
+            league_rules_visibility();
+            return;
+        }
+        // Keep what the options hold now with the set they belong to.
+        if (held.empty()) st["own"] = realism_from_config();
+        else st["leagues"][held]["values"] = realism_from_config();
+        if (target.empty()) {
+            if (st.contains("own")) realism_to_config(st["own"]);
+            fprintf(stderr, "[rules] league rules: your own Realism again\n");
+        }
+#if BLITZ_MODERN
+        else {
+            const blitz::LeagueRules* r = league_rules_now();
+            nlohmann::json& l = st["leagues"][target];
+            if (!fresh && l.is_object() && l.value("rules", std::string{}) == r->fingerprint && l.contains("values")) {
+                realism_to_config(l["values"]);
+                fprintf(stderr, "[rules] league rules: %s with your changes (%s)\n", r->name.c_str(), target.c_str());
+            }
+            else {
+                nlohmann::json v = st.contains("own") ? st["own"] : realism_from_config();
+                if (r->downs) realism_set_value(v, "downs", *r->downs);
+                if (r->first_down) realism_set_value(v, "first_down", *r->first_down);
+                if (r->two_point) realism_set_value(v, "two_point", *r->two_point);
+                if (r->touchback) realism_set_value(v, "kick_touchback", *r->touchback);
+                if (r->single) realism_set_value(v, "single", *r->single);
+                if (r->pat_miss) v[pat_miss_id] = *r->pat_miss;
+                realism_to_config(v);
+                l["rules"] = r->fingerprint;
+                l["values"] = v;
+                fprintf(stderr, "[rules] league rules: %s from the pak (%s): %s\n", r->name.c_str(), target.c_str(), league_rules_summary().c_str());
+            }
+        }
+#endif
+        st["holding"] = target;
+        league_file_save();
+        config().save_config();
+        league_rules_visibility();
+    }
+
     void lock_realism(bool season) {
+        if (league_rules_ready) league_rules_sync(false);
         realism = Realism{};
         if (!season) {
             for (const RealismChoice& ch : realism_choices) {
@@ -266,17 +473,39 @@ namespace {
                 else if (std::string(ch.id) == "kick_touchback") realism.touchback = v;
                 else if (std::string(ch.id) == "two_point") realism.two_point = v;
                 else if (std::string(ch.id) == "overtime") realism.one_ot = v == 1;
+                else if (std::string(ch.id) == "downs") realism.downs = v;
+                else if (std::string(ch.id) == "single") realism.single = v;
             }
             realism.pat_miss = std::get<bool>(config().get_option_value(pat_miss_id));
         }
+        const blitz::LeagueRules* lr = nullptr;
+#if BLITZ_MODERN
+        if (!season && !league_rules_target().empty()) lr = league_rules_now();
+#endif
+        if (lr != nullptr) {
+            realism.league = lr->name;
+            realism.single_spot = lr->single_spot;
+            realism.int_touchback = lr->interception_touchback.value_or(20);
+        }
+        else {
+            realism.downs = 4;  // the league-only rules: never without a league's rules
+            realism.single = 0;
+        }
         static std::string logged;
-        char line[160];
+        char line[320];
         snprintf(line, sizeof(line), "first down %d, kickoff touchback %d, two-point try at %d, extra points %s, overtime %s%s",
                  realism.first_down, realism.touchback, 100 - realism.two_point, realism.pat_miss ? "can miss" : "free",
                  realism.one_ot ? "one" : "up to 3", season ? " (Season: as shipped)" : "");
-        if (logged != line) {
-            logged = line;
-            fprintf(stderr, "[rules] realism: %s\n", line);
+        std::string full = line;
+        if (!realism.league.empty()) {
+            snprintf(line, sizeof(line), "; %s: %d downs, single %s (spot %d), interception touchback %d", realism.league.c_str(),
+                     realism.downs, realism.single == 0 ? "off" : realism.single == 1 ? "2026" : "classic", realism.single_spot,
+                     realism.int_touchback);
+            full += line;
+        }
+        if (logged != full) {
+            logged = full;
+            fprintf(stderr, "[rules] realism: %s\n", full.c_str());
         }
     }
 }
@@ -372,6 +601,8 @@ namespace blitz {
                           "(the Blitz community's Extended Playbook patch uses 20). Turn the clock off altogether with "
                           "Play Timer in the game's own Options.",
                           {{0u, "normal", "Normal"}, {1u, "15", "15 s"}, {2u, "20", "20 s"}}, 0u);
+        c.add_bool_option(league_rules_id, "League Rules",
+                          "A league pak's own rules (the CFL's 3 downs, say). Shown while such a pak is the League.", true);
         for (const RealismChoice& ch : realism_choices) {
             if (std::string(ch.id) == "overtime") {
                 c.add_bool_option(pat_miss_id, "Extra Points Can Miss",
@@ -461,7 +692,19 @@ namespace blitz {
             return on == 0 ? std::string("NONE ON") : std::to_string(on) + " ON";
         });
         recompui::config::set_option_section(tab, choices.front().id, "LOOK & FEEL");
-        recompui::config::set_option_section(tab, realism_choices.front().id, "REALISM");
+        recompui::config::set_option_section(tab, league_rules_id, "REALISM");
+        c.add_option_change_callback(league_rules_id, [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant prev,
+                                                         recomp::config::OptionChangeContext ctx) {
+            if (ctx != recomp::config::OptionChangeContext::Permanent || cur == prev) return;
+            if (!league_rules_ready) {  // before the game has started: at its start (the pack isn't loaded yet)
+                league_rules_fresh_pending = std::get<bool>(cur);
+                return;
+            }
+            league_rules_sync(std::get<bool>(cur));  // on: from the pak's rules again; off: the player's own Realism
+        });
+        // Hidden until the pack is loaded (game_init.cpp's league_rules_sync): asking for the league's rules here would
+        // load the pack before the settings are read.
+        for (const char* id : {league_rules_id, league_only[0], league_only[1]}) c.update_option_hidden(id, true);
         recompui::config::set_option_action(tab, "save_setup", "Save");
         refresh_code_descriptions();
         for (const Toggle& t : toggles) {
@@ -507,6 +750,13 @@ extern "C" void blitz_house_rules(uint8_t* rdram) {
 }
 
 namespace blitz {
+    // At start, once the pack is loaded (game_init.cpp): Realism holds the league's rules or the player's own.
+    void league_rules_sync() {
+        league_rules_ready = true;
+        ::league_rules_sync(league_rules_fresh_pending);
+        league_rules_fresh_pending = false;
+    }
+
     // Export ROM (export_rom.cpp): the current Rules as a cart can carry them.
     struct ExportRules {
         std::vector<uint32_t> flags;       // codes on in any game (the choices: heads, weather, stadium ...)
@@ -515,6 +765,7 @@ namespace blitz {
         int play_clock = 0;                // 0: the game's (9, then 5)
         int first_down = 30, touchback = 20, two_point = 90;
         bool pat_miss = false, one_ot = false;
+        std::string league_left_out;       // "CFL Rules": a league's rules are on in the app, but not on a cart
     };
     // A stadium for a scoreboard abbreviation: bit 0 known, 1 turf, 2 roof.
     int export_venue(const std::string& abbr_in) {
@@ -541,14 +792,31 @@ namespace blitz {
             case 2: e.play_clock = 20; break;
             default: break;
         }
+        // While a league's rules hold Realism's options, a cart gets the player's own Realism instead (Blitz's rules
+        // unless they changed them): League Rules are app only.
+        nlohmann::json own = realism_from_config();
+        {
+            std::lock_guard lock{league_mutex};
+            nlohmann::json& st = league_file();
+            std::string held = st.value("holding", std::string{});
+            if (!held.empty()) {
+                own = st.contains("own") ? st["own"] : nlohmann::json::object();
+                std::string name = "League Rules";
+#if BLITZ_MODERN
+                if (const LeagueRules* r = league_rules_now()) name = r->name;
+#endif
+                e.league_left_out = name;
+            }
+        }
         for (const RealismChoice& ch : realism_choices) {
-            int v = realism_value(ch);
+            uint32_t i = own.contains(ch.id) && own[ch.id].is_number_unsigned() ? own[ch.id].get<uint32_t>() : 0u;
+            int v = ch.options[i < ch.options.size() ? i : 0].second;
             if (std::string(ch.id) == "first_down") e.first_down = v;
             else if (std::string(ch.id) == "kick_touchback") e.touchback = v;
             else if (std::string(ch.id) == "two_point") e.two_point = v;
             else if (std::string(ch.id) == "overtime") e.one_ot = v == 1;
         }
-        e.pat_miss = std::get<bool>(c.get_option_value(pat_miss_id));
+        e.pat_miss = own.contains(pat_miss_id) && own[pat_miss_id].is_boolean() && own[pat_miss_id].get<bool>();
         return e;
     }
 }
@@ -568,24 +836,158 @@ extern "C" int32_t blitz_play_clock_seconds(uint8_t* rdram, int32_t game_seconds
 namespace {
     constexpr uint32_t gs_phase = 0x802EA420, gs_los = 0x802EA48C, gs_down = 0x802EA498, gs_first_down = 0x802EA49C;
     constexpr uint32_t gs_play_type = 0x802EA508, gs_last_play_type = 0x802EA50C, gs_play_result = 0x802EA514;
+    constexpr uint32_t gs_quarter = 0x802EA424, gs_scores = 0x802EA43C, gs_off_side = 0x802EA47C, gs_team = 0x802EA434;
+    constexpr uint32_t gs_end_x = 0x802EA4EC, gs_flags = 0x802EA510;  // play_end_pos (f32, world x), game_flags
     constexpr uint32_t code_no_first_downs = 0x80282EF0;
     constexpr uint32_t help_yards = 0x8033809C;  // ovl_a data: "30 YARDS " in the RULES help box
     constexpr uint32_t pat_label = 0x80337E04;   // ovl_a data: "FREE", the extra point's play-select label (both apps)
+    // ovl_a data: the touchback result box's two lines (result 15), 10 and 30 bytes with their NULs.
+    constexpr uint32_t box_title = 0x80337BA4, box_line = 0x80337BB8;
+    constexpr const char* box_title_shipped = "TOUCHBACK";
+    constexpr const char* box_line_shipped = "BALL GOES TO THE 20 YARD LINE";
+    // game_flags (arcade GAME.H GF_*)
+    constexpr int gf_rec_in_ez = 0x1, gf_left_ez = 0x2, gf_punted = 0x100, gf_kicked = 0x200;
+    // play_result (arcade PR_*)
+    constexpr int pr_missed_kick = 9, pr_punt_oob = 12, pr_downed_punt = 13, pr_kickoff_oob = 14, pr_touchback = 15;
     int32_t& gw(uint8_t* rdram, uint32_t a) { return MEM_W(0, (gpr)(int32_t)a); }
+
+    bool in_game(uint8_t* rdram) { return gw(rdram, gs_phase) == 2; }  // the attract demo runs the same loop
+
+    void write_text(uint8_t* rdram, uint32_t at, const std::string& s, size_t room) {
+        for (size_t i = 0; i < room; i++) MEM_B((int)i, (gpr)(int32_t)at) = (int8_t)(i < s.size() ? s[i] : 0);
+    }
+    bool box_changed = false;  // the touchback box's lines aren't the game's own now
+
+    std::string side_abbr(uint8_t* rdram, int side) {
+#if BLITZ_MODERN
+        int32_t team = gw(rdram, gs_team + 4 * (uint32_t)side);  // team[side]
+        if (team >= 0 && team < 60) return blitz::teamdata::live::abbr(rdram, team);
+#endif
+        (void)rdram;
+        return side ? "the home team" : "the away team";
+    }
+}
+
+// The down the game's logic should see (build/research/CFL_RULES_PLAN.md §2): with 3 downs, 1st reads as 2nd, 2nd as
+// 3rd and 3rd as 4th, so every "4th down" test (punt and field goal offered, the CPU's 4th-down calls, the QB's
+// urgency, the announcer, the 4th-down stats) means "the last down". With 4 downs it's the down itself.
+extern "C" int32_t blitz_down_seen(uint8_t* rdram, int32_t down) {
+    return realism.downs == 3 && down >= 1 && in_game(rdram) ? down + 1 : down;
+}
+
+// The game loop's turnover tests (0x803015D8: short of the marker on this down, 0x80301794: an incompletion that
+// makes the next down this + 1): the last down, 4 as shipped.
+extern "C" int32_t blitz_rules_last_down(uint8_t* rdram) { return realism.downs == 3 && in_game(rdram) ? 3 : 4; }
+
+namespace blitz {
+    int rules_last_down() { return realism.downs == 3 ? 3 : 4; }  // cpu_smart.cpp
 }
 
 // ovl_a 0x80301E0C, where every play-outcome path of the game loop joins (before plays.log): the game
 // has just set down, spot, first-down marker, possession and the next play's kind. Changing them here
 // is what the next play select, the HUD and the lineup read (the on-field lines are computed right after).
 extern "C" void blitz_rules_play_ended(uint8_t* rdram) {
-    if (gw(rdram, gs_phase) != 2) return;  // the attract demo runs the same loop
+    if (!in_game(rdram)) return;
     const Realism& r = realism;
     bool no_first_downs = gw(rdram, code_no_first_downs) != 0;
     int kind = gw(rdram, gs_play_type);
+    int result = gw(rdram, gs_play_result), last_kind = gw(rdram, gs_last_play_type), flags = gw(rdram, gs_flags);
+    // Tests (BLITZ_TEST_SINGLE): a returned punt counts as 1 = fielded and downed in the end zone, 2 = gone out of the end
+    // zone untouched (result 15 as the game sets those, so its touchback box shows). The real cases are rare to set up.
+    static const int test_single = getenv("BLITZ_TEST_SINGLE") ? std::atoi(getenv("BLITZ_TEST_SINGLE")) : 0;
+    if (test_single != 0 && r.single != 0 && result == 4 && (flags & gf_punted)) {
+        fprintf(stderr, "[rules] test: punt return (flags 0x%X) taken as %s\n", flags, test_single == 1 ? "downed in the end zone" : "out of the end zone");
+        result = gw(rdram, gs_play_result) = pr_touchback;
+        flags = test_single == 1 ? (flags | gf_rec_in_ez) & ~gf_left_ez : flags & ~gf_rec_in_ez;
+    }
+    auto series_at = [&](int spot) {  // first down for the team now on offense, at its own `spot`
+        gw(rdram, gs_los) = spot;
+        gw(rdram, gs_down) = 1;
+        gw(rdram, gs_first_down) = no_first_downs ? 100 : std::min(spot + r.first_down, 100);
+    };
+    std::string title = box_title_shipped, line = box_line_shipped;
+    bool spotted = false;  // the spot after a kick or touchback is set here (the touchback option leaves it alone)
+
+    // The single (rouge) and the CFL's touchbacks (CFL_RULES_PLAN.md §3). At the join the team with the ball is the
+    // one the kick went to, so the kicking team is the other.
+    if (r.single != 0 && last_kind != 4) {
+        int receiver = gw(rdram, gs_off_side) ? 1 : 0, kicker = 1 - receiver;
+        uint32_t xb = (uint32_t)gw(rdram, gs_end_x);
+        float x;
+        std::memcpy(&x, &xb, sizeof(x));
+        float end_yard = (390.0f + (kicker ? -x : x)) / 7.8f;  // in the kicking team's yards: 100+ = the receiver's end zone
+        bool kick = (flags & (gf_punted | gf_kicked)) != 0 || last_kind == 1;
+        bool in_goal = end_yard >= 100.0f;
+        // 1: a single, 2: no score but the ball comes out to the 40 (a kick through or dead in the end zone, 2026).
+        int outcome = 0;
+        const char* what = "";
+        if (result == pr_touchback && kick) {
+            // The returner downed in his own end zone (a kickoff's touchback always is one), or a punt out of bounds
+            // in or through it (the result function hands the ball over without a carrier).
+            bool fielded = last_kind == 1 || ((flags & gf_rec_in_ez) && !(flags & gf_left_ez));
+            outcome = fielded || r.single == 2 ? 1 : 2;
+            what = last_kind == 1 ? "kickoff downed in the end zone" : fielded ? "punt downed in the end zone" : "punt out of the end zone";
+        }
+        else if (in_goal && result == pr_downed_punt && (flags & gf_punted)) {
+            outcome = r.single == 2 ? 1 : 2;
+            what = "punt dead in the end zone, untouched";
+        }
+        else if (result == pr_missed_kick && (flags & gf_kicked)) {
+            // Every Blitz miss flies wide at the posts (player.c), so it ends past the goal line; the end spot isn't
+            // checked: after a CPU miss it read -100 (Mac, 2026-11-28), after a human's 111.
+            outcome = r.single == 2 ? 1 : 2;
+            what = "missed field goal";
+        }
+        else if (in_goal && result == pr_kickoff_oob) {
+            outcome = r.single == 2 ? 1 : 2;
+            what = "kickoff out of the end zone";
+        }
+        if (outcome != 0) {
+            // After a missed field goal the scored-upon team may take the old line of scrimmage instead (the game's spot).
+            int spot = result == pr_missed_kick ? std::max(r.single_spot, (int)gw(rdram, gs_los)) : r.single_spot;
+            series_at(spot);
+            spotted = true;
+            if (outcome == 1) {
+                int q = std::clamp<int>(gw(rdram, gs_quarter), 0, 6);
+                gw(rdram, gs_scores + (uint32_t)(kicker * 7 + q) * 4) += 1;
+                title = "SINGLE";
+                line = "1 POINT. BALL ON THE " + std::to_string(spot);
+#if BLITZ_MODERN
+                blitz::post_status("SINGLE: 1 point to " + side_abbr(rdram, kicker) + ". Ball on the " + std::to_string(spot) + ".");
+#endif
+            }
+            else {
+                title = "NO SINGLE";
+                line = "BALL GOES TO THE " + std::to_string(spot) + " YARD LINE";
+            }
+            fprintf(stderr, "[rules] %s (result %d, flags 0x%X, end %.1f): %s, %s ball 1st at its %d\n", what, result, flags,
+                    end_yard, outcome == 1 ? "single" : "no single (2026)", side_abbr(rdram, receiver).c_str(), spot);
+        }
+        else if (result == pr_touchback || result == pr_downed_punt || result == pr_missed_kick || result == pr_kickoff_oob ||
+                 result == pr_punt_oob) {
+            fprintf(stderr, "[rules] kick play ended: result %d, last kind %d, flags 0x%X, end %.1f: no single\n", result,
+                    last_kind, flags, end_yard);
+        }
+    }
+    // An interception or fumble downed in its own end zone (result 15 on a play that wasn't a kick).
+    if (!spotted && !r.league.empty() && r.int_touchback != 20 && result == pr_touchback && last_kind == 0 &&
+        !(flags & (gf_punted | gf_kicked))) {
+        series_at(r.int_touchback);
+        spotted = true;
+        line = "BALL GOES TO THE " + std::to_string(r.int_touchback) + " YARD LINE";
+        fprintf(stderr, "[rules] touchback (no kick): ball at the %d\n", r.int_touchback);
+    }
     // Touchback (result 15) after a kickoff (last play kind 1): the game put it at the 20, first down at 50.
-    if (r.touchback != 20 && gw(rdram, gs_play_result) == 15 && gw(rdram, gs_last_play_type) == 1) {
+    if (!spotted && r.touchback != 20 && result == pr_touchback && last_kind == 1) {
         gw(rdram, gs_los) = r.touchback;
         gw(rdram, gs_first_down) = no_first_downs ? 100 : std::min(r.touchback + 30, 100);
+        line = "BALL GOES TO THE " + std::to_string(r.touchback) + " YARD LINE";  // the box said the 20 (fixed 1.0.7)
+    }
+    // The touchback box says what happened; the game's own lines on every other play.
+    if (title != box_title_shipped || line != box_line_shipped || box_changed) {
+        write_text(rdram, box_title, title, 10);
+        write_text(rdram, box_line, line, 30);
+        box_changed = title != box_title_shipped || line != box_line_shipped;
     }
     // Try after a touchdown (kind 4): the game spots it at 90 (the opponent's 10).
     if (r.two_point != 90 && kind == 4) gw(rdram, gs_los) = r.two_point;

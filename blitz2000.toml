@@ -429,6 +429,129 @@ text = "    blitz_rules_play_ended(rdram); blitz_play_ended(rdram);"
 func = "ovl_a_func_802FEF08"
 before_vram = 0x80302128
 text = "    if (blitz_rules_end_tied_game(rdram, (int32_t)ctx->r3)) ctx->r2 = ctx->r3;"
+# League Rules → Downs (house_rules.cpp; build/research/CFL_RULES_PLAN.md §2): a league pak's 3 downs. The game loop's
+# two turnover tests compare with the last down: 0x803015D8 (short of the marker: t2 = 4) and 0x80301794 (an
+# incompletion: the next down against v0 = 5). Every other test of "4th down" reads the down through blitz_down_seen,
+# which with 3 downs makes the 3rd read as the 4th (identity with 4 downs). Each hook sits just after the down's lw
+# and rewrites only the loaded register. Byte-identical in Modern (engine32) and team+.
+[[patches.hook]]
+func = "ovl_a_func_802FEF08"
+before_vram = 0x803015D8
+text = "    ctx->r10 = blitz_rules_last_down(rdram);"
+[[patches.hook]]
+func = "ovl_a_func_802FEF08"
+before_vram = 0x80301794
+text = "    ctx->r2 = blitz_rules_last_down(rdram) + 1;"
+# stats: a first down made on the last down
+[[patches.hook]]
+func = "ovl_a_func_802FEF08"
+before_vram = 0x803014D8
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# stats: a touchdown on the last down
+[[patches.hook]]
+func = "ovl_a_func_802FEF08"
+before_vram = 0x803019B0
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# stats: a last-down try
+[[patches.hook]]
+func = "ovl_a_func_802FEF08"
+before_vram = 0x802FFE88
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# play select: the 4th-down logo flash and warning, side 0
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B9A0
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# the same, side 1
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032BA9C
+text = "    ctx->r8 = blitz_down_seen(rdram, (int32_t)ctx->r8);"
+# the field goal's "3 PTS" badge (v1 = 4 is the play_type test's too: leave it)
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032BE40
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# the "PUNT" badge
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032BEEC
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# field goal offered (0x8033B120 = 3)
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032C3B0
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# punt offered (0x8033B120 = 2)
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032C428
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# play pages: Field Goal / Fake FG
+[[patches.hook]]
+func = "ovl_a_func_8032F274"
+before_vram = 0x8032F304
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# Punt / Fake Punt
+[[patches.hook]]
+func = "ovl_a_func_8032F274"
+before_vram = 0x8032F370
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# Block FG
+[[patches.hook]]
+func = "ovl_a_func_8032F274"
+before_vram = 0x8032F3D4
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# Punt Return
+[[patches.hook]]
+func = "ovl_a_func_8032F274"
+before_vram = 0x8032F440
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# the page redraw's field goal badge
+[[patches.hook]]
+func = "ovl_a_func_8032F274"
+before_vram = 0x8032FA7C
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# and its punt badge
+[[patches.hook]]
+func = "ovl_a_func_8032F274"
+before_vram = 0x8032FB24
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# the CPU's 4th-down call (punt, field goal or go for it)
+[[patches.hook]]
+func = "ovl_a_func_803300E8"
+before_vram = 0x803301D4
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# a 4th-down try's fake punt roll
+[[patches.hook]]
+func = "ovl_a_func_803300E8"
+before_vram = 0x803303E8
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# the CPU defense's long-yardage test, (5 - down) * 10
+[[patches.hook]]
+func = "ovl_a_func_803300E8"
+before_vram = 0x80330504
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# drone QB: yards sought per down left
+[[patches.hook]]
+func = "ovl_a_func_8030F4B0"
+before_vram = 0x8030F70C
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# drone QB: desperate on 4th down
+[[patches.hook]]
+func = "ovl_a_func_80310094"
+before_vram = 0x803105E8
+text = "    ctx->r2 = blitz_down_seen(rdram, (int32_t)ctx->r2);"
+# defenders bat passes on 4th down instead of intercepting
+[[patches.hook]]
+func = "ovl_a_func_80326538"
+before_vram = 0x80326540
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
+# announcer: a gutsy 4th-down call
+[[patches.hook]]
+func = "ovl_a_func_803057A4"
+before_vram = 0x8030592C
+text = "    ctx->r3 = blitz_down_seen(rdram, (int32_t)ctx->r3);"
 # Receiver Buttons (src/game/receiver_targets.cpp): a human quarterback's pass goes to the receiver the stick picks
 # (func_802FBED0 returns his index, stored at QB+0xB64; the throw process then flies to him). At 0x802F1B78 v0 is that
 # pick and s2 the quarterback: a receiver button's press puts its own receiver there.

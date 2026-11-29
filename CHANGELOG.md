@@ -1,6 +1,39 @@
 # Changelog
 
-## 1.0.6 (unreleased)
+## 1.0.7 (2026-11-28)
+
+The CFL plays CFL football (3 downs, the single), and the league paks get today's lineups. The Pac-12 and CFL paks
+themselves were refreshed the same day for every version: 2026 team strength from this season's results and updated
+team ratings.
+
+### League lineups
+
+- **Current lineups for league paks.** A league pak can carry a second roster per team, the latest lineup (every starter
+  in, injuries ignored), next to its opening-day one. Settings → Teams → **Lineups** appears when the chosen league has
+  one: **All Starters (Healthy)** (the default; its date is in the description) or **2026 (Opening Day)**, from the next
+  team select or game, no restart; an exported league cart wears the choice. The lineup lives in its own file inside the
+  pak (`lineups/current.json`), so a pak that has it still loads on 1.0.6 and plays its opening roster there.
+  `tools/league_roster.py --current` builds it.
+
+### CFL Rules
+
+- **The CFL plays CFL football.** With the CFL 2026 pak as the League, Settings → Rules → Realism has a new **League
+  Rules** switch (on): 3 downs to make 20 yards, punts and field goals offered on 3rd down (the CPU punts and kicks
+  there too; a 3rd down that comes up short turns the ball over), the **single**: 1 point when a kick ends with the
+  returner tackled or staying in his own end zone ("SINGLE / 1 POINT. BALL ON THE 40", and a toast), with the CFL's
+  2026 rule (a kick through or out of the end zone untouched, or a missed field goal wide of the posts, scores nothing
+  and the ball comes out to the 40), the two-point try from the 3, extra points that can miss, and an interception
+  downed in your own end zone comes out to the 25.
+- **The pak sets them, you can change them.** The rules start as the Realism options' values (new: **Downs** 4 / 3,
+  **Single** Off / 2026 CFL / Classic CFL, Two-Point Try from the 3); change any of them and your changes are kept for
+  that league. NFL 2026 and Original 1999 keep your own Realism, and turning League Rules off plays Blitz's rules.
+  Arcade and Tournament, in the app only: an exported cart plays your own Realism.
+- **Fixed:** with Kickoff Touchback at the 25 or the 35, the touchback box still said "BALL GOES TO THE 20 YARD LINE".
+- For pak makers: a league's pack.json may carry `"rules"` (docs/design/SEASON_PAK.md). Builds before this one refuse a
+  league with them, so the catalog can now hold a pak's version for newer builds (`"newer"`) beside the one older builds
+  keep.
+
+## 1.0.6 (2026-11-28)
 
 ### New paks: two leagues and new NFL uniforms
 

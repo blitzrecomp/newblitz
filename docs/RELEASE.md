@@ -165,7 +165,9 @@ only on the owner's say (a deploy changes what every player downloads).
 
 1. **Set `MIN_BUILD` to the release build** (the build number `make release` prints for the version), so older apps that
    can't read a pak's keys ignore it instead of refusing it. League paks default to 950; the keys they use need 968
-   (uv_overrides), 981 (per-cap sleeves) and 994 (cart_files).
+   (uv_overrides), 981 (per-cap sleeves) and 994 (cart_files). A league with `"rules"` (the CFL's, 1.0.7) needs the
+   1.0.7 build and must not replace the entry older builds read: add it with `NEWER=1` (the catalog's `"newer"` list,
+   docs/design/SEASON_PAK.md "The catalog"), so 1.0.6 keeps getting the pak without rules.
 2. **Build:** `make pak-2026 MIN_BUILD=<build>` for the season (from the private app's content), and for each league
    `make pak-league ID=<id> TITLE="<title>" PACK=<pack folder> VERSION=<yyyy.mm.dd[.n]> MIN_BUILD=<build>
    SUMMARY="..."` (CFL: `ID=cfl TITLE="CFL 2026"`; Pac-12: `ID=pac12 TITLE="Pac-12 2026"`). Each writes
