@@ -26,7 +26,8 @@ extern "C" volatile float blitz_ds_second_ratio;  // rt64_workload_queue.cpp
 extern "C" volatile int blitz_ds_mode;            // rt64_present_queue.cpp
 
 extern "C" int blitz_force_color_clear(void) {
-    return ultramodern::renderer::get_graphics_config().ar_option == ultramodern::renderer::AspectRatio::Expand;
+    // Full Screen (Expand) or 16:9 (Manual): a picture wider than the game's 4:3.
+    return ultramodern::renderer::get_graphics_config().ar_option != ultramodern::renderer::AspectRatio::Original;
 }
 
 namespace {
@@ -40,9 +41,9 @@ namespace {
     // RT64's rule (rt64_workload_queue.cpp, threadConfigurationUpdate): Expand takes the window's shape, or in BLITZ
     // DS's mode 3 the second screen's; modes 2 and 3 keep at least 4:3; the tall view is narrower than 4:3. Manual is
     // RT64's default 16:9.
-    float picture_scale(float window_ratio) {
+    float picture_scale(float window_ratio, bool count_tall = true) {
         const AspectRatio ar = ultramodern::renderer::get_graphics_config().ar_option;
-        if (blitz_tall_aspect_on != 0.0f) return 1.0f;
+        if (count_tall && blitz_tall_aspect_on != 0.0f) return 1.0f;
         float target = 0.0f;
         if (ar == AspectRatio::Expand) {
             target = window_ratio;
@@ -84,6 +85,16 @@ namespace blitz {
         int w = 0, h = 0;
         SDL_GetWindowSizeInPixels(window, &w, &h);
         if (w > 0 && h > 0) wide_now = picture_scale((float)w / (float)h);
+    }
+
+    // The game's picture's shape (width / height) in this window, for the recorder's Picture "Match the game"
+    // (recorder.cpp, at a clip's start): 4:3 in Aspect Ratio Original, the window's shape (at least 4:3) in Expand, 16:9
+    // in Manual. The tall view isn't counted: it comes and goes within a play.
+    float game_picture_ratio(SDL_Window* window) {
+        int w = 0, h = 0;
+        if (window != nullptr) SDL_GetWindowSizeInPixels(window, &w, &h);
+        const float window_ratio = (w > 0 && h > 0) ? (float)w / (float)h : 4.0f / 3.0f;
+        return 4.0f / 3.0f * picture_scale(window_ratio, false);
     }
 }
 

@@ -59,6 +59,7 @@
 #include "blitz_soft_reset.h"
 
 namespace blitz {
+    bool autopilot_engaged();  // autopilot.cpp
     void post_notice(const std::string& msg);  // notices.cpp
     std::string active_pack_id();              // content_pack.cpp: "" for Classic
     bool controller_connected(int controller_num);  // main.cpp (controllers.cpp)
@@ -509,6 +510,13 @@ extern "C" void blitz_ContRamWrite(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     const bool changes = !std::equal(next, next + 32, previous);
+    // Autopilot (autopilot.cpp): a game nobody played saves nothing, no records and no season. The game shouldn't write
+    // (no human in it), so this is a backstop: refused as a failed write would be, the pak unchanged on disk and in memory.
+    if (changes && blitz::autopilot_engaged()) {
+        fprintf(stderr, "[pak] refused a write during Autopilot (block %u): the pak is unchanged\n", address);
+        ctx->r2 = PFS_ERR_CONTRFAIL;
+        return;
+    }
     if (changes) {
         // The history: the image before this burst of writes.
         auto now = std::chrono::steady_clock::now();

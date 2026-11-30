@@ -1,5 +1,70 @@
 # Changelog
 
+## 1.0.8 (2026-11-29)
+
+Creator Mode arrives in beta, onside kicks get easier, play starts are smoother on iPhone, and a batch of fixes for
+quitting, widescreen messages and Mali-powered Android phones.
+
+### Creator Mode (beta)
+
+- **Record your games, built in.** Hold the menu button ☰ for 3 seconds (touch), or the hotkey (R3) + Select for 3
+  seconds (controller), to bring up Creator Mode's controls: record, pause and resume, stop, or throw a take away
+  (it asks first). On a computer, Ctrl+Option+F12 (Mac) or Ctrl+Alt+F12 (Windows) starts and stops a clip.
+- **Just the game.** Clips are the game's own picture and sound at 30 fps, without the touch controls, menus or
+  messages, on the device's own video encoder. A pause leaves no gap or freeze in the clip.
+- **Your voice and your face (iPhone, iPad, Mac).** Turn the microphone on and your voice is mixed into the clip,
+  with light cleanup (rumble cut, quieter between words, an even level); a long press on the mic button picks iOS's
+  Voice Isolation. Add your camera drawn into the picture or as its own clip, with a preview bubble you can drag and
+  pinch. Both can be switched on or off mid-clip. Headphones keep the game's sound out of the mic, and Creator Mode
+  says so if you're on the speaker.
+- **Settings → Media**: your clips (play, save to Photos or the Gallery, share, delete), Clips to Photos / Gallery
+  (on), and the recording options: Picture (Match the Game, the default: a 4:3 clip of a 4:3 game, 16:9 of a
+  widescreen one; or Fill / Fit / Screen Shape), Size (720p / 1080p), Format
+  (HEVC is the default on Apple, about 2.3 GB an hour at 1080p; H.264 plays everywhere).
+- **Beta:** tested on iPhone and Mac so far; it runs on Android too, except in Potato Mode (Creator Mode and the
+  Media tab are off there: it's for stronger devices). On Windows it's untested: it tells you so the
+  first time, and we'd love to hear how it goes on Discord.
+
+### Gameplay
+
+- **Onside Assist** (Settings → Rules, on). The game's onside kick (Up and all three buttons as the kickoff begins)
+  only works in a narrow moment. Now you can call it any time between a score and that kickoff: press **× and □
+  together** (A and B) on a controller, or tap the **ONSIDE** button on a phone (it shows after the score, again after
+  the extra point or two-point try, and on GET READY FOR KICKOFF; lit while it's called). Again to cancel. It's never
+  taken during a live play, works in Arcade and Season, and the game's own rules about which kickoffs can be onside
+  still apply.
+
+### Screen Shape
+
+- **4:3, 16:9 or Full Screen, plainly named.** Settings → Graphics → **Screen Shape** replaces Aspect Ratio's Original /
+  Expand: **4:3 (Original)** as on the N64, **16:9** (new: standard widescreen, with thin bars on wider phones), or
+  **Full Screen** (fills the display, as Expand did; still the default). Two-screen devices offer 4:3 and Full Screen. It takes effect as soon as you pick it, no
+  Apply. Your current choice carries over.
+- **Switch on the fly:** hold the hotkey (R3) and press D-pad down, or press **F10** on a keyboard, to step through
+  4:3 → 16:9 → Full Screen.
+- HUD Placement is now **Widescreen HUD**, shown only when the picture is widescreen, and the unapplied-changes prompt's
+  title fits its box again.
+
+### Fixes
+
+- **Smoother play starts on iPhone.** A short pause the game took while setting up every play (about a tenth of a
+  second, felt as a hitch) is gone.
+- **Jerseys after coming back to the app (iPhone).** Every texture is sent to the GPU again on return, fixing the rare
+  player whose jersey showed static.
+- **Recording the screen on iPhone** (Control Center's screen recording or mirroring): the game drops anti-aliasing
+  and draws at 30 fps while it's being recorded, so the recording stays smooth, and puts your settings back after.
+- **Widescreen messages:** TOUCHDOWN!, TURNOVER!, FIRST DOWN and the other big messages show whole across a wide
+  screen instead of being cut at the old 4:3 edges, and FUMBLE's word sits back inside its box.
+- **Quitting:** no more crash when quitting on iPhone, and Android phones no longer crash when New Blitz is opened
+  again after quitting.
+- **No false "stopped responding" message** after New Blitz was in the background for a while.
+- **Android phones with a Mali-G57 (and other GPUs without dual-source blending):** the game was drawn in white and
+  black; it now looks right. On a fresh install, Mali phones start with Framerate set to Original, which runs them
+  smoothly.
+- **Messages** with a short title stay on one line instead of running into the line below.
+- League paks' skin shades now come from each player's official headshot (the Pac-12 and CFL paks, and the weekly
+  rosters, were refreshed on 2026-11-29 for every version).
+
 ## 1.0.7 (2026-11-28)
 
 The CFL plays CFL football (3 downs, the single), and the league paks get today's lineups. The Pac-12 and CFL paks

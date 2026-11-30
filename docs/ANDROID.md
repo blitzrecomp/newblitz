@@ -150,6 +150,58 @@ in the launcher as New Blitz. To move a device across (the scripts never delete 
   then work the menu) and before the game starts.
 - **Debugging**: each change is logged as `[touch] buttons XXXX`.
 
+## Mali without dual-source blending: the game in white and black (2026-11-29)
+
+A Coosea SN512C (MediaTek MT6835, Mali-G57 MC2, Vulkan 1.3.219, driver r38p1, Android 16) drew the game's whole picture
+as pure white with black shapes (title, menus, team select, play), while the app's own UI drew correctly.
+
+- **The cause: no dual-source blending.** Its driver reports `dualSrcBlend` 0 (the RG DS's Mali-G52 and the Surface Duo's
+  Adreno 640 report 1). RT64 blends with SRC1 factors, and its raster pixel shader always declares a second output
+  (location 0, index 1), 1.0 for a draw that doesn't blend. The validation layer (`BLITZ_VK_VALIDATION=1`) named it: 32
+  errors at vkCreateGraphicsPipelines, "SRC1_ALPHA is a dual-source blend factor, but dualSrcBlend feature was not enabled".
+  A white picture is that second output landing in the colour. (The layer then crashed the game on its render thread at
+  every launch on this phone: a validation run there is for reading the log, then test_env.txt goes.)
+- **The fix, rt64 0054 + plume 0052:** plume reports `dualSourceBlend` per Vulkan device (D3D12 and Metal always). Without
+  it RT64 takes SPIR-V builds of the raster pixel shaders with one output (`-D NO_DUAL_SOURCE`, `RasterPS*Single*`), the
+  blend factor in the colour's alpha, and blending pipelines use SRC_ALPHA / INV_SRC_ALPHA, the target's alpha (coverage)
+  keeping the destination's. The blended pixel's own coverage is lost: a small difference, on such devices only. The
+  ubershader's pipelines all blend, so its factor (1 for a draw that doesn't) always goes in the alpha. Start-up line:
+  `[vulkan] dual-source blending used | missing: single-output blending`; `BLITZ_DUAL_SOURCE=0` (test_env.txt) takes the
+  single-output path on any device, to compare. Verified on the phone with build 1090: title, VS screen (glows, translucent
+  panels) and play (fire, shadows, HUD) all right.
+- **Ruled out on the way (build 1087/1089, remote.sh):** memory coherency (`BLITZ_VMA_LOG=1`: the RG DS's memory types,
+  0x7 coherent, 0xB cached, 0x11 lazy; every upload buffer is in coherent type 0, and the 0xB readback memory is already
+  invalidated and flushed by plume 0018/0020); the texture-copy race (`BLITZ_UPLOAD_SERIAL=1`: no change); descriptor
+  indexing (build 1089 turned it off: no change).
+- **Plume 0051, kept:** Mali (vendor 0x13B5) still goes without descriptor indexing by default, which is harmless: it's the
+  RG DS's and the Surface Duo's path, plain 8192-entry arrays well inside this Mali's limits, and the indexing path is
+  untried on Mali. `BLITZ_INDEXING=0/1` decides on any GPU, `BLITZ_STRIP_NONUNIFORM=1` keeps indexing without the
+  non-uniform decorations. Its start-up line gives the update-after-bind limits, dual-source blending and RGBA8/RGBA16
+  target support.
+- **Also 0051:** a semaphore wait now holds back every stage, except a swap chain acquire's (colour output, as before).
+  RT64's texture copy runs on one queue and its decode and draws on another, ordered by that wait; at colour output alone a
+  Mali compute decode could read an upload before the copy landed (the one-frame junk HUD labels in docs/BLITZ_DS.md, until
+  now avoided only in Potato Mode by `BLITZ_UPLOAD_SERIAL`). This Mali has two real queues in its family.
+- Also from the validation run, not acted on: a pipeline built for B8G8R8A8 drawn in an R8G8B8A8 pass, R16_UINT texel
+  buffers written without a format (no WRITE_WITHOUT_FORMAT on that format here), blending on an R32G32B32A32_SFLOAT target.
+- The probe (BlitzProbe) report from the phone: dualSrcBlend NO, shaderInt64 NO, multiDrawIndirect NO; its shader lab and
+  decoders pass. Heap 5642 MB.
+
+### Framerate defaults to Original on Mali (2026-11-29)
+
+On the same phone, Settings → Graphics → Framerate **Display** (RT64's in-between frames up to the screen's rate) left
+~10% of frames taking 3 VIs; **Original** (the game's own rate) ran smoothly with Potato Mode off. So on Android a Mali GPU
+(Vulkan vendor 0x13B5) starts on **Original**; Adreno and other GPUs, iOS and computers keep Display.
+
+- Only the default, for a player who never chose: decided on a first launch, when there's no `graphics.json` (nor its
+  `.bak`) before the settings load. A saved Framerate, whatever it is, always stands; an install from before this keeps its
+  saved value too (no way to tell Display chosen from Display by default), so Original there is the player's own pick.
+- The GPU is read before RT64 starts, from a short-lived Vulkan instance of our own (`libvulkan.so` through `dlopen`, the
+  first physical device's `vendorID`), on that first launch only. Code: src/game/config.cpp `refresh_default_for_device`.
+- One `[device]` line each launch: `[device] refresh default: Original (a Mali GPU, vendor 0x13B5; first launch)`, or
+  `Display (GPU vendor 0x5143; first launch)`, or `not decided again (Framerate saved as Display)`.
+- Potato Mode's low profile still holds Original for the run whatever is saved (ds_view.cpp `hold_caps`).
+
 ## What other ports learned
 
 From the Zelda64, DK64 and Goemon64 Android ports, studied 2026-10-22: ideas only, our own code.

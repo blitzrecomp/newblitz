@@ -1877,6 +1877,7 @@ namespace blitz {
     }
 }
 
+namespace blitz { bool autopilot_sets_up_games(); }  // autopilot.cpp
 extern "C" int blitz_opp_preview(uint8_t* rdram);  // opponent_select.cpp
 
 extern "C" {
@@ -1917,6 +1918,7 @@ extern "C" {
         }
         bool any_pro = blitz::probowl_on(0) || blitz::probowl_on(1);
         if ((!enabled() && !any_pro) || MEM_W(0, (gpr)(int32_t)phase) == 7 || blitz::active_pack_id() != "blitz2026") return 0;
+        if (blitz::autopilot_sets_up_games()) return 0;  // Autopilot Back to Back: the remembered crews, no panel
         const auto& franchises = blitz::team_franchises();
         uint32_t h = (uint32_t)MEM_W(0, (gpr)(int32_t)humans);
         lineup_week = blitz::game_lineup_week(rdram);

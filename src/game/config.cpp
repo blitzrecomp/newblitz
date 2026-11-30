@@ -19,6 +19,7 @@
 #include "ultramodern/config.hpp"
 #include "recompinput/recompinput.h"
 #include "util/file.h"
+#include "librecomp/game.hpp"  // recomp::get_config_path: graphics.json there before the first launch
 #include "blitz_host.h"
 #include "blitz_platform.h"
 #include "../main/os_shell.h"
@@ -28,11 +29,82 @@
 extern "C" volatile int blitz_ds_screen_mode;  // tall_view.cpp
 
 extern "C" void blitz_rt64_render_to_ram(int mode);  // rt64_raster_shader_cache.cpp
+extern "C" int blitz_ds_active(void);  // ds_view.cpp: a second screen in use (Screen Shape: no 16:9 there)
 
 #if defined(__ANDROID__)
+#include <dlfcn.h>
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
 extern double blitz_2x_scale;  // rt64_render_context.cpp
 extern "C" void plume_narrow_barriers(int on);  // Plume
 #endif
+
+namespace {
+#if defined(__ANDROID__)
+    // The GPU's Vulkan vendor ID (0x13B5 Arm Mali, 0x5143 Qualcomm Adreno), 0 when it can't be read: a short-lived instance of
+    // our own through libvulkan.so, before RT64 makes its own. Only asked on a first launch (refresh_default_for_device).
+    uint32_t vulkan_vendor_id() {
+        void* lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+        if (lib == nullptr) return 0;
+        uint32_t vendor = 0;
+        auto get_proc = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
+        auto create = get_proc != nullptr ? (PFN_vkCreateInstance)get_proc(nullptr, "vkCreateInstance") : nullptr;
+        VkInstance instance = VK_NULL_HANDLE;
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.pApplicationName = "New Blitz (GPU check)";
+        app.apiVersion = VK_API_VERSION_1_0;
+        VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        info.pApplicationInfo = &app;
+        if (create != nullptr && create(&info, nullptr, &instance) == VK_SUCCESS) {
+            auto enumerate = (PFN_vkEnumeratePhysicalDevices)get_proc(instance, "vkEnumeratePhysicalDevices");
+            auto properties = (PFN_vkGetPhysicalDeviceProperties)get_proc(instance, "vkGetPhysicalDeviceProperties");
+            auto destroy = (PFN_vkDestroyInstance)get_proc(instance, "vkDestroyInstance");
+            VkPhysicalDevice device = VK_NULL_HANDLE;
+            uint32_t count = 1;  // the first, as RT64 picks on a phone (one GPU)
+            if (enumerate != nullptr && properties != nullptr) {
+                const VkResult r = enumerate(instance, &count, &device);
+                if ((r == VK_SUCCESS || r == VK_INCOMPLETE) && count > 0 && device != VK_NULL_HANDLE) {
+                    VkPhysicalDeviceProperties p{};
+                    properties(device, &p);
+                    vendor = p.vendorID;
+                }
+            }
+            if (destroy != nullptr) destroy(instance, nullptr);
+        }
+        dlclose(lib);
+        return vendor;
+    }
+#endif
+
+    // Settings → Graphics → Framerate's default for this device, for a player who never chose: decided on a first launch only
+    // (no graphics.json, nor its backup, before the settings loaded), so a saved choice always stands. On Android with a Mali
+    // GPU it's Original: the team's Mali-G57 phone (Coosea SN512C, 2026-11-29) took 3 VIs for ~10% of frames with Display's
+    // in-between frames and ran smoothly on Original, Potato Mode off. Adreno and the rest, iOS and computers keep Display.
+    void refresh_default_for_device(bool first_launch) {
+#if defined(__ANDROID__)
+        using ultramodern::renderer::RefreshRate;
+        recomp::config::Config& g = recompui::config::get_config(recompui::config::graphics::id);
+        namespace opt = recompui::config::graphics::options;
+        const char* names[] = {"Original", "Display", "Manual"};
+        const uint32_t saved = std::get<uint32_t>(g.get_option_value(opt::rr_option));
+        if (!first_launch) {
+            fprintf(stderr, "[device] refresh default: not decided again (Framerate saved as %s)\n", saved < 3 ? names[saved] : "?");
+            return;
+        }
+        const uint32_t vendor = vulkan_vendor_id();
+        if (vendor == 0x13B5 && saved == (uint32_t)RefreshRate::Display) {
+            g.update_option_value(opt::rr_option, (uint32_t)RefreshRate::Original);
+            g.save_config();  // its save callback hands the renderer the change
+            fprintf(stderr, "[device] refresh default: Original (a Mali GPU, vendor 0x13B5; first launch)\n");
+        }
+        else {
+            fprintf(stderr, "[device] refresh default: %s (GPU vendor 0x%04X; first launch)\n", saved < 3 ? names[saved] : "?", vendor);
+        }
+#else
+        (void)first_launch;
+#endif
+    }
+}
 namespace blitz {
     // Configs live in a growing list: look them up when read, never keep a reference.
     bool player1_rumble() {
@@ -121,9 +193,12 @@ namespace {
     }
 }
 
+extern "C" void blitz_hitch_log_set(int on);  // dev_monitor.cpp
+
 namespace blitz {
     void post_status(const std::string& msg);  // notices.cpp: a toast
     void show_development(bool on);            // below
+    void autopilot_rows_visible(bool on);      // autopilot.cpp
     // Two-Screen Sharpness's option, renamed when its default went up (2026-11-15) so installs that saved 1x get the new one.
     constexpr const char* potato_sharpness_id = "potato_two_screen_sharpness";
     std::string install_signed_until();        // install_expiry.cpp: "Signed until 21 Nov 2026.", or empty
@@ -144,8 +219,35 @@ namespace blitz {
     extern std::atomic<bool> settings_freeze_on;
     std::atomic<bool> ds_screens_step{false};
     void ds_screens_next() { ds_screens_step = true; }  // controllers.cpp, the game thread: done in ds_screens_update
+    // The hotkey + D-pad down (controllers.cpp) or F10 (capture.cpp), from any thread: Screen Shape's next choice, on the UI
+    // tick (ds_screens_update).
+    std::atomic<bool> screen_shape_step{false};
+    void screen_shape_next() { screen_shape_step = true; }
+    void screen_shape_update() {
+        using ultramodern::renderer::AspectRatio;
+        namespace opt = recompui::config::graphics::options;
+        // Two screens (team, 2026-11-29): only 4:3 or Full Screen. RT64's 16:9 shape skips the two-screen layout, so a saved
+        // 16:9 (picked on a phone, say) becomes Full Screen once the second screen is found.
+        const bool two_screens = blitz_ds_active() != 0;
+        if (two_screens) {
+            recomp::config::Config& g = recompui::config::get_config(recompui::config::graphics::id);
+            if ((AspectRatio)std::get<uint32_t>(g.get_temp_option_value(opt::ar_option)) == AspectRatio::Manual) {
+                g.update_option_value(opt::ar_option, (uint32_t)AspectRatio::Expand);  // applied and saved by its callback
+                fprintf(stderr, "[gfx] screen shape: 16:9 isn't offered on two screens: Full Screen\n");
+            }
+        }
+        if (!screen_shape_step.exchange(false)) return;
+        recomp::config::Config& g = recompui::config::get_config(recompui::config::graphics::id);
+        const AspectRatio now = (AspectRatio)std::get<uint32_t>(g.get_temp_option_value(opt::ar_option));
+        // 4:3 → 16:9 → Full Screen → 4:3, the row's order; on two screens 4:3 ↔ Full Screen.
+        const AspectRatio next = two_screens ? (now == AspectRatio::Original ? AspectRatio::Expand : AspectRatio::Original)
+            : now == AspectRatio::Original ? AspectRatio::Manual : now == AspectRatio::Manual ? AspectRatio::Expand : AspectRatio::Original;
+        g.update_option_value(opt::ar_option, (uint32_t)next);  // its change callback applies and saves it (init_config)
+        blitz::post_status(next == AspectRatio::Original ? "Screen: 4:3" : next == AspectRatio::Manual ? "Screen: 16:9" : "Screen: Full Screen");
+    }
     // Every UI tick (ds_view.cpp).
     void ds_screens_update() {
+        screen_shape_update();
         if (!ds_screens_step.exchange(false)) return;
         static const char* names[4] = {"Both Screens", "Game + Companion", "Stylus", "Controller"};
         recomp::config::Config& g = recompui::config::get_general_config();
@@ -249,6 +351,8 @@ namespace blitz {
     // The Development rows (the team's settings pass): for chasing problems, not for playing. Shown by seven presses of About or
     // L2 + R2 held 3 s in Settings, and they stay shown (debug_mode, general.json) until hidden the same way.
     void show_development(bool on) {
+        autopilot_rows_visible(on);  // Rules → Autopilot: internal (1.0.8)
+        blitz_hitch_log_set(on ? 1 : 0);  // dev_monitor.cpp: the hitch hunt's [mark] [draw] [gap] lines
         recomp::config::Config& g = recompui::config::get_general_config();
         const bool second = second_screen_seen.load();
         const bool lean = getenv("BLITZ_LEAN") != nullptr;
@@ -388,6 +492,7 @@ namespace blitz {
     void create_season_tab();       // season_settings.cpp
     void create_two_screens_tab();  // settings_tabs.cpp
     void create_saves_tab();
+    void create_media_tab();  // settings_tabs.cpp: hidden until a clip exists
     void apply_settings_layout();
     void two_screens_loaded();
     void create_controllers_tab();  // controllers_tab.cpp
@@ -578,10 +683,11 @@ void blitz::init_config() {
         "tv_mode",
         "TV Mode",
         blitz::platform::desktop
-            ? "For playing on a TV (HDMI, or AirPlay to an Apple TV): full screen, widescreen picture and the 16:9 "
-              "HUD at once. Off goes back to a window. Pair the controllers first (Players tab)."
-            : "For playing on a TV: the widescreen picture and the 16:9 HUD at once. Pair the controllers first "
-              "(Players tab).",
+            ? "For playing on a TV (HDMI, or AirPlay to an Apple TV): full screen, Screen Shape Full Screen and "
+              "Widescreen HUD 16:9 at once. Off goes back to a window; the picture stays widescreen. Pair the "
+              "controllers first (Players tab)."
+            : "For playing on a TV: Screen Shape Full Screen and Widescreen HUD 16:9 at once. Off leaves them as they "
+              "are. Pair the controllers first (Players tab).",
         false);
     general.add_option_change_callback("tv_mode", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
                                                      recomp::config::OptionChangeContext ctx) {
@@ -914,6 +1020,36 @@ void blitz::init_config() {
     });
 
     recompui::config::create_graphics_tab();
+    {
+        // Screen Shape (team, 2026-11-29: switching between 4:3 and 16:9 was confusing): RecompFrontend 0059 names the row and
+        // its choices (4:3 (Original) / 16:9 / Full Screen, saved as Original / Manual / Expand) and HUD Placement
+        // Widescreen HUD; the words and the behaviour are here. A shape takes effect when it's picked, without Apply
+        // (the tab's other rows still wait for it), and Widescreen HUD hides in 4:3, where it changes nothing.
+        recomp::config::Config& gfx = recompui::config::get_config(recompui::config::graphics::id);
+        namespace opt = recompui::config::graphics::options;
+        gfx.update_option_description(opt::ar_option,
+            "<recomp-color primary>4:3</recomp-color>: as on the N64, bars at the sides. <recomp-color primary>16:9</recomp-color>: "
+            "like a TV; thin bars on a wider phone (one screen only). <recomp-color primary>Full Screen</recomp-color>: as wide as the screen. "
+            "Hold R3 + D-pad down (F10) to switch.");
+        gfx.update_option_description(opt::hr_option,
+            "Where the score and the players' bars sit when the picture is 16:9 or Full Screen. "
+            "<recomp-color primary>Original</recomp-color>: in the middle, as on the N64. <recomp-color primary>16:9</recomp-color>: "
+            "out to a 16:9 TV's edges. <recomp-color primary>Expand</recomp-color>: out to the edges of the screen or window, "
+            "however wide.");
+        gfx.add_option_hidden_dependency(opt::hr_option, opt::ar_option, ultramodern::renderer::AspectRatio::Original);
+        gfx.add_option_change_callback(opt::ar_option, [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                          recomp::config::OptionChangeContext ctx) {
+            if (ctx != recomp::config::OptionChangeContext::Temporary) return;
+            recomp::config::Config& g = recompui::config::get_config(recompui::config::graphics::id);
+            g.apply_option_value(recompui::config::graphics::options::ar_option);  // this row alone: the others wait for Apply
+            g.save_config_json(g.get_json_config());  // the saved values; its save callback hands them to the renderer
+            const uint32_t v = std::get<uint32_t>(cur);
+            fprintf(stderr, "[gfx] screen shape: %s\n", v == 0 ? "4:3" : v == 2 ? "16:9" : "Full Screen");
+            if (v == (uint32_t)ultramodern::renderer::AspectRatio::Manual && blitz_ds_active() != 0) {
+                blitz::post_status("Screen: 16:9 is for one screen. Full Screen");  // screen_shape_update switches it next tick
+            }
+        });
+    }
     blitz::create_two_screens_tab();  // Two Screens: shown on a device with a second screen
     // What each N64 button does in Blitz, shown on the Controls tab (docs/PLAYING.md). L and the C buttons
     // have no known job, so they stay bare.
@@ -936,6 +1072,7 @@ void blitz::init_config() {
     blitz::create_season_tab();
     blitz::create_rules_tab();
     blitz::create_saves_tab();  // Saves: save states, the Controller Pak, Save Sync's rows, Reset Data
+    blitz::create_media_tab();  // Media: the recorder's clips and settings, once there's a clip
 #if BLITZ_MODERN
     blitz::original_settings_visibility();  // adv_mode.cpp: Original 1999 hides the 2026-only settings
 #endif
@@ -949,7 +1086,15 @@ void blitz::init_config() {
     // Rules and Saves, Bracket's on Teams. Only where they're drawn: each keeps its config and file.
     blitz::apply_settings_layout();
 
+    // Before the settings load: a first launch has no graphics.json (nor its .bak) yet; finalize saves one.
+    bool first_launch = false;
+    {
+        std::error_code ec;
+        const std::filesystem::path gfx = recomp::get_config_path() / (recompui::config::graphics::id + ".json");
+        first_launch = !std::filesystem::exists(gfx, ec) && !std::filesystem::exists(std::filesystem::path(gfx) += ".bak", ec);
+    }
     recompui::config::finalize();
+    refresh_default_for_device(first_launch);
     {
         // Volume shows what the audio really uses (sound.json).
         recomp::config::Config& g = recompui::config::get_general_config();

@@ -9,7 +9,7 @@
 #   tools/live.sh wait SECONDS           let the game run
 #   tools/live.sh shot [NAME] [WIDTH]    screenshot the game window -> build/shots/live/NAME.png,
 #                                        plus NAME_small.png scaled to WIDTH (default 640) for review
-#   tools/live.sh gfx KEY=VALUE ...      change graphics options in this session: ar=Original|Expand,
+#   tools/live.sh gfx KEY=VALUE ...      change graphics options in this session: ar=Original|Manual|Expand,
 #                                        hr=Original|Clamp16x9|Full, rr=Original|Display|Manual, rr_manual=N
 #   tools/live.sh dump                   RDRAM dump -> <app folder>/dumps/rdram_<t>.bin (+ .txt with the display list)
 #   tools/live.sh pad -2 | +2            unplug / plug in virtual controller 2 (start with BLITZ_VIRTUAL_PADS=N)
@@ -21,6 +21,8 @@
 #                                        a phone, or BLITZ_SOFT_RESTART=1: the game boots again in place)
 #   tools/live.sh mainmenu               what Settings → Main Menu's Leave does (in place: the game stops, the launcher shows)
 #   tools/live.sh config TAB OPTION VALUE set a setting as its page would (true/false, enum index, number)
+#   tools/live.sh autopilot on|loop|off  the CPU plays both sides (docs/AUTOPILOT.md); loop: game after game
+#   tools/live.sh autopilot skill even|catchup|teams   Rules → Autopilot Skill
 #   tools/live.sh stop
 # The app is stopped automatically after 30 minutes (BLITZ_LIVE_MAX=<seconds>) or once its log passes 50 MB.
 # BLITZ_APP=<build dir> and BLITZ_DATA=<app folder> pick another build or data folder (as in run_dev.sh).
@@ -164,6 +166,10 @@ resize)
     running || { echo "not running"; exit 1; }
     echo "RESIZE $2 $3 ${4:-}" >> "$CMDS"
     ;;
+autopilot)
+    running || { echo "not running"; exit 1; }
+    echo "AUTOPILOT ${2:-status} ${3:-}" >> "$CMDS"
+    ;;
 menu)
     running || { echo "not running"; exit 1; }
     echo "MENU ${2:-}" >> "$CMDS"
@@ -173,6 +179,6 @@ stop)
     rm -f "$LIVE/pid"
     ;;
 *)
-    sed -n '2,19p' "$0"; exit 1
+    sed -n '2,23p' "$0"; exit 1
     ;;
 esac

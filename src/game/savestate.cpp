@@ -102,6 +102,7 @@ static std::atomic<int> load_confirmed{0};
 extern "C" int blitz_dev_holding(void);  // dev_input.cpp
 extern "C" int blitz_settings_holding(void);   // settings_hold.cpp: the game held under Settings
 extern "C" int blitz_settings_hold_settling(void);  // ... or let go in the last few seconds
+extern "C" void blitz_heap_check(uint8_t* rdram, const char* when);  // replay.cpp
 
 namespace {
     // Each roster pack keeps its own Controller Pak and season files, so a state saved under one pack must not
@@ -1041,6 +1042,8 @@ extern "C" void blitz_thread_created(uint8_t* rdram, recomp_context* ctx) {
 // A Save & Quit save made after the snapshot is kept instead; an older one (put off at its prompt) goes aside as
 // quit.state.older when the rescue takes its place at the next start.
 static std::atomic_bool in_background{false};  // the app is in the background (blitz_app_background)
+static std::atomic<bool> test_no_vis{false};  // the live command BACKGROUND novi: as an iPhone, no VI reaches the rescue while away
+static std::atomic<uint32_t> back_from_background{0};  // each return (blitz_app_foreground): the freeze rescue's held time ends there
 namespace blitz {
     extern std::atomic_bool background_hold;  // replay.cpp: the game holds at its dispatcher
     bool replay_is_open();                    // replay_screen.cpp: the game's stopped under a replay
@@ -1222,6 +1225,7 @@ namespace {
 namespace blitz {
     // VI thread, every VI: how long the game's frames have been away (0 before the game starts).
     void rescue_watch(double away) {
+        if (test_no_vis.load()) return;
         using C = std::chrono::steady_clock;
         static bool this_stall = false;   // this stall was looked at
         static C::time_point flowing{};   // the frames have come steadily since
@@ -1232,19 +1236,39 @@ namespace blitz {
         // drawn yet isn't. (the team's iPhone, 2026-11-26: blitz_app_foreground clears both at once, and the next VI saw 11 s
         // with no frame and posted "The game stopped responding" over a game that was fine.)
         // The dev kit's HOLD and Settings' hold (settings_hold.cpp) too.
+        // The time held is taken at the first VI after the hold, not the last one during it: an iPhone in the background runs no
+        // VIs at all, so the last one held was seconds in, and the first back saw the rest (341 s) as a stall (the team's iPhone,
+        // 2026-11-29: "The game stopped responding" over a game that carried on). And after a hold the game gets a grace
+        // period on top of the usual wait: textures upload again and the first frames come slowly.
+        static bool was_held = false;
+        static double grace = 0.0;        // extra seconds this stall may run, after a hold
+        static uint32_t returns_seen = 0;  // back_from_background: a return with no VI in the background at all is a hold too
+        if (const uint32_t r = back_from_background.load(); r != returns_seen) {
+            returns_seen = r;
+            was_held = true;
+        }
         if (in_background.load() || blitz::background_hold.load() || blitz_dev_holding() || blitz_settings_holding()) {
+            was_held = true;
             held_for = away;
             frames_away = 0.0;
             flowing = {};
             return;
         }
-        if (away < held_for) held_for = 0.0;  // a frame came: a new stall from here
+        if (was_held) {
+            was_held = false;
+            held_for = away;  // all of it, up to now
+            grace = 5.0;
+        }
+        if (away < held_for) {  // a frame came: a new stall from here
+            held_for = 0.0;
+            grace = 0.0;
+        }
         away -= held_for;
         frames_away = away;
         // Instant Replay stops the game while it's open: that stall is the replay's, not a freeze, up to the game's
         // next frame (the VI after the replay closes still sees it; PS5 2026-11-17: a 7 s replay posted the rescue).
         if (blitz::replay_is_open()) this_stall = true;
-        if (away >= rescue_after_s()) {
+        if (away >= rescue_after_s() + grace) {
             flowing = {};
             if (rescue.load() != Rescue::none && !blitz::replay_is_open()) {  // again each VI: a replay that couldn't open clears it
                 blitz_replay_keep_presenting = 1;
@@ -1817,8 +1841,10 @@ static std::atomic_int pause_then_save{0};       // ticks waited for the pause m
 // it's back (team), then the Auto slot once the pause menu's up (or 1.5 s on), then the game holds until it's back, so no
 // plays run with nobody looking. In the menus: it holds at once. From Android's onPause (BlitzActivity, 1.4 s after an RG
 // DS's lid shuts) and SDL's event (3 s later than that); the second does nothing new.
+namespace blitz::recorder { void app_background(); }  // src/main/recorder.cpp
 extern "C" void blitz_app_background(void) {
     if (in_background.exchange(true)) return;
+    blitz::recorder::app_background();  // a clip being recorded ends here, cleanly, before the game holds
     // Between quarters a stuck game is rescued as one mid-play is (below); anything else outside a play just holds.
     const bool stuck_between_quarters = game_phase.load() == 3 && frames_away.load() >= 2.0;
     if (!in_game.load() && !stuck_between_quarters) {
@@ -1858,9 +1884,23 @@ extern "C" int blitz_app_in_background(void) { return in_background.load() ? 1 :
 
 extern "C" void blitz_app_foreground(void) {
     if (!in_background.exchange(false)) return;
+    back_from_background++;
     pause_then_save = 0;
     hold_after_save = false;
     blitz::background_hold = false;
+}
+
+// The live command BACKGROUND (dev_input.cpp): the app to the background and back as a phone does, on any computer. "novi":
+// and no VI reaches the freeze rescue meanwhile, as an iPhone in the background runs none.
+extern "C" void blitz_test_background(int on, int no_vis) {
+    if (on) {
+        test_no_vis = no_vis != 0;
+        blitz_app_background();
+    }
+    else {
+        blitz_app_foreground();
+        test_no_vis = false;
+    }
 }
 
 static int auto_save_watch(void*, SDL_Event* e) {
@@ -2001,6 +2041,7 @@ extern "C" void blitz_savestate_tick(uint8_t* rdram, recomp_context* ctx) {
             else {
                 if (slot == 0) ps5_crumb("resume: restoring");
                 restore_snapshot(rdram, ctx, self, snap);
+                blitz_heap_check(rdram, "a state load");  // replay.cpp: the default heap as loaded
                 set_mark_status(slot, 2);
                 const bool same_game = memory_mark(slot);  // Settings' hold: this game, a moment ago
                 if (!same_game) redo_ring.clear();  // another moment, maybe another game
@@ -2088,6 +2129,7 @@ extern "C" void blitz_savestate_tick(uint8_t* rdram, recomp_context* ctx) {
             }
             else if (r == ok) {
                 restore_snapshot(rdram, ctx, self, step_ring.back().snap);
+                blitz_heap_check(rdram, "a menu step back");
                 step_ring.pop_back();
                 step_capture = false;
                 step_restores++;
@@ -2123,6 +2165,7 @@ extern "C" void blitz_savestate_tick(uint8_t* rdram, recomp_context* ctx) {
             if (r == ok && !fixed_match(rdram, self, target, why)) r = fixed_not_waiting;
             if (r == ok) {
                 restore_snapshot(rdram, ctx, self, target);
+                blitz_heap_check(rdram, "a Redo");
                 std::string what = describe_play(target);
                 redo_ring.resize(n - back + 1);  // the plays after it are undone
                 play_ended_since = false;
@@ -2141,9 +2184,18 @@ extern "C" void blitz_savestate_tick(uint8_t* rdram, recomp_context* ctx) {
     }
     else if (op == 0 && redo_capture.load()) {
         if (r == ok) {
+            // Timed (2026-11-28: the team's iPhone hitched at play starts with Redo and 2x MSAA both on, smooth with either off).
+            const auto snap_t0 = std::chrono::steady_clock::now();
             redo_ring.push_back(make_snapshot(rdram, ctx, self));
+            const auto snap_t1 = std::chrono::steady_clock::now();
             while (redo_ring.size() > redo_keep_n()) redo_ring.pop_front();
-            fprintf(stderr, "[savestate] redo snapshot %zu: %s\n", redo_ring.size(), describe_play(redo_ring.back()).c_str());
+            const auto snap_t2 = std::chrono::steady_clock::now();
+            size_t snap_bytes = redo_ring.back().rdram.size();
+            for (const auto& m : redo_ring.back().modules) snap_bytes += m.second.size();
+            snap_bytes += (redo_ring.back().processes.size() + redo_ring.back().fixed.size() + 1) * sizeof(ThreadImage);
+            fprintf(stderr, "[savestate] redo snapshot %zu: %s (%.1f ms, %zu KB; dropping old %.1f ms)\n", redo_ring.size(), describe_play(redo_ring.back()).c_str(),
+                    std::chrono::duration<double, std::milli>(snap_t1 - snap_t0).count(), snap_bytes / 1024,
+                    std::chrono::duration<double, std::milli>(snap_t2 - snap_t1).count());
             play_ended_since = false;
             select_draws_at_newest = blitz_play_select_draws();
             redo_capture = false;
@@ -2182,6 +2234,7 @@ extern "C" void blitz_savestate_mark(int, const char*) {}
 extern "C" int blitz_savestate_settling(void) { return 0; }
 extern "C" int blitz_savestate_mark_status(const char*) { return -1; }  // no marks: Settings' hold doesn't redraw
 extern "C" int blitz_app_in_background(void) { return 0; }
+extern "C" void blitz_test_background(int, int) {}
 extern "C" void blitz_savestate_mark_cancel(const char*) {}
 extern "C" int blitz_savestate_busy(void) { return 0; }
 extern "C" void blitz_redo_play_top(uint8_t*) {}

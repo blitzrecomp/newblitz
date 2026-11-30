@@ -1,0 +1,65 @@
+diff --git a/recompui/src/config/ui_config.cpp b/recompui/src/config/ui_config.cpp
+--- a/recompui/src/config/ui_config.cpp
++++ b/recompui/src/config/ui_config.cpp
+@@ -114,9 +114,10 @@
+             [id, name](TabCloseContext close_context) {
+                 recomp::config::Config &config = config::get_config(id);
+                 if (config.requires_confirmation && config.is_dirty()) {
++                    // Blitz: a short title; "Graphics options have unapplied changes." ran out of the title's frame.
+                     recompui::open_choice_prompt(
+-                        name + " options have unapplied changes.",
+-                        "Would you like to apply or discard the changes?",
++                        "Unapplied Changes",
++                        name + " has changes that aren't applied yet. Apply them, or discard them?",
+                         "Apply",
+                         "Discard",
+                         [id, close_context]() {
+diff --git a/recompui/src/config/ui_config_tab_graphics.cpp b/recompui/src/config/ui_config_tab_graphics.cpp
+--- a/recompui/src/config/ui_config_tab_graphics.cpp
++++ b/recompui/src/config/ui_config_tab_graphics.cpp
+@@ -64,10 +64,12 @@
+         #endif
+         };
+ 
++        // Blitz: Screen Shape (team, 2026-11-29). The saved keys stay ("Original", "Expand"); Manual is a true 16:9
++        // (rt64_render_context.cpp sets RT64's target), thin bars on a wider screen.
+         static EnumOptionVector aspect_ratio_options = {
+-            {ultramodern::renderer::AspectRatio::Original, "Original"},
+-            {ultramodern::renderer::AspectRatio::Expand, "Expand"},
+-            // {ultramodern::renderer::AspectRatio::Manual, "Manual"},
++            {ultramodern::renderer::AspectRatio::Original, "Original", "4:3 (Original)"},
++            {ultramodern::renderer::AspectRatio::Manual, "Manual", "16:9"},
++            {ultramodern::renderer::AspectRatio::Expand, "Expand", "Full Screen"},
+         };
+ 
+         static EnumOptionVector antialiasing_options = {
+@@ -285,7 +287,7 @@
+ 
+             config.add_enum_option(
+                 graphics::options::ar_option,
+-                "Aspect Ratio",
++                "Screen Shape",
+                 "Sets the horizontal aspect ratio. <recomp-color primary>Original</recomp-color> uses the game's original 4:3 aspect ratio. <recomp-color primary>Expand</recomp-color> will adjust to match the game window's aspect ratio.",
+                 aspect_ratio_options,
+                 ultramodern::renderer::AspectRatio::Expand
+@@ -335,7 +337,7 @@
+ 
+             config.add_enum_option(
+                 graphics::options::hr_option,
+-                "HUD Placement",
++                "Widescreen HUD",
+                 "Adjusts the placement of HUD elements to fit the selected aspect ratio. <recomp-color primary>Expand</recomp-color> will use the aspect ratio of the game's output window.",
+                 hud_ratio_mode_options,
+                 ultramodern::renderer::HUDRatioMode::Clamp16x9
+diff --git a/recompui/src/renderer/rt64_render_context.cpp b/recompui/src/renderer/rt64_render_context.cpp
+--- a/recompui/src/renderer/rt64_render_context.cpp
++++ b/recompui/src/renderer/rt64_render_context.cpp
+@@ -175,6 +175,8 @@
+     }
+ 
+     application->userConfig.aspectRatio = to_rt64(config.ar_option);
++    // Blitz: Screen Shape's 16:9 is RT64's Manual at exactly 16:9, whatever an rt64.json said.
++    if (config.ar_option == ultramodern::renderer::AspectRatio::Manual) application->userConfig.aspectTarget = 16.0 / 9.0;
+     application->userConfig.antialiasing = to_rt64(config.msaa_option);
+     application->userConfig.refreshRate = to_rt64(config.rr_option);
+     application->userConfig.refreshRateTarget = config.rr_manual_value;

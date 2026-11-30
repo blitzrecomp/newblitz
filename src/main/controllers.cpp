@@ -40,6 +40,8 @@
 #include "librecomp/game.hpp"
 #include <filesystem>
 #include <fstream>
+#include "blitz_platform.h"
+#include "recorder.h"
 
 extern "C" void blitz_savestate_request(int op);  // savestate.cpp
 extern "C" void blitz_savestate_slot_step(int delta);
@@ -61,6 +63,7 @@ namespace blitz {
     void ds_input_read(uint16_t* buttons);  // ds_view.cpp
     void stylus_read(uint16_t* buttons);    // ds_stylus.cpp
     void ds_screens_next();                 // config.cpp: the hotkey + Start, on two screens
+    void screen_shape_next();               // config.cpp: the hotkey + D-pad down, Screen Shape's next choice
     void replay_open();                     // replay_screen.cpp
     bool replay_is_open();
     void capture_screenshot();              // capture.cpp
@@ -772,10 +775,11 @@ namespace blitz {
                 }
             }
         }
-        // Settings → General → Fullscreen Button, on any controller (on the press, not while held).
+        // Settings → General → Fullscreen Button, on any controller (on the press, not while held). Not on a phone or console,
+        // always full screen (the option's hidden there; it's L3 + R3 by default).
         {
             static bool was_down = false;
-            int mode = fullscreen_button();
+            int mode = blitz::platform::desktop ? fullscreen_button() : 0;
             bool down = false;
             if (mode != 0) {
                 std::lock_guard lock{pads_mutex};
@@ -792,8 +796,11 @@ namespace blitz {
         // way handhelds' RetroArch hotkeys go. With it:
         //   R1 saves a state, L1 loads it (Settings → General → Save State Buttons);
         //   □ / ○ (or D-pad left / right) step the slot back / on, △ (or D-pad up) is Redo Play;
-        //   Start steps through the DS screens, on two screens; Select takes a screenshot.
-        // Each on the press. L3 + R3 alone is still the fullscreen button. While it's held the game gets no buttons (read_controller)
+        //   D-pad down steps Screen Shape (4:3, 16:9, Full Screen: config.cpp);
+        //   Start steps through the DS screens, on two screens; Select tapped takes a screenshot (on its release), and Select
+        //   held 3 s starts or stops a clip (the hidden recorder, recorder.cpp: the team, 2026-11-29, replacing L3 + R3 held,
+        //   which was also the computer's Fullscreen Button and, with R3 the hotkey, took the game's buttons meanwhile).
+        // The others on the press. L3 + R3 alone is still the fullscreen button. While it's held the game gets no buttons (read_controller)
         // and Select doesn't open the menu (ui_state.cpp, blitz_hotkey_held).
         {
             // A combo goes off on its button's press while the hotkey was already held (the tick before): turbo held and then
@@ -803,7 +810,7 @@ namespace blitz {
             static bool hotkey_before = false;
             static uint32_t down_before = 0;
             static const bool shoulders_turbo = getenv("BLITZ_SHOULDERS_ARE_TRIGGERS") != nullptr;
-            enum : uint32_t { k_save = 1, k_load = 2, k_next = 4, k_prev = 8, k_redo = 16, k_screens = 32, k_shot = 64 };
+            enum : uint32_t { k_save = 1, k_load = 2, k_next = 4, k_prev = 8, k_redo = 16, k_screens = 32, k_shot = 64, k_shape = 128 };
             uint32_t down = 0;
             bool any_hotkey = false;
             const bool ds = blitz_ds_active();
@@ -824,19 +831,45 @@ namespace blitz {
                     if (pressed(SDL_CONTROLLER_BUTTON_Y) || pressed(SDL_CONTROLLER_BUTTON_DPAD_UP)) down |= k_redo;  // not down any more (team)
                     if (ds && pressed(SDL_CONTROLLER_BUTTON_START)) down |= k_screens;
                     if (pressed(SDL_CONTROLLER_BUTTON_BACK)) down |= k_shot;
+                    if (pressed(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) down |= k_shape;
                 }
             }
             const uint32_t fresh = (any_hotkey && hotkey_before) ? (down & ~down_before) : 0;
             hotkey_before = any_hotkey;
             down_before = any_hotkey ? down : 0;
-            int now_op = 0;  // 1 save, 2 load, 3 next slot, 4 previous slot, 5 redo play, 6 next DS screen, 7 screenshot
+            // Select with the hotkey: a screenshot when it's let go (or the hotkey is) inside 3 s, the recorder at 3 s (once
+            // per hold, and then no screenshot).
+            uint32_t shot_now = 0;
+            {
+                static uint32_t select_since = 0;  // 0: no Select press with the hotkey going on
+                static bool select_fired = false;
+                const uint32_t t = SDL_GetTicks();
+                if (fresh & k_shot) {
+                    select_since = t ? t : 1;
+                    select_fired = false;
+                }
+                else if (select_since != 0) {
+                    if (!(down & k_shot)) {  // Select or the hotkey let go
+                        if (!select_fired) shot_now = k_shot;
+                        select_since = 0;
+                    }
+                    else if (!select_fired && t - select_since >= 3000) {
+                        select_fired = true;
+                        if (ultramodern::is_game_started()) {
+                            blitz::recorder::hold("hotkey + Select");  // iOS: the pill; elsewhere starts or stops a clip
+                        }
+                    }
+                }
+            }
+            int now_op = 0;  // 1 save, 2 load, 3 next slot, 4 previous slot, 5 redo play, 6 next DS screen, 7 screenshot, 8 screen shape
             if (fresh & k_save) now_op = 1;
             else if (fresh & k_load) now_op = 2;
             else if (fresh & k_next) now_op = 3;
             else if (fresh & k_prev) now_op = 4;
             else if (fresh & k_redo) now_op = 5;
             else if (fresh & k_screens) now_op = 6;
-            else if (fresh & k_shot) now_op = 7;
+            else if (shot_now & k_shot) now_op = 7;
+            else if (fresh & k_shape) now_op = 8;
             hotkey_held = any_hotkey;
             // Settings up, L2 + R2 held 3 s on any controller: the Development rows shown or hidden (config.cpp).
             {
@@ -881,6 +914,7 @@ namespace blitz {
                 else if (now_op == 5) blitz_redo_request();
                 else if (now_op == 6) blitz::ds_screens_next();
                 else if (now_op == 7) blitz::capture_screenshot();
+                else if (now_op == 8) blitz::screen_shape_next();
                 else blitz_savestate_slot_step(now_op == 3 ? 1 : -1);
             }
         }
@@ -1054,6 +1088,9 @@ namespace blitz {
         if (port >= 0 && port < ports) rumble_on[port] = on;
     }
 
+    uint32_t rumble_calls = 0, rumble_slow = 0, rumble_report_at = 0;
+    double rumble_total_ms = 0, rumble_max_ms = 0;
+
     // Every VI: ramp each port's motor the way an N64 Rumble Pak spins up and down.
     void ports_update_rumble() {
         double strength = recompui::config::general::get_rumble_strength();
@@ -1067,8 +1104,24 @@ namespace blitz {
             for (Pad& p : pads) {
                 if (p.port != port || p.rumble_failed || (int32_t)(p.pulse_until - now) > 0) continue;
                 uint16_t s = (uint16_t)(smooth * strength * 0xFFFF / 100);
+                const uint64_t t0 = SDL_GetPerformanceCounter();
                 if (SDL_GameControllerRumble(p.controller, 0, s, 1000000) != 0 && s != 0) p.rumble_failed = true;
+                // Timed (2026-11-28): the team's iPhone hitched only with his Pro Controller in use; this runs on the VI thread.
+                const double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+                rumble_calls++;
+                rumble_total_ms += ms;
+                rumble_max_ms = std::max(rumble_max_ms, ms);
+                if (ms > 8.0) rumble_slow++;
             }
+        }
+        uint32_t now = SDL_GetTicks();
+        if (rumble_report_at == 0) rumble_report_at = now;
+        if (now - rumble_report_at >= 5000) {
+            if (rumble_calls > 0 && rumble_total_ms > 1.0)
+                fprintf(stderr, "[rumble] 5 s: %u calls, %.1f ms in all, slowest %.1f ms, %u over 8 ms\n", rumble_calls, rumble_total_ms, rumble_max_ms, rumble_slow);
+            rumble_calls = rumble_slow = 0;
+            rumble_total_ms = rumble_max_ms = 0;
+            rumble_report_at = now;
         }
     }
 }

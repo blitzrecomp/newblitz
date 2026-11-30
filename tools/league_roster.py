@@ -46,6 +46,9 @@ def drawable(s, name):
     return all(c.isascii() and (c.isalpha() or (not name and c.isdigit()) or c in " .'-") for c in s)
 
 
+SKINS = {}  # player_uid -> skin, from --skins
+
+
 def runtime_player(p, where):
     """The legal runtime object of one research player, or SystemExit on anything the game would reject."""
     b = p.get("blitz")
@@ -55,6 +58,8 @@ def runtime_player(p, where):
     if extra:
         raise SystemExit(f"{where}: keys the game rejects in \"blitz\": {sorted(extra)}")
     out = {k: b[k] for k in ("slot", "expect", "last", "number", "size", "skin", "heavy", "announcer_call") if k in b}
+    if p.get("player_uid") in SKINS:  # --skins: a newer measurement of the same portrait (tools/skin_from_portrait.py)
+        out["skin"] = SKINS[p["player_uid"]]
     slot = out.get("slot")
     if not isinstance(slot, int) or not 0 <= slot <= 15:
         raise SystemExit(f"{where}: slot {slot!r} isn't 0-15")
@@ -145,8 +150,11 @@ def main(argv=None):
     ap.add_argument("--version", default="2026.11.27")
     ap.add_argument("--current", action="store_true", help="build <pack folder>/lineups/current.json from selected_players_current.json")
     ap.add_argument("--as-of", help="with --current: the lineup's date (default: the files' snapshot)")
+    ap.add_argument("--skins", help="tools/leagues/<league>_skins.json: shades by player_uid that replace the research file's")
     ap.add_argument("--as-of-text", help="with --current: what the Settings button says instead of the date")
     a = ap.parse_args(argv)
+    if a.skins:
+        SKINS.update({uid: e["skin"] for uid, e in json.loads(Path(a.skins).read_text())["players"].items()})
     research, pack_path = Path(a.research), Path(a.pack)
     if a.current:
         return current_lineup(a, research, pack_path)

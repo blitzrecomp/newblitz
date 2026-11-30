@@ -1,0 +1,669 @@
+diff --git a/src/hle/rt64_blitz_record.cpp b/src/hle/rt64_blitz_record.cpp
+index e4ec6d9..51d0941 100644
+--- a/src/hle/rt64_blitz_record.cpp
++++ b/src/hle/rt64_blitz_record.cpp
+@@ -6,6 +6,9 @@
+ // the one it shows, when 250 ms have gone by with new work drawn.
+ //
+ //   GPU path (the sink's acquire, on Metal): the sink's own texture (an IOSurface the encoder reads), wrapped once.
++//   Encoder surface path (the sink's window, on Vulkan: Android's MediaCodec input surface): a swap chain of our own on
++//   it; the frame's drawn into a texture of ours, then after the wait copied into the chain's image in a small submit of
++//   our own and presented to the encoder, which converts it. Nothing read back, nothing waited for.
+ //   CPU path (any API, or BLITZ_RECORD_PATH=cpu): a texture of ours, copied to a readback buffer in the same command
+ //   list, handed over mapped once the present thread's wait is done.
+ //
+@@ -23,10 +26,14 @@
+ #include <memory>
+ #include <mutex>
+ #include <unordered_map>
++#include <vector>
+ 
+ #if defined(__APPLE__)
+ #   include "plume_metal.h"
+ #endif
++#if defined(__ANDROID__)
++#   include <android/native_window.h>
++#endif
+ 
+ extern "C" {
+     // The game's side of the recorder. Width and height are the encoder's picture.
+@@ -45,10 +52,28 @@ extern "C" {
+         void (*cpu_frame)(void *user, const uint8_t *bgra, uint32_t width, uint32_t height, uint32_t stride, int64_t host_ns);
+         // Once, with the first frame: the device's API and the path taken ("gpu" or "cpu").
+         void (*note)(void *user, const char *api, const char *path);
++        // BLITZ DS: 0 the game's picture alone; 1 both screens stacked, the upper screen's over the lower's; 2 both side by
++        // side, the upper screen's on the left. Each half has the picture without the UI if it's that screen's, else what
++        // that screen shows (the companion panel, Stylus's tiles), a frame behind; one screen, or the picture over both:
++        // the picture over the whole of it.
++        uint32_t layout;
++        // Encoder surface path, optional: *native_window gets the encoder's input surface (an ANativeWindow* on Android),
++        // the sink's to keep and release after the sink's gone. 0: none, the CPU path.
++        int (*window)(void *user, const char *api, void **native_window);
++        // That path: the frame presented at host_ns is about to go to the surface, at queued_ns (both the steady clock), so
++        // the sink can tell its frames apart by the surface's own timestamps.
++        void (*window_frame)(void *user, int64_t host_ns, int64_t queued_ns);
+     };
+ 
+     void blitz_rt64_record_set(const BlitzRecordSink *sink);
+     void blitz_rt64_record_stats(uint64_t *frames, uint64_t *skipped, uint64_t *hook_us, uint64_t *hook_max_us);
++
++    extern volatile int blitz_ds_mode;           // rt64_present_queue.cpp: 0 one screen, 1 the picture over both, 2 Companion, 3 Stylus
++    extern volatile int blitz_ds_second_on_top;  // the second window is the upper screen
++    extern volatile float blitz_ds_split;        // the upper screen's share of the picture's height
++#if defined(__ANDROID__)
++    void plume_android_record_window(ANativeWindow *window);  // plume_vulkan.cpp: the encoder's surface lives on its own
++#endif
+ }
+ 
+ namespace RT64 {
+@@ -71,12 +96,31 @@ namespace RT64 {
+             RenderDevice *device = nullptr;
+             std::unique_ptr<VIRenderer> renderer;
+             std::unordered_map<void *, Wrapped> wrapped;  // GPU path: the sink's textures
+-            std::unique_ptr<RenderTexture> cpuTexture;    // CPU path
++            std::unique_ptr<RenderTexture> cpuTexture;    // CPU path, and both screens' layouts on either (kept between frames)
+             std::unique_ptr<RenderFramebuffer> cpuFramebuffer;
+             std::unique_ptr<RenderBuffer> readBuffer;
+             uint32_t width = 0, height = 0, readRowBytes = 0;
+             uint64_t resourcesGeneration = 0;  // the sink they were made for
+ 
++            // Encoder surface path: decided at a sink's first frame; the chain's made after that frame's wait.
++            bool windowPath = false;
++            bool windowTried = false;
++            bool windowFailed = false;   // for this sink: the CPU path instead (its textures made again)
++            std::unique_ptr<RenderSwapChain> windowChain;
++            std::unique_ptr<RenderCommandList> windowList;
++            std::unique_ptr<RenderCommandFence> windowFence;
++            bool windowInFlight = false;  // windowList submitted, its fence not waited for yet
++            std::unique_ptr<RenderCommandSemaphore> windowAcquired;
++            std::vector<std::unique_ptr<RenderCommandSemaphore>> windowDrawn;
++            RenderCommandQueue *windowQueue = nullptr;
++
++            // Both screens (sink.layout 1 or 2): the other screen's half, drawn from its window after that window's pass.
++            const char *api = nullptr;
++            std::unique_ptr<VIRenderer> companionRenderer;
++            bool companionWanted = false;  // a frame was recorded since the companion's half was last drawn
++            int lastMode = -1;             // blitz_ds_mode when the last frame was drawn (a change clears the whole)
++            VI lastVI = {};                // for the VI renderer's stored draw (it reads the VI even then)
++
+             uint32_t lastOrigin = 0;
+             uint64_t lastWorkload = 0;
+             std::chrono::steady_clock::time_point lastFrame;
+@@ -84,6 +128,7 @@ namespace RT64 {
+             // The frame recorded into this present's command list, delivered after the wait.
+             bool pending = false;
+             bool pendingGpu = false;
++            bool pendingWindow = false;
+             void *pendingSurface = nullptr;
+             int64_t pendingNs = 0;
+             uint64_t pendingGeneration = 0;
+@@ -93,16 +138,83 @@ namespace RT64 {
+ 
+             // Nothing of ours is in use: the last present was waited for, and this one hasn't touched them.
+             void release() {
++                if (windowInFlight && (windowQueue != nullptr) && (windowFence != nullptr)) {
++                    windowQueue->waitForCommandFence(windowFence.get());
++                }
++                windowInFlight = false;
++                windowChain.reset();
++#   if defined(__ANDROID__)
++                plume_android_record_window(nullptr);
++#   endif
++                windowDrawn.clear();
++                windowAcquired.reset();
++                windowList.reset();
++                windowFence.reset();
++                windowQueue = nullptr;
++                windowPath = false;
++                windowTried = false;
+                 wrapped.clear();
+                 cpuFramebuffer.reset();
+                 cpuTexture.reset();
+                 readBuffer.reset();
+                 renderer.reset();
++                companionRenderer.reset();
++                companionWanted = false;
++                lastMode = -1;
+                 width = height = readRowBytes = 0;
+                 pending = false;
+             }
+         };
+ 
++        // Both screens' layouts: the half the game's picture goes in, and the other's (empty: the picture has it all).
++        struct Halves {
++            RenderRect picture;
++            RenderRect companion;
++            bool split = false;
++        };
++
++        Halves halvesFor(uint32_t layout, int mode, uint32_t width, uint32_t height) {
++            Halves h;
++            h.picture = RenderRect(0, 0, int32_t(width), int32_t(height));
++            if ((layout == 0) || ((mode != 2) && (mode != 3))) {
++                return h;
++            }
++
++            // The upper screen's half first (top, or left side by side).
++            RenderRect first, second;
++            if (layout == 2) {
++                first = RenderRect(0, 0, int32_t(width / 2), int32_t(height));
++                second = RenderRect(int32_t(width / 2), 0, int32_t(width), int32_t(height));
++            }
++            else {
++                first = RenderRect(0, 0, int32_t(width), int32_t(height / 2));
++                second = RenderRect(0, int32_t(height / 2), int32_t(width), int32_t(height));
++            }
++
++            const bool secondWindowUpper = (blitz_ds_second_on_top != 0);
++            const RenderRect &secondWindow = secondWindowUpper ? first : second;
++            const RenderRect &firstWindow = secondWindowUpper ? second : first;
++            // Companion: the picture's on the first window. Stylus: on the second.
++            h.picture = (mode == 3) ? secondWindow : firstWindow;
++            h.companion = (mode == 3) ? firstWindow : secondWindow;
++            h.split = true;
++            return h;
++        }
++
++        // A window of w x h fitted whole inside r, centred.
++        RenderRect fitInside(const RenderRect &r, uint32_t w, uint32_t h) {
++            const float rw = float(r.right - r.left), rh = float(r.bottom - r.top);
++            if ((w == 0) || (h == 0) || (rw <= 0.0f) || (rh <= 0.0f)) {
++                return r;
++            }
++
++            const float s = std::min(rw / float(w), rh / float(h));
++            const float fw = float(w) * s, fh = float(h) * s;
++            const int32_t left = r.left + int32_t(lroundf((rw - fw) * 0.5f));
++            const int32_t top = r.top + int32_t(lroundf((rh - fh) * 0.5f));
++            return RenderRect(left, top, std::min(r.right, left + int32_t(lroundf(fw))), std::min(r.bottom, top + int32_t(lroundf(fh))));
++        }
++
+         Recorder &recorder() {
+             static Recorder *r = new Recorder();  // lives as long as the process: at exit the device goes first
+             return *r;
+@@ -148,10 +260,12 @@ namespace RT64 {
+         }
+ 
+         if (!r.sinkSet || (r.device != device) || (r.resourcesGeneration != r.generation)) {
+-            if ((r.renderer != nullptr) || !r.wrapped.empty() || (r.cpuTexture != nullptr)) {
++            if ((r.renderer != nullptr) || !r.wrapped.empty() || (r.cpuTexture != nullptr) || (r.windowChain != nullptr)) {
+                 r.release();
+             }
+ 
++            r.windowFailed = false;
++
+             r.device = device;
+             r.resourcesGeneration = r.generation;
+             if (!r.sinkSet) {
+@@ -177,7 +291,7 @@ namespace RT64 {
+         r.lastFrame = now;
+ 
+         const uint32_t width = r.sink.width, height = r.sink.height;
+-        if ((width != r.width) || (height != r.height)) {
++        if ((width != r.width) || (height != r.height) || (r.windowFailed && r.windowPath)) {
+             r.release();
+             r.width = width;
+             r.height = height;
+@@ -220,32 +334,58 @@ namespace RT64 {
+             gpu = true;
+         }
+ #   endif
+-        if (!gpu) {
+-            if (r.sink.cpu_frame == nullptr) {
+-                return;
+-            }
++        // The encoder's surface, if the sink has one (Vulkan; not when it failed for this sink).
++        if (!gpu && !r.windowTried) {
++            r.windowTried = true;
++            r.windowPath = !r.windowFailed && (r.sink.window != nullptr) && (api != nullptr) && (strcmp(api, "Vulkan") == 0) && !cpuForced();
++        }
+ 
+-            if (r.cpuTexture == nullptr) {
+-                r.cpuTexture = device->createTexture(RenderTextureDesc::ColorTarget(width, height, recordFormat));
+-                const RenderTexture *attachment = r.cpuTexture.get();
+-                r.cpuFramebuffer = device->createFramebuffer(RenderFramebufferDesc(&attachment, 1));
+-                r.readRowBytes = ((width * 4) + 255) & ~255u;  // D3D12 wants rows on 256 bytes; the others take any
+-                r.readBuffer = device->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(r.readRowBytes) * height));
+-            }
++        const bool window = !gpu && r.windowPath;
++        // Both screens' layouts are drawn in a texture of ours that keeps the other screen's half between frames; on the GPU
++        // path it's copied to the sink's surface.
++        const bool layered = (r.sink.layout != 0);
++        if (!gpu && !window && (r.sink.cpu_frame == nullptr)) {
++            return;
++        }
++
++        // On the encoder surface path it's the chain's format (Android's surfaces take RGBA), copied as it is.
++        const RenderFormat ownFormat = window ? RenderFormat::R8G8B8A8_UNORM : recordFormat;
++        if ((!gpu || layered) && (r.cpuTexture == nullptr)) {
++            r.cpuTexture = device->createTexture(RenderTextureDesc::ColorTarget(width, height, ownFormat));
++            const RenderTexture *attachment = r.cpuTexture.get();
++            r.cpuFramebuffer = device->createFramebuffer(RenderFramebufferDesc(&attachment, 1));
++            r.lastMode = -1;
++        }
+ 
+-            target = r.cpuTexture.get();
+-            framebuffer = r.cpuFramebuffer.get();
++        if (!gpu && !window && (r.readBuffer == nullptr)) {
++            r.readRowBytes = ((width * 4) + 255) & ~255u;  // D3D12 wants rows on 256 bytes; the others take any
++            r.readBuffer = device->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(r.readRowBytes) * height));
+         }
+ 
++        RenderTexture *drawTarget = (gpu && !layered) ? target : r.cpuTexture.get();
++        RenderFramebuffer *drawFramebuffer = (gpu && !layered) ? framebuffer : r.cpuFramebuffer.get();
++
+         if (!r.noted && (r.sink.note != nullptr)) {
+             r.noted = true;
+-            r.sink.note(r.sink.user, (api != nullptr) ? api : "?", gpu ? "gpu" : "cpu");
++            r.sink.note(r.sink.user, (api != nullptr) ? api : "?", gpu ? "gpu" : window ? "window" : "cpu");
+         }
+ 
+         const auto hookStart = std::chrono::steady_clock::now();
+-        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target, RenderTextureLayout::COLOR_WRITE));
+-        commandList->setFramebuffer(framebuffer);
+-        commandList->clearColor();
++        const int mode = blitz_ds_mode;
++        const Halves halves = halvesFor(r.sink.layout, mode, width, height);
++        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(drawTarget, RenderTextureLayout::COLOR_WRITE));
++        commandList->setFramebuffer(drawFramebuffer);
++        if (!halves.split || (mode != r.lastMode)) {
++            commandList->clearColor();
++        }
++        else {
++            commandList->clearColor(0, RenderColor(), &halves.picture, 1);
++        }
++
++        r.lastMode = mode;
++        r.lastVI = *p.vi;
++        r.api = api;
++        r.companionWanted = halves.split;
+ 
+         VIRenderer::RenderParams c = p;
+         c.commandList = commandList;
+@@ -254,32 +394,155 @@ namespace RT64 {
+         c.partBottom = 1.0f;
+         c.partLeft = 0.0f;
+         c.partRight = 1.0f;
+-        c.targetWidth = width;
+-        c.targetHeight = height;
++        c.targetWidth = uint32_t(halves.picture.right - halves.picture.left);
++        c.targetHeight = uint32_t(halves.picture.bottom - halves.picture.top);
++        c.fitX = halves.picture.left;
++        c.fitY = halves.picture.top;
+         c.fit = !p.stored;
++        if (p.stored && halves.split && (p.storedAspect > 0.0f)) {
++            // Instant Replay's frame, in the picture's half.
++            const uint32_t aw = 1000, ah = uint32_t(lroundf(1000.0f / p.storedAspect));
++            c.storedAspect = 0.0f;
++            c.storedRect = fitInside(halves.picture, aw, ah);
++            c.targetWidth = width;
++            c.targetHeight = height;
++        }
++
+         commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(c.texture, RenderTextureLayout::SHADER_READ));
+-        r.renderer->render(c);
++        if ((r.sink.layout == 2) && (mode == 1) && !p.stored) {
++            // Side by side, the picture over both screens: each screen's share in its half, the upper's on the left, as the
++            // screens show them (the tall picture whole would be small in a wide clip).
++            const float split = std::clamp(float(blitz_ds_split), 0.05f, 0.95f);
++            for (uint32_t i = 0; i < 2; i++) {
++                c.part = true;
++                c.partTop = (i == 0) ? 0.0f : split;
++                c.partBottom = (i == 0) ? split : 1.0f;
++                c.targetWidth = width / 2;
++                c.targetHeight = height;
++                c.fitX = int32_t(i * (width / 2));
++                c.fitY = 0;
++                r.renderer->render(c);
++            }
++        }
++        else {
++            r.renderer->render(c);
++        }
+ 
+-        if (gpu) {
++        if (gpu && layered) {
++            const RenderTextureBarrier toCopy[] = { RenderTextureBarrier(drawTarget, RenderTextureLayout::COPY_SOURCE), RenderTextureBarrier(target, RenderTextureLayout::COPY_DEST) };
++            commandList->barriers(RenderBarrierStage::COPY, toCopy, 2);
++            commandList->copyTextureRegion(RenderTextureCopyLocation::Subresource(target), RenderTextureCopyLocation::Subresource(drawTarget));
++            const RenderTextureBarrier toRead[] = { RenderTextureBarrier(drawTarget, RenderTextureLayout::SHADER_READ), RenderTextureBarrier(target, RenderTextureLayout::SHADER_READ) };
++            commandList->barriers(RenderBarrierStage::GRAPHICS, toRead, 2);
++        }
++        else if (gpu) {
+             commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target, RenderTextureLayout::SHADER_READ));
+         }
++        else if (window) {
++            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(drawTarget, RenderTextureLayout::SHADER_READ));
++        }
+         else {
+-            commandList->barriers(RenderBarrierStage::COPY, RenderBufferBarrier(r.readBuffer.get(), RenderBufferAccess::WRITE), RenderTextureBarrier(target, RenderTextureLayout::COPY_SOURCE));
++            commandList->barriers(RenderBarrierStage::COPY, RenderBufferBarrier(r.readBuffer.get(), RenderBufferAccess::WRITE), RenderTextureBarrier(drawTarget, RenderTextureLayout::COPY_SOURCE));
+             commandList->copyTextureRegion(
+                 RenderTextureCopyLocation::PlacedFootprint(r.readBuffer.get(), recordFormat, width, height, 1, r.readRowBytes / 4),
+-                RenderTextureCopyLocation::Subresource(target));
+-            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target, RenderTextureLayout::SHADER_READ));
++                RenderTextureCopyLocation::Subresource(drawTarget));
++            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(drawTarget, RenderTextureLayout::SHADER_READ));
+         }
+ 
+         r.pending = true;
+         r.pendingGpu = gpu;
++        r.pendingWindow = window;
+         r.pendingSurface = surface;
+         r.pendingNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+         r.pendingGeneration = r.generation;
+         r.pendingHookUs = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - hookStart).count());
+     }
+ 
+-    void blitzRecordAfterWait() {
++    namespace {
++        // The encoder surface path, after the frame's wait: its chain made (the first time), an image taken if one's free
++        // (else the frame's dropped: the encoder's behind), the frame copied in by a submit of our own, and presented.
++        void deliverWindow(Recorder &r, RenderWorker *worker) {
++            if (r.windowChain == nullptr) {
++                void *native = nullptr;
++                const bool given = (r.sink.window != nullptr) && (r.sink.window(r.sink.user, r.api, &native) != 0) && (native != nullptr);
++#   if defined(__ANDROID__)
++                if (given) {
++                    plume_android_record_window(reinterpret_cast<ANativeWindow *>(native));
++                    RenderSwapChainDesc desc;
++                    desc.renderWindow = reinterpret_cast<ANativeWindow *>(native);
++                    desc.format = RenderFormat::R8G8B8A8_UNORM;
++                    desc.textureCount = 3;
++                    r.windowChain = worker->commandQueue->createSwapChain(desc);
++                    if ((r.windowChain != nullptr) && r.windowChain->needsResize()) {
++                        r.windowChain->resize();
++                    }
++                }
++#   endif
++                const bool ok = (r.windowChain != nullptr) && !r.windowChain->needsResize() &&
++                    (r.windowChain->getWidth() == r.width) && (r.windowChain->getHeight() == r.height);
++                const uint32_t chainWidth = (r.windowChain != nullptr) ? r.windowChain->getWidth() : 0, chainHeight = (r.windowChain != nullptr) ? r.windowChain->getHeight() : 0;
++                const uint32_t chainImages = (r.windowChain != nullptr) ? r.windowChain->getTextureCount() : 0;
++                fprintf(stderr, "[record] encoder surface: %s (%ux%u, %u images, %.0f MB)\n", ok ? "drawn to as a swap chain" : given ? "FAILED, the CPU path instead" : "none, the CPU path instead",
++                    chainWidth, chainHeight, chainImages, double(chainWidth) * double(chainHeight) * 4.0 * double(chainImages) / (1024.0 * 1024.0));
++                if (!ok) {
++                    r.windowChain.reset();
++#   if defined(__ANDROID__)
++                    plume_android_record_window(nullptr);
++#   endif
++                    r.windowFailed = true;  // the next frame makes the CPU path's textures
++                    r.skipped.fetch_add(1, std::memory_order_relaxed);
++                    return;
++                }
++
++                r.windowQueue = worker->commandQueue.get();
++                r.windowList = r.windowQueue->createCommandList();
++                r.windowFence = r.device->createCommandFence();
++                r.windowAcquired = r.device->createCommandSemaphore();
++                r.windowDrawn.clear();
++                for (uint32_t i = 0; i < r.windowChain->getTextureCount(); i++) {
++                    r.windowDrawn.emplace_back(r.device->createCommandSemaphore());
++                }
++            }
++
++            // The last frame's copy is long done by now (a frame ago); its list is free again.
++            if (r.windowInFlight) {
++                r.windowQueue->waitForCommandFence(r.windowFence.get());
++                r.windowInFlight = false;
++            }
++
++            uint32_t index = 0;
++            if (!r.windowChain->acquireTexture(r.windowAcquired.get(), &index) || (index >= r.windowDrawn.size())) {
++                r.skipped.fetch_add(1, std::memory_order_relaxed);
++                return;
++            }
++
++            RenderTexture *image = r.windowChain->getTexture(index);
++            RenderTexture *own = r.cpuTexture.get();
++            RenderCommandList *list = r.windowList.get();
++            list->begin();
++            const RenderTextureBarrier toCopy[] = { RenderTextureBarrier(own, RenderTextureLayout::COPY_SOURCE), RenderTextureBarrier(image, RenderTextureLayout::COPY_DEST) };
++            list->barriers(RenderBarrierStage::COPY, toCopy, 2);
++            list->copyTextureRegion(RenderTextureCopyLocation::Subresource(image), RenderTextureCopyLocation::Subresource(own));
++            list->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(own, RenderTextureLayout::SHADER_READ));
++            list->barriers(RenderBarrierStage::NONE, RenderTextureBarrier(image, RenderTextureLayout::PRESENT));
++            list->end();
++            const RenderCommandList *submitted = list;
++            RenderCommandSemaphore *waitSemaphore = r.windowAcquired.get();
++            RenderCommandSemaphore *signalSemaphore = r.windowDrawn[index].get();
++            r.windowQueue->executeCommandLists(&submitted, 1, &waitSemaphore, 1, &signalSemaphore, 1, r.windowFence.get());
++            r.windowInFlight = true;
++            const int64_t queuedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++            if (r.sink.window_frame != nullptr) {
++                r.sink.window_frame(r.sink.user, r.pendingNs, queuedNs);
++            }
++
++            if (!r.windowChain->present(index, &signalSemaphore, 1)) {
++                r.skipped.fetch_add(1, std::memory_order_relaxed);
++            }
++        }
++    }
++
++    void blitzRecordAfterWait(RenderWorker *worker) {
+         Recorder &r = recorder();
+         std::unique_lock<std::mutex> lock(r.mutex);
+         if (!r.pending) {
+@@ -295,12 +558,18 @@ namespace RT64 {
+         if (r.pendingGpu) {
+             r.sink.surface_done(r.sink.user, r.pendingSurface, r.pendingNs);
+         }
++        else if (r.pendingWindow) {
++            if (worker != nullptr) {
++                deliverWindow(r, worker);
++            }
++        }
+         else if (r.readBuffer != nullptr) {
+             const RenderRange range(0, uint64_t(r.readRowBytes) * r.height);
+             const uint8_t *mapped = reinterpret_cast<const uint8_t *>(r.readBuffer->map(0, &range));
+             if (mapped != nullptr) {
+                 r.sink.cpu_frame(r.sink.user, mapped, r.width, r.height, r.readRowBytes, r.pendingNs);
+-                r.readBuffer->unmap();
++                const RenderRange nothingWritten(0, 0);  // no flush of the CPU's cache (non-coherent memory): ~5 ms a 1080p frame
++                r.readBuffer->unmap(0, &nothingWritten);
+             }
+         }
+ 
+@@ -309,6 +578,68 @@ namespace RT64 {
+         r.hookUs.fetch_add(us, std::memory_order_relaxed);
+         notePeak(r.hookMaxUs, us);
+     }
++
++    void blitzRecordWindow(RenderDevice *device, RenderCommandList *commandList, const ShaderLibrary *shaderLibrary, const RenderSwapChain *swapChain,
++        RenderTexture *texture, bool secondWindow)
++    {
++        Recorder &r = recorder();
++        std::unique_lock<std::mutex> lock(r.mutex);
++        if (!r.sinkSet || (r.sink.layout == 0) || !r.companionWanted || (r.cpuTexture == nullptr) || (r.device != device) ||
++            (r.resourcesGeneration != r.generation) || (texture == nullptr) || (swapChain == nullptr) || (shaderLibrary == nullptr))
++        {
++            return;
++        }
++
++        // A Metal drawable can't be sampled (framebufferOnly): there the other screen's half stays empty.
++        if ((r.api == nullptr) || (strcmp(r.api, "Metal") == 0)) {
++            return;
++        }
++
++        const int mode = blitz_ds_mode;
++        if ((mode != r.lastMode) || ((mode == 2) && !secondWindow) || ((mode == 3) && secondWindow)) {
++            return;  // not the other screen's window this frame
++        }
++
++        const Halves halves = halvesFor(r.sink.layout, mode, r.width, r.height);
++        if (!halves.split) {
++            return;
++        }
++
++        r.companionWanted = false;
++        const auto start = std::chrono::steady_clock::now();
++        if (r.companionRenderer == nullptr) {
++            r.companionRenderer = std::make_unique<VIRenderer>();
++        }
++
++        const uint32_t windowWidth = swapChain->getWidth(), windowHeight = swapChain->getHeight();
++        RenderTexture *own = r.cpuTexture.get();
++        const RenderTextureBarrier toDraw[] = { RenderTextureBarrier(texture, RenderTextureLayout::SHADER_READ), RenderTextureBarrier(own, RenderTextureLayout::COLOR_WRITE) };
++        commandList->barriers(RenderBarrierStage::GRAPHICS, toDraw, 2);
++        commandList->setFramebuffer(r.cpuFramebuffer.get());
++        commandList->clearColor(0, RenderColor(), &halves.companion, 1);
++
++        VIRenderer::RenderParams c;
++        c.device = device;
++        c.commandList = commandList;
++        c.texture = texture;
++        c.swapChain = swapChain;
++        c.shaderLibrary = shaderLibrary;
++        c.resolutionScale = { 1.0f, 1.0f };
++        c.downsamplingScale = 1;
++        c.textureWidth = windowWidth;
++        c.textureHeight = windowHeight;
++        c.filtering = UserConfiguration::Filtering::Linear;
++        c.vi = &r.lastVI;
++        c.targetWidth = r.width;
++        c.targetHeight = r.height;
++        c.stored = true;
++        c.storedRect = fitInside(halves.companion, windowWidth, windowHeight);
++        r.companionRenderer->render(c);
++        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(own, RenderTextureLayout::SHADER_READ));
++
++        const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
++        r.hookUs.fetch_add(us, std::memory_order_relaxed);
++    }
+ };
+ 
+ extern "C" {
+diff --git a/src/hle/rt64_blitz_record.h b/src/hle/rt64_blitz_record.h
+index 4002357..3d795fa 100644
+--- a/src/hle/rt64_blitz_record.h
++++ b/src/hle/rt64_blitz_record.h
+@@ -18,6 +18,13 @@ namespace RT64 {
+     void blitzRecordFrame(RenderDevice *device, const char *api, RenderCommandList *commandList, const VIRenderer::RenderParams &p,
+         uint32_t origin, uint64_t workloadId);
+ 
+-    // After that command list has been submitted and waited for: the frame goes to the game's side.
+-    void blitzRecordAfterWait();
++    // After that command list has been submitted and waited for: the frame goes to the game's side. worker: the present
++    // thread's (its queue takes the encoder surface path's own small submit).
++    void blitzRecordAfterWait(RenderWorker *worker);
++
++    // BLITZ DS, both screens recorded (the sink's layout 1 or 2): a window's own image, its pass drawn (UI and all) and
++    // before its barrier to PRESENT, into the other screen's half of the recording, for the next frame. Only the window
++    // that doesn't show the picture is taken, and once per recorded frame. secondWindow: the second swap chain's.
++    void blitzRecordWindow(RenderDevice *device, RenderCommandList *commandList, const ShaderLibrary *shaderLibrary, const RenderSwapChain *swapChain,
++        RenderTexture *texture, bool secondWindow);
+ };
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index 3bdb39e..ea8d3af 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -572,7 +572,7 @@ namespace RT64 {
+                     statPictureFirst.fetch_add(1, std::memory_order_relaxed);
+                     blitzPhase(BlitzWatchPresent, "replay");
+                     blitzReplayRead(ext.presentGraphicsWorker);
+-                    blitzRecordAfterWait();
++                    blitzRecordAfterWait(ext.presentGraphicsWorker);
+                     blitzPhase(BlitzWatchPresent, "frame");
+                     releaseWorkload();
+                     firstSkipped = uiSkip(firstChainNew);
+@@ -626,6 +626,9 @@ namespace RT64 {
+                     if (inspector != nullptr) {
+                         inspector->draw(commandList);
+                     }
++
++                    // The recorder, both screens: this window as shown, when the picture's on the other (Stylus's tiles).
++                    blitzRecordWindow(ext.device, commandList, ext.shaderLibrary, ext.swapChain, swapChainTexture, false);
+                     
+                     commandList->barriers(RenderBarrierStage::NONE, RenderTextureBarrier(swapChainTexture, RenderTextureLayout::PRESENT));
+                     commandList->end();
+@@ -646,7 +649,7 @@ namespace RT64 {
+                 if (!pictureDrawn) {
+                     blitzPhase(BlitzWatchPresent, "replay");
+                     blitzReplayRead(ext.presentGraphicsWorker);
+-                    blitzRecordAfterWait();
++                    blitzRecordAfterWait(ext.presentGraphicsWorker);
+ 
+                     // Also reached with no game frame to show (renderParams without a VI): the hook still draws.
+                     blitzPhase(BlitzWatchPresent, "second");
+@@ -964,6 +967,9 @@ namespace RT64 {
+             blitz_ds_second_hook(commandList, framebuffer);
+         }
+ 
++        // The recorder, both screens: this window as shown, when the picture's on the first (Companion's panels).
++        blitzRecordWindow(ext.device, commandList, ext.shaderLibrary, secondChain.get(), texture, true);
++
+         commandList->barriers(RenderBarrierStage::NONE, RenderTextureBarrier(texture, RenderTextureLayout::PRESENT));
+         commandList->end();
+         const RenderCommandList *submitted = commandList;
+diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
+index 548cde4..b0929d0 100644
+--- a/src/render/rt64_vi_renderer.cpp
++++ b/src/render/rt64_vi_renderer.cpp
+@@ -83,16 +83,16 @@ namespace RT64 {
+             const float pictureWidth = std::max(float(scissor.right - scissor.left), 1.0f);
+             const float pictureHeight = std::max(float(scissor.bottom - scissor.top), 1.0f);
+             const float s = std::min(targetWidth / pictureWidth, targetHeight / pictureHeight);
+-            const float offsetX = (targetWidth - pictureWidth * s) * 0.5f - float(scissor.left) * s;
+-            const float offsetY = (targetHeight - pictureHeight * s) * 0.5f - float(scissor.top) * s;
++            const float offsetX = (targetWidth - pictureWidth * s) * 0.5f - float(scissor.left) * s + float(p.fitX);
++            const float offsetY = (targetHeight - pictureHeight * s) * 0.5f - float(scissor.top) * s + float(p.fitY);
+             RenderViewport fitted = viewport;
+             fitted.x = viewport.x * s + offsetX;
+             fitted.y = viewport.y * s + offsetY;
+             fitted.width = viewport.width * s;
+             fitted.height = viewport.height * s;
+             viewport = fitted;
+-            scissor = RenderRect(std::max(0L, lround(float(scissor.left) * s + offsetX)), std::max(0L, lround(float(scissor.top) * s + offsetY)),
+-                std::min(long(p.targetWidth), lround(float(scissor.right) * s + offsetX)), std::min(long(p.targetHeight), lround(float(scissor.bottom) * s + offsetY)));
++            scissor = RenderRect(std::max(long(p.fitX), lround(float(scissor.left) * s + offsetX)), std::max(long(p.fitY), lround(float(scissor.top) * s + offsetY)),
++                std::min(long(p.fitX) + long(p.targetWidth), lround(float(scissor.right) * s + offsetX)), std::min(long(p.fitY) + long(p.targetHeight), lround(float(scissor.bottom) * s + offsetY)));
+         }
+         if (p.part) {
+             // The picture is what the scissor shows; stretch that so the part chosen fills the screen.
+@@ -102,15 +102,17 @@ namespace RT64 {
+             const float pictureHeight = std::max(float(scissor.bottom - scissor.top), 1.0f);
+             const float scaleX = (targetWidth / std::max(p.partRight - p.partLeft, 0.01f)) / pictureWidth;
+             const float scaleY = (targetHeight / std::max(p.partBottom - p.partTop, 0.01f)) / pictureHeight;
++            // The recorder (fit with part): the screen's share in one half of its target, at fitX, fitY.
++            const float partX = p.fit ? float(p.fitX) : 0.0f, partY = p.fit ? float(p.fitY) : 0.0f;
+             RenderViewport part;
+-            part.x = (viewport.x - float(scissor.left)) * scaleX - p.partLeft * pictureWidth * scaleX;
++            part.x = (viewport.x - float(scissor.left)) * scaleX - p.partLeft * pictureWidth * scaleX + partX;
+             part.width = viewport.width * scaleX;
+-            part.y = (viewport.y - float(scissor.top)) * scaleY - p.partTop * pictureHeight * scaleY;
++            part.y = (viewport.y - float(scissor.top)) * scaleY - p.partTop * pictureHeight * scaleY + partY;
+             part.height = viewport.height * scaleY;
+             part.minDepth = viewport.minDepth;
+             part.maxDepth = viewport.maxDepth;
+             viewport = part;
+-            scissor = RenderRect(0, 0, int32_t(targetWidth), int32_t(targetHeight));
++            scissor = RenderRect(int32_t(partX), int32_t(partY), int32_t(partX + targetWidth), int32_t(partY + targetHeight));
+         }
+         if (p.stored && (p.storedAspect > 0.0f)) {
+             const float targetWidth = float((p.targetWidth > 0) ? p.targetWidth : p.swapChain->getWidth());
+@@ -143,8 +145,9 @@ namespace RT64 {
+             const float f = (float(pictureW) + 2.0f * trim) / float(pictureW);
+             viewport.x = pivot - (pivot - viewport.x) * f;
+             viewport.width *= f;
+-            if (scissor.left <= 2) scissor.left = 0;
+-            if (scissor.right >= int32_t(targetWidth) - 2) scissor.right = int32_t(targetWidth);
++            const int32_t edgeLeft = p.fit ? p.fitX : 0;  // the recorder's half
++            if (scissor.left <= edgeLeft + 2) scissor.left = edgeLeft;
++            if (scissor.right >= edgeLeft + int32_t(targetWidth) - 2) scissor.right = edgeLeft + int32_t(targetWidth);
+         }
+ 
+         // The same at the bottom, for the picture over two screens: the game's last rows are its border colour too, ~10 px
+diff --git a/src/render/rt64_vi_renderer.h b/src/render/rt64_vi_renderer.h
+index 775f27b..9e6f003 100644
+--- a/src/render/rt64_vi_renderer.h
++++ b/src/render/rt64_vi_renderer.h
+@@ -48,6 +48,9 @@ namespace RT64 {
+             // The recorder (rt64_blitz_record.cpp): the picture as the window shows it, made as big as it fits on the
+             // target (targetWidth x targetHeight) and centred, the rest left as cleared (letterbox or pillarbox).
+             bool fit = false;
++            // With fit: where that target starts on the real one (BLITZ DS, both screens recorded: one half of it).
++            int32_t fitX = 0;
++            int32_t fitY = 0;
+         };
+ 
+         VIRenderer();

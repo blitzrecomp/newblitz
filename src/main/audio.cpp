@@ -8,6 +8,7 @@
 // the game keeps running silently meanwhile. BLITZ_AUDIO_DROP_TEST=<s> closes the device after s
 // seconds to exercise that path.
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstdio>
 #include <mutex>
@@ -22,6 +23,7 @@
 #include "recompui/recompui.h"
 
 #include "blitz_audio.h"
+#include "recorder.h"
 
 namespace {
     constexpr uint32_t channels = 2;
@@ -39,6 +41,11 @@ namespace {
     // BLITZ_AUDIO_DUMP=<file>: also write everything queued on the device there (raw float32 stereo
     // at the device rate) for offline checks.
     FILE* dump_file = nullptr;
+    // The recorder (recorder.cpp): the game's sound at full level, whatever the volume or BLITZ_MUTE, resampled to 48 kHz
+    // on its own stream, so a clip doesn't change with the device's rate or the player's volume.
+    SDL_AudioStream* record_stream = nullptr;
+    uint32_t record_stream_rate = 0;
+    constexpr int record_rate = 48000;
     uint32_t last_reopen_try = 0;  // SDL ticks
 
     void rebuild_stream();
@@ -124,6 +131,35 @@ namespace blitz::audio {
                 fprintf(stderr, "[audio] host queue over %u ms, dropping buffers (%u so far)\n", max_queued_ms, dropped_buffers);
             }
             return;
+        }
+
+        if (blitz::recorder::audio_wanted()) {
+            // When this buffer will be heard: after what's queued ahead of it.
+            const int64_t hear_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() +
+                (int64_t)queued_output_frames() * 1000000000ll / (int64_t)output_sample_rate.load();
+            if (record_stream == nullptr || record_stream_rate != sample_rate) {
+                if (record_stream != nullptr) SDL_FreeAudioStream(record_stream);
+                record_stream = SDL_NewAudioStream(AUDIO_F32, channels, sample_rate, AUDIO_F32, channels, record_rate);
+                record_stream_rate = sample_rate;
+            }
+            static std::vector<float> record_in, record_out;
+            record_in.resize(sample_count);
+            for (size_t i = 0; i + 1 < sample_count; i += channels) {
+                record_in[i + 0] = audio_data[i + 1] * (0.5f / 32768.0f);
+                record_in[i + 1] = audio_data[i + 0] * (0.5f / 32768.0f);
+            }
+            if (record_stream != nullptr && SDL_AudioStreamPut(record_stream, record_in.data(), (int)(record_in.size() * sizeof(float))) == 0) {
+                const int available = SDL_AudioStreamAvailable(record_stream);
+                if (available > 0) {
+                    record_out.resize((size_t)available / sizeof(float));
+                    const int got = SDL_AudioStreamGet(record_stream, record_out.data(), available);
+                    if (got > 0) blitz::recorder::audio_tap(record_out.data(), (size_t)got / output_bytes_per_frame, channels, record_rate, hear_ns);
+                }
+            }
+        }
+        else if (record_stream != nullptr) {
+            SDL_FreeAudioStream(record_stream);
+            record_stream = nullptr;
         }
 
         // RDRAM's word byteswap also swaps each pair of 16-bit samples, so right comes first.

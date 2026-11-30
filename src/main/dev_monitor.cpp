@@ -5,6 +5,11 @@
 #include "librecomp/game.hpp"
 #include <algorithm>
 #include <atomic>
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <execinfo.h>
+#endif
+#include <cstring>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -237,10 +242,79 @@ extern "C" void blitz_log_add_player(uint8_t* rdram, int32_t player) {
             valid(syn) ? r32((int32_t)syn) : 0);
 }
 
+// The hitch hunt: play select's setup ends with process_sleep(4) (ovl_a 0x8032B848), 74 ms with drawing off, the most of
+// the hitch at every play start. BLITZ_PS_SLEEP=skip, or live "PSSLEEP skip|keep": that one sleep is skipped.
+static std::atomic<bool> ps_sleep_armed{false};
+static std::atomic<int> ps_sleep_mode{-1};  // -1 unread, 0 keep, 1 skip
+extern "C" void blitz_ps_sleep_set(int skip) { ps_sleep_mode = skip; fprintf(stderr, "[pssleep] %s\n", skip ? "skip" : "keep"); }
+extern "C" void blitz_ps_sleep_arm(void) { ps_sleep_armed = true; }
+extern "C" int blitz_ps_sleep_skip(void) {
+    if (!ps_sleep_armed.exchange(false)) return 0;
+    if (ps_sleep_mode.load() < 0) { const char* e = getenv("BLITZ_PS_SLEEP"); ps_sleep_mode = (e != nullptr && strcmp(e, "keep") == 0) ? 0 : 1; }  // skipped unless BLITZ_PS_SLEEP=keep
+    return ps_sleep_mode.load() == 1 ? 1 : 0;
+}
+
+// The hitch hunt's lines ([mark], [draw] here; fps_counter.cpp's [gap]): only with BLITZ_HITCH_LOG=1 or the Development
+// rows shown (config.cpp show_development → blitz_hitch_log_set). Without them the hooks return at once; the [fps] line
+// still counts the hitches every few seconds.
+static std::atomic<bool> hitch_log_dev{false};
+extern "C" void blitz_hitch_log_set(int on) { hitch_log_dev = on != 0; }
+extern "C" int blitz_hitch_log(void) {
+    static const bool env = [] { const char* e = getenv("BLITZ_HITCH_LOG"); return e != nullptr && e[0] == '1'; }();
+    return (env || hitch_log_dev.load(std::memory_order_relaxed)) ? 1 : 0;
+}
+
+// The hitch hunt: points inside play select's setup (ovl_a_func_8032B330), timed from its drawing switch-off.
+static std::atomic<int64_t> draw_off_us{0};
+static int64_t mono_us() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+extern "C" void blitz_mark_point(uint32_t addr) {
+    if (!blitz_hitch_log()) return;
+    static uint32_t last_addr = 0;
+    static int count = 0;
+    count = (addr == last_addr) ? count + 1 : 1;
+    if (count <= 2 || count % 50 == 0) fprintf(stderr, "[mark] %08X at +%.1f ms (x%d)\n", addr, (mono_us() - draw_off_us.load()) / 1000.0, count);
+    last_addr = addr;
+}
+
+// The hitch hunt: func_802741B0(on), the game's drawing switch, with its caller; said when it changes.
+extern "C" void blitz_draw_switch(int32_t on, uint32_t ra) {
+    if (!blitz_hitch_log()) return;
+    static int32_t last = -1;
+    if ((on != 0) != (last != 0) || last < 0) {
+        char who[256] = "";
+#if defined(__APPLE__)
+        void* frames[6];
+        const int n = backtrace(frames, 6);
+        for (int i = 1; i < n && i < 5; i++) {
+            Dl_info info{};
+            if (dladdr(frames[i], &info) && info.dli_sname != nullptr) {
+                strncat(who, " < ", sizeof(who) - strlen(who) - 1);
+                strncat(who, info.dli_sname, sizeof(who) - strlen(who) - 1);
+            }
+        }
+#endif
+        if (!on) draw_off_us = mono_us();
+        fprintf(stderr, "[draw] %s at +%.1f ms%s\n", on ? "on" : "off", on ? (mono_us() - draw_off_us.load()) / 1000.0 : 0.0, who);
+        (void)ra;
+    }
+    last = on;
+}
+
+// The hitch hunt (fps_counter.cpp): a word of game RAM, 0 before the first SP task.
+extern "C" uint32_t blitz_peek32(uint32_t addr) { return rdram_base != nullptr ? r32((int32_t)addr) : 0; }
+
+static std::atomic<uint64_t> gfx_tasks_total{0}, audio_tasks_total{0};
+extern "C" void blitz_sp_task_counts(uint64_t* gfx, uint64_t* audio) {
+    *gfx = gfx_tasks_total.load(std::memory_order_relaxed);
+    *audio = audio_tasks_total.load(std::memory_order_relaxed);
+}
+
 extern "C" void blitz_on_sp_task(uint8_t* rdram, int32_t task) {
     if (rdram_base == nullptr) {
         rdram_base = rdram;
     }
+    if (r32(task) == 1) gfx_tasks_total.fetch_add(1, std::memory_order_relaxed);
+    else audio_tasks_total.fetch_add(1, std::memory_order_relaxed);
     if (r32(task) == 1) {  // M_GFXTASK
         last_gfx_ucode = r32(task + 0x10);
         last_gfx_dlist = r32(task + 0x30);

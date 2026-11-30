@@ -46,6 +46,8 @@ namespace blitz {
 }
 extern "C" int blitz_play_select_on_screen(void);  // gfx_ext.cpp
 
+namespace blitz { bool autopilot_engaged(); }  // autopilot.cpp: the CPU plays both sides
+
 namespace {
     constexpr uint32_t players = 0x802D1590, stride = 0xB98;
     constexpr uint32_t f_index = 0xB14, f_slot = 0xB20;
@@ -91,8 +93,9 @@ namespace {
         return true;
     }
 
-    // A side with a human on it: any of its seven players controlled from a player slot.
+    // A side with a human on it: any of its seven players controlled from a player slot. None under Autopilot.
     bool human_side(uint8_t* rdram, int side) {
+        if (blitz::autopilot_engaged()) return false;
         for (int s = 0; s < 7; s++) {
             int slot = rd(rdram, rec(side * 7 + s) + f_slot);
             if (slot >= 0 && slot <= 3) return true;

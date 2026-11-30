@@ -41,6 +41,7 @@ extern "C" void blitz_ps5_crumb(const char* step);  // platform_ps5.cpp: /data/b
 #ifdef BLITZ_IOS
 namespace blitz { void ios_keep_landscape(); }  // platform_ios.mm
 extern "C" void blitz_rt64_gpu_away(int away);  // RT64 (platform/rt64-patches/0037): no GPU work while it's set
+extern "C" void blitz_rt64_flush_textures();    // RT64 (platform/rt64-patches/0047): every game texture uploads again once
 namespace blitz { extern std::atomic_bool background_hold; }  // replay.cpp: the game holds at its dispatcher
 #endif
 #if BLITZ_HAS_FILE_DIALOG_NFD
@@ -81,6 +82,7 @@ namespace blitz { extern std::atomic_bool background_hold; }  // replay.cpp: the
 #include "recompui/recompui.h"
 #include "ui_kit.h"
 #include "install_expiry.h"
+#include "recorder.h"
 #include "recompui/program_config.h"
 #include "recompui/renderer.h"
 #include "recompui/config.h"
@@ -216,7 +218,12 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
                 break;
             case SDL_APP_DIDENTERFOREGROUND:
                 fprintf(stderr, "[app] active at %u ms\n", SDL_GetTicks());
-                if (resigned) recompui::renew_textures();  // before the GPU's let go: the first present back draws them anew
+                if (resigned) {
+                    recompui::renew_textures();  // before the GPU's let go: the first present back draws them anew
+                    // The game's textures too: one uploaded around the switch can be left undefined, and RT64 keeps it by
+                    // its hash for as long as it's drawn (a jersey as static for the rest of a game, the team's iPhone, 2026-11-28).
+                    blitz_rt64_flush_textures();
+                }
                 resigned = false;
                 blitz_rt64_gpu_away(0);
                 break;
@@ -359,6 +366,7 @@ namespace blitz {
     void season_pregame_update();      // season_pregame.cpp (Modern)
     void party_tab_refresh();  // tournament.cpp
     bool checkpoint_quit_prompt();
+    void autopilot_update();           // autopilot.cpp
     void ui_tick();                    // fps_counter.cpp
     void ui_step(const char* step);    //   ... and where in the tick the UI thread is (the PS5's stall line names it)
 }
@@ -377,6 +385,8 @@ void update_gfx(void*) {
     blitz::savestate_startup_prompt();
     blitz::ui_step("party");
     blitz::party_update();
+    blitz::ui_step("autopilot");
+    blitz::autopilot_update();
     blitz::soft_restart_ui_update();
     // First-time hints (hints.cpp), a few times a second.
     {
@@ -522,6 +532,7 @@ static std::atomic<int> soft_restart_ui{0};
 
 namespace blitz {
     void log_shutdown();  // app_log.cpp
+    void save_sync_at_quit();  // save_sync.cpp
     void soft_reset_run_hooks();  // soft_restart.cpp
     void show_launcher();         // below
     void reset_data_pending(const std::filesystem::path& app_folder, const char* when);  // reset_data.cpp
@@ -726,7 +737,7 @@ static void restart_app(char** argv) {
     if (CreateProcessW(exe_w, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        std::exit(0);
+        std::_Exit(0);  // as at main's end: no static destructors under the renderer, which is never taken down
     }
     fprintf(stderr, "[restart] CreateProcess failed: %lu\n", GetLastError());
 #elif !defined(BLITZ_MACOS) && !defined(BLITZ_PLATFORM_LINUX)
@@ -1209,6 +1220,19 @@ void reorder_texture_pack(recomp::mods::ModContext&) {
 }
 
 int main(int argc, char** argv) {
+#if defined(__ANDROID__)
+    // main runs once per process: the settings can't be loaded twice (config::finalize throws "Configurations have already
+    // been loaded", 4 crash reports, 0.9.0 to 1.0.7). A quit ends the process (BlitzActivity.onDestroy), so a second run here
+    // means something kept it: the app starts again in a fresh one instead.
+    static bool main_ran = false;
+    if (main_ran) {
+        fprintf(stderr, "[quit] main started again in the same process: New Blitz starts again in a new one\n");
+        blitz::relaunch_app();
+        blitz::log_shutdown();
+        std::_Exit(0);
+    }
+    main_ran = true;
+#endif
     blitz::early_init();  // the platform's first step (blitz_host.h): Linux finds its resources
     BOOT_CRUMB("main");
 #ifdef _WIN32
@@ -1551,6 +1575,7 @@ int main(int argc, char** argv) {
     blitz::init_config();
     blitz::firstrun_settings_loaded();  // [firstrun] lines 2 and 3
     blitz::dev_input_early();           // dev: live commands reach the launcher and setup (tools/live.sh)
+    blitz::recorder::startup();         // BLITZ_RECORD=1: the in-game recorder from the start (recorder.cpp)
     blitz::crash_report_at_start();     // the last run crashed and reports are on: one goes, in the background
     if (blitz::restart_available) recompui::config::set_restart_callback(blitz::request_restart);  // the header's Restart
     recomp::set_soft_reset_callbacks(blitz::soft_reset_between, blitz::soft_reset_failed);  // restart in place
@@ -1650,6 +1675,13 @@ int main(int argc, char** argv) {
         }).detach();
     }
 
+#if defined(BLITZ_PLATFORM_DESKTOP) || defined(BLITZ_PLATFORM_PHONE)
+    // The process ends after recomp::start (main's end), so the renderer is never taken down: RT64's shutdown frees its
+    // workload queue under its present thread, which aborted quits ("mutex lock failed", an iPhone's Settings quit, and
+    // Android's). The PS5 keeps the runtime's own shutdown (n64modernruntime 0043).
+    ultramodern::renderer::set_kept_at_quit(true);
+#endif
+
     BOOT_CRUMB("recomp::start (launcher next)");
     recomp::start(
         project_version,
@@ -1664,9 +1696,12 @@ int main(int argc, char** argv) {
         threads_callbacks
     );
 
+    fprintf(stderr, "[quit] the game has stopped and its saves are written\n");
+    blitz::save_sync_at_quit();  // a Cloud Sync under way gets a few seconds to finish
 #if BLITZ_HAS_FILE_DIALOG_NFD
     NFD_Quit();
 #endif
+    blitz::recorder::shutdown();  // the in-game recorder's clip, finished (recorder.cpp)
     blitz::capture_shutdown();  // finish a clip being recorded
     // Reset Data or Restore a Backup asked for this quit: the folder is cleared (or restored) now, with the game stopped.
     blitz::reset_data_pending(recompui::file::get_app_folder_path(), "quit");
@@ -1674,12 +1709,20 @@ int main(int argc, char** argv) {
     if (restart_requested) {
         restart_app(argv);
     }
-#if defined(BLITZ_IOS)
+#if defined(BLITZ_IOS) || defined(BLITZ_PLATFORM_DESKTOP)
     // iOS keeps an app running when SDL_main returns, so Quit left it on screen (the crash after it used to close it, and
-    // went with n64modernruntime 0014). The game's other threads may still be running: end the process here, the log first.
+    // went with n64modernruntime 0014). The game's other threads may still be running and the renderer was never taken
+    // down (above): the process ends here, the log first, before any static destructor runs under them. A computer the same.
     fprintf(stderr, "[quit] the process ends\n");
     blitz::log_shutdown();
-    _exit(0);
+    std::_Exit(0);
+#elif defined(__ANDROID__)
+    // Android: SDL finishes the activity when main returns, and its onDestroy ends the process (BlitzActivity.java), after
+    // clearing the marker that would call this run a dead one. A process kept alive would run main again, which can't work
+    // (the check at main's start).
+    fprintf(stderr, "[quit] main returns: the activity closes and the process ends with it\n");
+    fflush(stdout);
+    fflush(stderr);
 #endif
     return EXIT_SUCCESS;
 }

@@ -41,6 +41,9 @@
 
 extern "C" void blitz_redo_play_top(uint8_t* rdram);  // savestate.cpp
 extern "C" void blitz_redo_clear();
+extern "C" void blitz_autopilot_play_top(uint8_t* rdram);   // autopilot.cpp
+extern "C" void blitz_autopilot_game_over(uint8_t* rdram);
+namespace blitz { bool autopilot_engaged(); }
 
 namespace blitz {
     void post_notice(const std::string& msg);  // notices.cpp
@@ -235,7 +238,9 @@ extern "C" {
     // Top of the per-play loop.
     void blitz_checkpoint_save(uint8_t* rdram) {
         blitz_redo_play_top(rdram);  // savestate.cpp: Redo Play's snapshot of this play
-        if (rd(rdram, phase) != 2 || !enabled()) return;
+        blitz_autopilot_play_top(rdram);  // autopilot.cpp: on or off from this play
+        // An Autopilot game isn't anybody's to resume.
+        if (rd(rdram, phase) != 2 || !enabled() || blitz::autopilot_engaged()) return;
         // A game the player chose to keep waits for its own teams: another game neither replaces nor clears it.
         {
             Checkpoint kept;
@@ -263,8 +268,8 @@ extern "C" {
 
     // Game over: nothing to resume.
     void blitz_checkpoint_clear(uint8_t* rdram) {
-        (void)rdram;
         blitz_redo_clear();  // game over: nothing to redo
+        blitz_autopilot_game_over(rdram);
         in_progress = false;
         if (!keeping_other) discard();
     }

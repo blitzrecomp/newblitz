@@ -316,6 +316,14 @@ text = "    blitz_cpu_fg_fake(rdram, ctx);"
 func = "ovl_a_func_8033067C"
 before_vram = 0x8033067C
 text = "    if (blitz_cpu_go_for_two(rdram, ctx)) return;"
+# Settings → Rules → Autopilot Skill (src/game/autopilot.cpp, docs/AUTOPILOT.md): the drone (CPU skill) levels
+# 0x802EA548[2] at the skill function's common exit (ovl_a 0x80324660, every play). With no humans the game sets each
+# side to its own team's drone_base there (0x80324A58); while Autopilot plays, Even / Even + Catch-Up rewrite them.
+# Same code in vanilla and team+ (team+ differs only in the drone_base reads, before this point).
+[[patches.hook]]
+func = "ovl_a_func_80324660"
+before_vram = 0x80324FB4
+text = "    blitz_autopilot_skill(rdram);"
 # Interpolation tags (src/game/gfx_ext.cpp): the camera's matrix group, renewed on cuts...
 # Tall view experiment (src/game/tall_view.cpp).
 [[patches.hook]]
@@ -577,6 +585,13 @@ text = "    blitz_checkpoint_clear(rdram);"
 func = "ovl_a_func_80303644"
 before_vram = 0x80303690
 text = "    blitz_checkpoint_clock(rdram, ctx);"
+# Onside Assist (src/game/onside_assist.cpp; Settings → Rules): the kickoff's onside decision (s0, from the kicking
+# human's switches as play select returned) before the loop masks it for the opening and second-half kickoffs (t3 | t2).
+# Same in vanilla and team+ (checked in build/RecompiledFuncs and build/tp/RecompiledFuncs).
+[[patches.hook]]
+func = "ovl_a_func_802FEF08"
+before_vram = 0x802FFCC8
+text = "    ctx->r16 = (gpr)(int32_t)blitz_onside_decide(rdram, ctx);"
 # Pause menu → QUIT GAME → YES: "SAVE THIS GAME?" (main func_80262D90; same in team+).
 [[patches.hook]]
 func = "func_80262D90"
@@ -733,3 +748,57 @@ text = "    blitz_loader_enter((uint32_t)ctx->r4, (uint32_t)ctx->r31);"
 func = "func_80014AB4"
 before_vram = 0x80014AD8
 text = "    blitz_loader_opened(rdram, (uint32_t)ctx->r2);"
+
+# Hitch hunt (2026-11-28, ios-choppy): who turns drawing off (func_802741B0(on), the flag at 0x802A9B6C), and when.
+[[patches.hook]]
+func = "func_802741B0"
+before_vram = 0x802741B0
+text = "    blitz_draw_switch((int32_t)ctx->r4, (uint32_t)ctx->r31);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B3B8
+text = "    blitz_mark_point(0x8032B3B8);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B3D8
+text = "    blitz_mark_point(0x8032B3D8);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B3E8
+text = "    blitz_mark_point(0x8032B3E8);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B484
+text = "    blitz_mark_point(0x8032B484);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B6BC
+text = "    blitz_mark_point(0x8032B6BC);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B7BC
+text = "    blitz_mark_point(0x8032B7BC);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B7EC
+text = "    blitz_mark_point(0x8032B7EC);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B7F8
+text = "    blitz_mark_point(0x8032B7F8);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B83C
+text = "    blitz_mark_point(0x8032B83C); blitz_ps_sleep_arm();"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032B850
+text = "    blitz_mark_point(0x8032B850);"
+[[patches.hook]]
+func = "ovl_a_func_8032B330"
+before_vram = 0x8032BB08
+text = "    blitz_mark_point(0x8032BB08);"
+[[patches.hook]]
+func = "process_sleep"
+before_vram = 0x80273CCC
+text = "    if (blitz_ps_sleep_skip()) return;"

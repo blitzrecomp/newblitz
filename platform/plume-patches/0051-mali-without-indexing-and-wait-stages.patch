@@ -1,0 +1,114 @@
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -1720,7 +1720,10 @@
+         this->entryPointName = (entryPointName != nullptr) ? std::string(entryPointName) : std::string();
+ 
+         std::vector<uint32_t> plainCode;
+-        if (!device->capabilities.descriptorIndexing) {
++        // Blitz: BLITZ_STRIP_NONUNIFORM=1 drops the non-uniform decorations with descriptor indexing on too (BLITZ_INDEXING=1), to
++        // tell a driver's non-uniform indexing apart from the rest of that path. A draw's texture index is the same for all of it.
++        static const bool stripNonUniform = getenv("BLITZ_STRIP_NONUNIFORM") != nullptr;
++        if (!device->capabilities.descriptorIndexing || stripNonUniform) {
+             plainCode = withoutNonUniform(data, size);
+             if (device->capabilities.compactTextures2D > 0) {
+                 withShortTextureArrays(plainCode, device->capabilities.compactTextures2D, device->capabilities.compactTexturesTMEM);
+@@ -3075,6 +3078,7 @@
+ #   else
+         const uint64_t acquireTimeout = UINT64_MAX;
+ #   endif
++        interfaceSemaphore->swapChainAcquire = true;
+         VkResult res = vkAcquireNextImageKHR(commandQueue->device->vk, vk, acquireTimeout, interfaceSemaphore->vk, VK_NULL_HANDLE, textureIndex);
+         if ((res != VK_SUCCESS) && (res != VK_SUBOPTIMAL_KHR)) {
+             return false;
+@@ -4237,15 +4241,22 @@
+         assert(commandListCount > 0);
+ 
+         thread_local std::vector<VkSemaphore> waitSemaphoreVector;
++        thread_local std::vector<VkPipelineStageFlags> waitStageVector;
+         thread_local std::vector<VkSemaphore> signalSemaphoreVector;
+         thread_local std::vector<VkCommandBuffer> commandBuffers;
+         waitSemaphoreVector.clear();
++        waitStageVector.clear();
+         signalSemaphoreVector.clear();
+         commandBuffers.clear();
+ 
++        // Blitz: a wait holds back only the stages named for it. A swap chain image is only written as a colour target, but any
++        // other semaphore orders work between queues (RT64's texture copy before its decode and draws), so it holds back all
++        // of it. At COLOR_ATTACHMENT_OUTPUT a compute decode or a vertex stage could read an upload before its copy landed,
++        // as on Mali, whose queues do run side by side (docs/BLITZ_DS.md, junk HUD labels for a frame).
+         for (uint32_t i = 0; i < waitSemaphoreCount; i++) {
+             VulkanCommandSemaphore *interfaceSemaphore = static_cast<VulkanCommandSemaphore *>(waitSemaphores[i]);
+             waitSemaphoreVector.emplace_back(interfaceSemaphore->vk);
++            waitStageVector.emplace_back(interfaceSemaphore->swapChainAcquire ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+         }
+ 
+         for (uint32_t i = 0; i < signalSemaphoreCount; i++) {
+@@ -4265,11 +4276,10 @@
+         submitInfo.pCommandBuffers = commandBuffers.data();
+         submitInfo.commandBufferCount = uint32_t(commandBuffers.size());
+ 
+-        const VkPipelineStageFlags waitStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+         if (!waitSemaphoreVector.empty()) {
+             submitInfo.pWaitSemaphores = waitSemaphoreVector.data();
+             submitInfo.waitSemaphoreCount = uint32_t(waitSemaphoreVector.size());
+-            submitInfo.pWaitDstStageMask = &waitStages;
++            submitInfo.pWaitDstStageMask = waitStageVector.data();
+         }
+ 
+         if (!signalSemaphoreVector.empty()) {
+@@ -4603,10 +4613,44 @@
+             createDeviceChain = &accelerationStructureFeatures;
+         }
+ 
+-        const bool descriptorIndexingSupported = indexingFeatures.descriptorBindingPartiallyBound && indexingFeatures.descriptorBindingVariableDescriptorCount && indexingFeatures.runtimeDescriptorArray;
++        const bool indexingFeaturesFound = indexingFeatures.descriptorBindingPartiallyBound && indexingFeatures.descriptorBindingVariableDescriptorCount && indexingFeatures.runtimeDescriptorArray;
+         fprintf(stderr, "[vulkan] descriptor indexing: partially bound %d, variable count %d, runtime array %d, non-uniform images %d, update after bind %d\n",
+             indexingFeatures.descriptorBindingPartiallyBound, indexingFeatures.descriptorBindingVariableDescriptorCount, indexingFeatures.runtimeDescriptorArray,
+             indexingFeatures.shaderSampledImageArrayNonUniformIndexing, indexingFeatures.descriptorBindingSampledImageUpdateAfterBind);
++
++        // Blitz: Mali (vendor 0x13B5) takes the path without descriptor indexing even when its driver offers it. Every Mali that drew
++        // right here had none (the RG DS's G52); a Mali-G57 MC2 (driver r38p1) that has it drew the game in white and black. The
++        // descriptors' limits there are far above the 8192 a plain array needs. BLITZ_INDEXING=0/1 decides on any GPU.
++        bool descriptorIndexingSupported = indexingFeaturesFound;
++        {
++            const char *v = getenv("BLITZ_INDEXING");
++            if (v != nullptr) {
++                descriptorIndexingSupported = indexingFeaturesFound && (atoi(v) != 0);
++            }
++            else if (physicalDeviceProperties.vendorID == 0x13B5) {
++                descriptorIndexingSupported = false;
++            }
++
++            VkPhysicalDeviceDescriptorIndexingProperties indexingProperties = {};
++            indexingProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
++            VkPhysicalDeviceProperties2 properties2 = {};
++            properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
++            properties2.pNext = &indexingProperties;
++            if (indexingFeaturesFound) {
++                vkGetPhysicalDeviceProperties2(physicalDevice, &properties2);
++            }
++
++            VkFormatProperties rgba8 = {}, rgba16 = {};
++            vkGetPhysicalDeviceFormatProperties(physicalDevice, VK_FORMAT_R8G8B8A8_UNORM, &rgba8);
++            vkGetPhysicalDeviceFormatProperties(physicalDevice, VK_FORMAT_R16G16B16A16_UNORM, &rgba16);
++            fprintf(stderr, "[vulkan] descriptor indexing %s (%s). Update after bind: %u sampled images per stage, %u per set, %u in all pools. "
++                "Dual-source blending %d. Targets (attachment, blend, storage): RGBA8 %d%d%d, RGBA16 %d%d%d\n",
++                descriptorIndexingSupported ? "used" : "not used", (getenv("BLITZ_INDEXING") != nullptr) ? "BLITZ_INDEXING" : (physicalDeviceProperties.vendorID == 0x13B5) && indexingFeaturesFound ? "off on Mali" : "the driver's",
++                indexingProperties.maxPerStageDescriptorUpdateAfterBindSampledImages, indexingProperties.maxDescriptorSetUpdateAfterBindSampledImages,
++                indexingProperties.maxUpdateAfterBindDescriptorsInAllPools, deviceFeatures.features.dualSrcBlend,
++                (rgba8.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0, (rgba8.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) != 0, (rgba8.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0,
++                (rgba16.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0, (rgba16.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) != 0, (rgba16.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0);
++        }
+         if (descriptorIndexingSupported) {
+             indexingFeatures.pNext = createDeviceChain;
+             createDeviceChain = &indexingFeatures;
+--- a/plume_vulkan.h
++++ b/plume_vulkan.h
+@@ -366,6 +366,7 @@
+     struct VulkanCommandSemaphore : RenderCommandSemaphore {
+         VkSemaphore vk = VK_NULL_HANDLE;
+         VulkanDevice *device = nullptr;
++        bool swapChainAcquire = false;  // Blitz: signalled by vkAcquireNextImageKHR, so a wait on it only holds back colour output
+ 
+         VulkanCommandSemaphore(VulkanDevice *device);
+         ~VulkanCommandSemaphore() override;

@@ -1,0 +1,508 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a4fa309..6b2fb95 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -392,6 +392,7 @@ set (SOURCES
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_light_manager.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_present_queue.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_blitz_replay.cpp"
++    "${PROJECT_SOURCE_DIR}/src/hle/rt64_blitz_record.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_projection.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_rdp.cpp"
+     "${PROJECT_SOURCE_DIR}/src/hle/rt64_rdp_tmem.cpp"
+@@ -504,6 +505,8 @@ if (APPLE)
+         "${PROJECT_SOURCE_DIR}/src/apple/rt64_apple.mm"
+     )
+     target_include_directories(rt64 PRIVATE "${PROJECT_SOURCE_DIR}/src/contrib/metal-cpp")
++    # BlitzRecomp: the recorder (rt64_blitz_record.cpp) wraps the encoder's IOSurface textures as Plume's MetalTexture.
++    target_include_directories(rt64 PRIVATE "${PROJECT_SOURCE_DIR}/src/contrib/plume/contrib/metal-cpp")
+     if (IOS)
+         target_link_libraries(rt64 "-framework Metal -framework QuartzCore -framework CoreGraphics -framework UIKit")
+     else()
+diff --git a/src/hle/rt64_blitz_record.cpp b/src/hle/rt64_blitz_record.cpp
+new file mode 100644
+index 0000000..e4ec6d9
+--- /dev/null
++++ b/src/hle/rt64_blitz_record.cpp
+@@ -0,0 +1,338 @@
++//
++// The recorder's frame source (docs/RECORDER.md). Once a sink is set (blitz_rt64_record_set, the game's recorder.cpp),
++// every new game frame's picture is drawn again, alone, at the sink's size: one full-screen triangle into its surface,
++// so the UI over the window (touch controls, menus, toasts) is never in it, and interpolated or repeated presents add
++// nothing. A frame counts as new when the VI shows another framebuffer (the game swaps), or, for a game that draws into
++// the one it shows, when 250 ms have gone by with new work drawn.
++//
++//   GPU path (the sink's acquire, on Metal): the sink's own texture (an IOSurface the encoder reads), wrapped once.
++//   CPU path (any API, or BLITZ_RECORD_PATH=cpu): a texture of ours, copied to a readback buffer in the same command
++//   list, handed over mapped once the present thread's wait is done.
++//
++// The sink is called with the lock held, so once blitz_rt64_record_set returns nothing more reaches the old one.
++//
++
++#include "rt64_blitz_record.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <memory>
++#include <mutex>
++#include <unordered_map>
++
++#if defined(__APPLE__)
++#   include "plume_metal.h"
++#endif
++
++extern "C" {
++    // The game's side of the recorder. Width and height are the encoder's picture.
++    struct BlitzRecordSink {
++        void *user;
++        uint32_t width;
++        uint32_t height;
++        // GPU path, optional: a surface to draw this frame into. native_device is the renderer's own device (MTLDevice* on
++        // Metal); *native_texture gets the API's texture (an MTLTexture*, BGRA8, render target usage), *surface the sink's
++        // handle for it. 0: none free, the frame is dropped.
++        int (*acquire)(void *user, const char *api, void *native_device, void **native_texture, void **surface);
++        // That surface holds the frame, the GPU's done with it. host_ns: the steady clock when it was presented, or -1 for
++        // one acquired but never drawn (let it go).
++        void (*surface_done)(void *user, void *surface, int64_t host_ns);
++        // CPU path: the frame, BGRA, top row first.
++        void (*cpu_frame)(void *user, const uint8_t *bgra, uint32_t width, uint32_t height, uint32_t stride, int64_t host_ns);
++        // Once, with the first frame: the device's API and the path taken ("gpu" or "cpu").
++        void (*note)(void *user, const char *api, const char *path);
++    };
++
++    void blitz_rt64_record_set(const BlitzRecordSink *sink);
++    void blitz_rt64_record_stats(uint64_t *frames, uint64_t *skipped, uint64_t *hook_us, uint64_t *hook_max_us);
++}
++
++namespace RT64 {
++    namespace {
++        const RenderFormat recordFormat = RenderFormat::B8G8R8A8_UNORM;
++
++        struct Wrapped {
++            std::unique_ptr<RenderTexture> texture;
++            std::unique_ptr<RenderFramebuffer> framebuffer;
++        };
++
++        struct Recorder {
++            std::mutex mutex;
++            bool sinkSet = false;
++            BlitzRecordSink sink = {};
++            uint64_t generation = 0;
++            bool noted = false;
++
++            // Ours, on the present thread (the lock held).
++            RenderDevice *device = nullptr;
++            std::unique_ptr<VIRenderer> renderer;
++            std::unordered_map<void *, Wrapped> wrapped;  // GPU path: the sink's textures
++            std::unique_ptr<RenderTexture> cpuTexture;    // CPU path
++            std::unique_ptr<RenderFramebuffer> cpuFramebuffer;
++            std::unique_ptr<RenderBuffer> readBuffer;
++            uint32_t width = 0, height = 0, readRowBytes = 0;
++            uint64_t resourcesGeneration = 0;  // the sink they were made for
++
++            uint32_t lastOrigin = 0;
++            uint64_t lastWorkload = 0;
++            std::chrono::steady_clock::time_point lastFrame;
++
++            // The frame recorded into this present's command list, delivered after the wait.
++            bool pending = false;
++            bool pendingGpu = false;
++            void *pendingSurface = nullptr;
++            int64_t pendingNs = 0;
++            uint64_t pendingGeneration = 0;
++            uint64_t pendingHookUs = 0;
++
++            std::atomic<uint64_t> frames{0}, skipped{0}, hookUs{0}, hookMaxUs{0};
++
++            // Nothing of ours is in use: the last present was waited for, and this one hasn't touched them.
++            void release() {
++                wrapped.clear();
++                cpuFramebuffer.reset();
++                cpuTexture.reset();
++                readBuffer.reset();
++                renderer.reset();
++                width = height = readRowBytes = 0;
++                pending = false;
++            }
++        };
++
++        Recorder &recorder() {
++            static Recorder *r = new Recorder();  // lives as long as the process: at exit the device goes first
++            return *r;
++        }
++
++        void notePeak(std::atomic<uint64_t> &peak, uint64_t v) {
++            uint64_t old = peak.load(std::memory_order_relaxed);
++            while ((v > old) && !peak.compare_exchange_weak(old, v, std::memory_order_relaxed)) {}
++        }
++
++        bool cpuForced() {
++            static const bool forced = []() { const char *v = getenv("BLITZ_RECORD_PATH"); return (v != nullptr) && (strcmp(v, "cpu") == 0); }();
++            return forced;
++        }
++
++#   if defined(__APPLE__)
++        // The sink's MTLTexture as one of Plume's, so a framebuffer can be made on it. Plume releases what it holds.
++        std::unique_ptr<RenderTexture> wrapMetal(RenderDevice *device, void *native, uint32_t width, uint32_t height) {
++            auto *metalDevice = static_cast<plume::MetalDevice *>(device);
++            auto texture = std::make_unique<plume::MetalTexture>();
++            texture->device = metalDevice;
++            texture->desc = RenderTextureDesc::ColorTarget(width, height, recordFormat);
++            texture->mtl = reinterpret_cast<MTL::Texture *>(native);
++            texture->mtl->retain();
++            metalDevice->addResource(texture->mtl);
++            return texture;
++        }
++#   endif
++    }
++
++    void blitzRecordFrame(RenderDevice *device, const char *api, RenderCommandList *commandList, const VIRenderer::RenderParams &p,
++        uint32_t origin, uint64_t workloadId)
++    {
++        Recorder &r = recorder();
++        std::unique_lock<std::mutex> lock(r.mutex);
++        if (r.pending) {
++            // Recorded but never submitted: dropped (a surface goes back to the sink).
++            r.pending = false;
++            r.skipped.fetch_add(1, std::memory_order_relaxed);
++            if (r.pendingGpu && r.sinkSet && (r.pendingGeneration == r.generation)) {
++                r.sink.surface_done(r.sink.user, r.pendingSurface, -1);
++            }
++        }
++
++        if (!r.sinkSet || (r.device != device) || (r.resourcesGeneration != r.generation)) {
++            if ((r.renderer != nullptr) || !r.wrapped.empty() || (r.cpuTexture != nullptr)) {
++                r.release();
++            }
++
++            r.device = device;
++            r.resourcesGeneration = r.generation;
++            if (!r.sinkSet) {
++                return;
++            }
++        }
++
++        if ((p.texture == nullptr) || (p.vi == nullptr)) {
++            return;
++        }
++
++        // A new game frame: another framebuffer shown, or (Instant Replay's frames, a game drawing over what it shows) new
++        // work after a while. Replay's frames come at most 30 a second.
++        const auto now = std::chrono::steady_clock::now();
++        const bool newFrame = p.stored ? ((now - r.lastFrame) >= std::chrono::milliseconds(30)) :
++            ((origin != r.lastOrigin) || ((workloadId != r.lastWorkload) && ((now - r.lastFrame) >= std::chrono::milliseconds(250))));
++        if (!newFrame) {
++            return;
++        }
++
++        r.lastOrigin = origin;
++        r.lastWorkload = workloadId;
++        r.lastFrame = now;
++
++        const uint32_t width = r.sink.width, height = r.sink.height;
++        if ((width != r.width) || (height != r.height)) {
++            r.release();
++            r.width = width;
++            r.height = height;
++        }
++
++        if (r.renderer == nullptr) {
++            r.renderer = std::make_unique<VIRenderer>();
++        }
++
++        // Where it's drawn: the sink's surface, or ours.
++        RenderTexture *target = nullptr;
++        RenderFramebuffer *framebuffer = nullptr;
++        void *surface = nullptr;
++        bool gpu = false;
++#   if defined(__APPLE__)
++        const bool metal = (api != nullptr) && (strcmp(api, "Metal") == 0);
++        if (metal && (r.sink.acquire != nullptr) && !cpuForced()) {
++            void *native = nullptr;
++            void *nativeDevice = static_cast<plume::MetalDevice *>(device)->mtl;
++            if ((r.sink.acquire(r.sink.user, api, nativeDevice, &native, &surface) == 0) || (native == nullptr)) {
++                r.skipped.fetch_add(1, std::memory_order_relaxed);
++                return;
++            }
++
++            auto it = r.wrapped.find(native);
++            if (it == r.wrapped.end()) {
++                if (r.wrapped.size() >= 16) {
++                    r.wrapped.clear();  // the sink's pool moved on; all of these are idle (the last present was waited for)
++                }
++
++                Wrapped w;
++                w.texture = wrapMetal(device, native, width, height);
++                const RenderTexture *attachment = w.texture.get();
++                w.framebuffer = device->createFramebuffer(RenderFramebufferDesc(&attachment, 1));
++                it = r.wrapped.emplace(native, std::move(w)).first;
++            }
++
++            target = it->second.texture.get();
++            framebuffer = it->second.framebuffer.get();
++            gpu = true;
++        }
++#   endif
++        if (!gpu) {
++            if (r.sink.cpu_frame == nullptr) {
++                return;
++            }
++
++            if (r.cpuTexture == nullptr) {
++                r.cpuTexture = device->createTexture(RenderTextureDesc::ColorTarget(width, height, recordFormat));
++                const RenderTexture *attachment = r.cpuTexture.get();
++                r.cpuFramebuffer = device->createFramebuffer(RenderFramebufferDesc(&attachment, 1));
++                r.readRowBytes = ((width * 4) + 255) & ~255u;  // D3D12 wants rows on 256 bytes; the others take any
++                r.readBuffer = device->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(r.readRowBytes) * height));
++            }
++
++            target = r.cpuTexture.get();
++            framebuffer = r.cpuFramebuffer.get();
++        }
++
++        if (!r.noted && (r.sink.note != nullptr)) {
++            r.noted = true;
++            r.sink.note(r.sink.user, (api != nullptr) ? api : "?", gpu ? "gpu" : "cpu");
++        }
++
++        const auto hookStart = std::chrono::steady_clock::now();
++        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target, RenderTextureLayout::COLOR_WRITE));
++        commandList->setFramebuffer(framebuffer);
++        commandList->clearColor();
++
++        VIRenderer::RenderParams c = p;
++        c.commandList = commandList;
++        c.part = false;
++        c.partTop = 0.0f;
++        c.partBottom = 1.0f;
++        c.partLeft = 0.0f;
++        c.partRight = 1.0f;
++        c.targetWidth = width;
++        c.targetHeight = height;
++        c.fit = !p.stored;
++        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(c.texture, RenderTextureLayout::SHADER_READ));
++        r.renderer->render(c);
++
++        if (gpu) {
++            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target, RenderTextureLayout::SHADER_READ));
++        }
++        else {
++            commandList->barriers(RenderBarrierStage::COPY, RenderBufferBarrier(r.readBuffer.get(), RenderBufferAccess::WRITE), RenderTextureBarrier(target, RenderTextureLayout::COPY_SOURCE));
++            commandList->copyTextureRegion(
++                RenderTextureCopyLocation::PlacedFootprint(r.readBuffer.get(), recordFormat, width, height, 1, r.readRowBytes / 4),
++                RenderTextureCopyLocation::Subresource(target));
++            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target, RenderTextureLayout::SHADER_READ));
++        }
++
++        r.pending = true;
++        r.pendingGpu = gpu;
++        r.pendingSurface = surface;
++        r.pendingNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
++        r.pendingGeneration = r.generation;
++        r.pendingHookUs = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - hookStart).count());
++    }
++
++    void blitzRecordAfterWait() {
++        Recorder &r = recorder();
++        std::unique_lock<std::mutex> lock(r.mutex);
++        if (!r.pending) {
++            return;
++        }
++
++        r.pending = false;
++        if (!r.sinkSet || (r.pendingGeneration != r.generation)) {
++            return;  // a sink that's gone, or another one's
++        }
++
++        const auto start = std::chrono::steady_clock::now();
++        if (r.pendingGpu) {
++            r.sink.surface_done(r.sink.user, r.pendingSurface, r.pendingNs);
++        }
++        else if (r.readBuffer != nullptr) {
++            const RenderRange range(0, uint64_t(r.readRowBytes) * r.height);
++            const uint8_t *mapped = reinterpret_cast<const uint8_t *>(r.readBuffer->map(0, &range));
++            if (mapped != nullptr) {
++                r.sink.cpu_frame(r.sink.user, mapped, r.width, r.height, r.readRowBytes, r.pendingNs);
++                r.readBuffer->unmap();
++            }
++        }
++
++        const uint64_t us = r.pendingHookUs + uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count());
++        r.frames.fetch_add(1, std::memory_order_relaxed);
++        r.hookUs.fetch_add(us, std::memory_order_relaxed);
++        notePeak(r.hookMaxUs, us);
++    }
++};
++
++extern "C" {
++    void blitz_rt64_record_set(const BlitzRecordSink *sink) {
++        RT64::Recorder &r = RT64::recorder();
++        std::scoped_lock lock(r.mutex);
++        r.generation++;
++        r.sinkSet = (sink != nullptr);
++        r.sink = (sink != nullptr) ? *sink : BlitzRecordSink{};
++        r.noted = false;
++        r.lastOrigin = 0;
++        r.lastWorkload = 0;
++        r.frames = 0;
++        r.skipped = 0;
++        r.hookUs = 0;
++        r.hookMaxUs = 0;
++        // Our textures go on the present thread's next frame (blitzRecordFrame), where the GPU's known to be done with them.
++    }
++
++    void blitz_rt64_record_stats(uint64_t *frames, uint64_t *skipped, uint64_t *hook_us, uint64_t *hook_max_us) {
++        RT64::Recorder &r = RT64::recorder();
++        *frames = r.frames.load(std::memory_order_relaxed);
++        *skipped = r.skipped.load(std::memory_order_relaxed);
++        *hook_us = r.hookUs.load(std::memory_order_relaxed);
++        *hook_max_us = r.hookMaxUs.exchange(0, std::memory_order_relaxed);
++    }
++}
+diff --git a/src/hle/rt64_blitz_record.h b/src/hle/rt64_blitz_record.h
+new file mode 100644
+index 0000000..4002357
+--- /dev/null
++++ b/src/hle/rt64_blitz_record.h
+@@ -0,0 +1,23 @@
++//
++// The recorder's frame source (the game's src/main/recorder.cpp, docs/RECORDER.md): each new game frame, the VI's
++// picture alone (no UI drawn over it) drawn at the recording's size into a surface the game's side hands out (the GPU
++// path: an MTLTexture over an IOSurface on Metal), or into a texture of its own that's read back (the CPU path,
++// every API). All on the present thread.
++//
++
++#pragma once
++
++#include "render/rt64_render_worker.h"
++#include "render/rt64_shader_library.h"
++#include "render/rt64_vi_renderer.h"
++
++namespace RT64 {
++    // With the frame's command list open, after the game's picture p is built (blitzReplayFrame has had it) and before
++    // the swap chain's framebuffer is bound. api: the device's ("Metal", "Vulkan", "D3D12"). origin and workloadId tell a
++    // new game frame from a present of one already drawn.
++    void blitzRecordFrame(RenderDevice *device, const char *api, RenderCommandList *commandList, const VIRenderer::RenderParams &p,
++        uint32_t origin, uint64_t workloadId);
++
++    // After that command list has been submitted and waited for: the frame goes to the game's side.
++    void blitzRecordAfterWait();
++};
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index a3d41ea..3bdb39e 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -7,6 +7,7 @@
+ #include "common/rt64_blitz_watch.h"
+ #include "common/rt64_thread.h"
+ #include "rhi/rt64_render_hooks.h"
++#include "rt64_blitz_record.h"
+ 
+ #include "rt64_workload_queue.h"
+ #include "rt64_blitz_replay.h"
+@@ -426,7 +427,14 @@ namespace RT64 {
+             statChainImages = textureCount;
+         }
+ 
+-        // The game's picture for a pass, recorded into its open command list: the resolve or downsample, then Instant Replay.
++        // The recorder (rt64_blitz_record.cpp) takes the first pass of each present: interpolated frames are left out.
++        bool recordPass = false;
++        const char *recordApi = (ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::Metal) ? "Metal" :
++            (ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::Vulkan) ? "Vulkan" :
++            (ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12) ? "D3D12" : "?";
++
++        // The game's picture for a pass, recorded into its open command list: the resolve or downsample, then Instant Replay,
++        // then the recorder's copy of it.
+         auto buildPicture = [&](RenderCommandList *commandList, VIRenderer::RenderParams &renderParams) {
+             if (colorTarget != nullptr) {
+                 renderParams.device = ext.device;
+@@ -470,6 +478,9 @@ namespace RT64 {
+ 
+             // Instant Replay: this frame into the ring, or a frame from it in place of the game's.
+             blitzReplayFrame(ext.device, commandList, ext.swapChain, ext.shaderLibrary, present.screenVI, filtering, removeBlackBorders, (secondChain != nullptr) && secondValid, renderParams);
++            if (recordPass) {
++                blitzRecordFrame(ext.device, recordApi, commandList, renderParams, present.screenVI.fbAddress(), present.workloadId);
++            }
+         };
+ 
+         int pictureFirstOn = blitz_ds_picture_first.load(std::memory_order_relaxed);
+@@ -482,6 +493,7 @@ namespace RT64 {
+         }
+ 
+         for (int32_t i = 0; i < framesToPresent; i++) {
++            recordPass = (i == 0);
+             uint32_t frameCountersNextPresented = 0;
+             if ((framesToPresent > 1) && (usingMSAA || (i > 0))) {
+                 // Stall until the interpolated color target is available.
+@@ -560,6 +572,7 @@ namespace RT64 {
+                     statPictureFirst.fetch_add(1, std::memory_order_relaxed);
+                     blitzPhase(BlitzWatchPresent, "replay");
+                     blitzReplayRead(ext.presentGraphicsWorker);
++                    blitzRecordAfterWait();
+                     blitzPhase(BlitzWatchPresent, "frame");
+                     releaseWorkload();
+                     firstSkipped = uiSkip(firstChainNew);
+@@ -633,6 +646,7 @@ namespace RT64 {
+                 if (!pictureDrawn) {
+                     blitzPhase(BlitzWatchPresent, "replay");
+                     blitzReplayRead(ext.presentGraphicsWorker);
++                    blitzRecordAfterWait();
+ 
+                     // Also reached with no game frame to show (renderParams without a VI): the hook still draws.
+                     blitzPhase(BlitzWatchPresent, "second");
+diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
+index bae4139..548cde4 100644
+--- a/src/render/rt64_vi_renderer.cpp
++++ b/src/render/rt64_vi_renderer.cpp
+@@ -76,6 +76,24 @@ namespace RT64 {
+         RenderViewport viewport;
+         RenderRect scissor;
+         getViewportAndScissor(p.swapChain, *p.vi, p.resolutionScale, p.downsamplingScale, p.removeBlackBorders, viewport, scissor);
++        if (p.fit && !p.part && !p.stored && (p.targetWidth > 0) && (p.targetHeight > 0)) {
++            // What the window shows (the scissor) scaled about the target's middle so it fits whole: the viewport moves with it.
++            const float targetWidth = float(p.targetWidth);
++            const float targetHeight = float(p.targetHeight);
++            const float pictureWidth = std::max(float(scissor.right - scissor.left), 1.0f);
++            const float pictureHeight = std::max(float(scissor.bottom - scissor.top), 1.0f);
++            const float s = std::min(targetWidth / pictureWidth, targetHeight / pictureHeight);
++            const float offsetX = (targetWidth - pictureWidth * s) * 0.5f - float(scissor.left) * s;
++            const float offsetY = (targetHeight - pictureHeight * s) * 0.5f - float(scissor.top) * s;
++            RenderViewport fitted = viewport;
++            fitted.x = viewport.x * s + offsetX;
++            fitted.y = viewport.y * s + offsetY;
++            fitted.width = viewport.width * s;
++            fitted.height = viewport.height * s;
++            viewport = fitted;
++            scissor = RenderRect(std::max(0L, lround(float(scissor.left) * s + offsetX)), std::max(0L, lround(float(scissor.top) * s + offsetY)),
++                std::min(long(p.targetWidth), lround(float(scissor.right) * s + offsetX)), std::min(long(p.targetHeight), lround(float(scissor.bottom) * s + offsetY)));
++        }
+         if (p.part) {
+             // The picture is what the scissor shows; stretch that so the part chosen fills the screen.
+             const float targetWidth = float((p.targetWidth > 0) ? p.targetWidth : p.swapChain->getWidth());
+@@ -157,7 +175,7 @@ namespace RT64 {
+         // Tall view: a window taller than 2:3 parts the picture's halves, so the space between them hides none of it.
+         const float tallPicture = float(p.swapChain->getWidth()) * 1.5f;
+         const float tallGap = float(p.swapChain->getHeight()) - tallPicture;
+-        if ((blitz_tall_aspect_on != 0.0f) && (tallGap >= 1.0f) && !p.part && !p.stored) {
++        if ((blitz_tall_aspect_on != 0.0f) && (tallGap >= 1.0f) && !p.part && !p.stored && !p.fit) {
+             const int32_t move = lround(tallGap * 0.5f);
+             const int32_t middle = (scissor.top + scissor.bottom) / 2;
+             RenderViewport part = viewport;
+diff --git a/src/render/rt64_vi_renderer.h b/src/render/rt64_vi_renderer.h
+index c52426a..775f27b 100644
+--- a/src/render/rt64_vi_renderer.h
++++ b/src/render/rt64_vi_renderer.h
+@@ -45,6 +45,9 @@ namespace RT64 {
+             // Instant Replay (the game's src/main/replay_screen.cpp): a stored frame of this shape, as big as it fits on the
+             // target (with part: on all the screens together). storedRect isn't used.
+             float storedAspect = 0.0f;
++            // The recorder (rt64_blitz_record.cpp): the picture as the window shows it, made as big as it fits on the
++            // target (targetWidth x targetHeight) and centred, the rest left as cleared (letterbox or pillarbox).
++            bool fit = false;
+         };
+ 
+         VIRenderer();

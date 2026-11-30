@@ -8,6 +8,7 @@
 #include "librecomp/game.hpp"
 #include "blitz_host.h"
 #include "blitz_platform.h"
+#include "recorder.h"
 #include <chrono>
 #include <csignal>
 #include <thread>
@@ -56,6 +57,7 @@ namespace blitz {
     void dev_dump_rdram();  // dev_monitor.cpp
     void post_status(const std::string& msg);  // notices.cpp
     bool replay_event(const SDL_Event& e);     // replay_screen.cpp: its keys and buttons, while it's up
+    void screen_shape_next();                  // config.cpp: F10, Screen Shape's next choice
 }
 
 #if defined(_WIN32)
@@ -258,6 +260,12 @@ namespace blitz {
     void capture_event(const SDL_Event& e) {
         if (replay_event(e)) return;
         if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F12) {
+#if defined(BLITZ_MACOS) || defined(_WIN32)
+            if ((e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_ALT) && blitz::recorder::available()) {
+                blitz::recorder::toggle();  // Ctrl+Option+F12 (Mac), Ctrl+Alt+F12 (Windows): Creator Mode, the in-game recorder (recorder.cpp)
+                return;
+            }
+#endif
             if ((e.key.keysym.mod & KMOD_CTRL) && (e.key.keysym.mod & KMOD_SHIFT)) {
                 // Bug report: a few frames of the window and an RDRAM dump, marked in the log (the magenta flicker).
                 fprintf(stderr, "[report] Ctrl+Shift+F12: capturing for a bug report\n");
@@ -301,6 +309,9 @@ namespace blitz {
         }
         if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F8) {
             blitz_redo_request();  // Redo Play
+        }
+        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F10) {
+            blitz::screen_shape_next();  // Screen Shape: 4:3 → 16:9 → Full Screen (config.cpp)
         }
         if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F6) {
             blitz_savestate_slot_step((e.key.keysym.mod & KMOD_SHIFT) ? -1 : 1);

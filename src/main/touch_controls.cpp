@@ -40,6 +40,7 @@ extern "C" volatile int blitz_ds_panel_first;   // ui_state.cpp: the first windo
 #include "elements/ui_label.h"
 #include "ultramodern/ultramodern.hpp"
 #include "game_moment.h"
+#include "recorder.h"
 
 extern "C" void blitz_savestate_request(int op);  // savestate.cpp: 1 save, 2 load (the current slot)
 extern "C" void blitz_redo_request();             // Redo Play
@@ -50,6 +51,9 @@ namespace blitz {
     bool uniform_picker_season();      // uniform_picker.cpp: that team select is Season's (uniforms, no Pro Bowl)
     bool receiver_buttons_on(int port);  // receiver_targets.cpp: the setting, or BLITZ DS's Stylus for player 1
     bool ds_touch_routes_up();           // ds_touch.cpp: play select's bar of buttons on the lower screen
+    bool onside_touch_window(int touch_port);  // onside_assist.cpp: after a score, before the kickoff, no play on
+    bool onside_called();
+    void onside_touch_toggle(int touch_port);
 }
 extern "C" void blitz_savestate_slot_step(int delta);  // savestate.cpp: the next slot
 
@@ -59,10 +63,10 @@ namespace {
     constexpr uint16_t C_LEFT = 0x0002, C_DOWN = 0x0004, C_RIGHT = 0x0001;
 
     // A button that isn't the N64's: it acts when the finger lifts on it.
-    enum class Action { None, Menu, Save, Load, Slot, Redo };
+    enum class Action { None, Menu, Save, Load, Slot, Redo, Onside };
     enum class Anchor { Left, Right, Middle };
     // When a control is on screen.
-    enum class When { Always, NotMenus, Offense, TeamSelect, SaveStates, Redo, PageOnly };
+    enum class When { Always, NotMenus, Offense, TeamSelect, SaveStates, Redo, PageOnly, Onside };
     // Its label from the moment's table (game_moment.h), or its own.
     enum class Text { Own, Pass, Jump, Turbo };
 
@@ -81,7 +85,7 @@ namespace {
     constexpr float hit = 1.35f;
     // The receiver buttons sit around A at 6:00, 4:30 and 3:00, close enough to roll a thumb onto.
     constexpr float a_x = -0.27f, a_y = 0.68f, ring = 0.155f, ring45 = ring * 0.7071f;
-    constexpr std::array<Button, 15> buttons{{
+    constexpr std::array<Button, 16> buttons{{
         {"A", A, Anchor::Right, a_x, a_y, 0.085f, false, Action::None, When::Always, Text::Pass},
         {"B", B, Anchor::Right, -0.45f, 0.84f, 0.070f, false, Action::None, When::Always, Text::Jump},
         {"TURBO", Z, Anchor::Right, -0.42f, 0.50f, 0.070f, false, Action::None, When::NotMenus, Text::Turbo},
@@ -101,6 +105,9 @@ namespace {
         // C-left), R picks Pro Bowl players.
         {"UNIFORM", C_LEFT, Anchor::Right, -0.22f, 0.19f, 0.036f, true, Action::None, When::TeamSelect},
         {"PRO BOWL", R, Anchor::Right, -0.22f, 0.29f, 0.036f, true, Action::None, When::TeamSelect},
+        // Onside Assist (onside_assist.cpp): from a score until the kickoff, where team select's UNIFORM sits; a tap calls
+        // an onside kick (again: off), lit while it's called.
+        {"ONSIDE", 0, Anchor::Right, -0.22f, 0.19f, 0.036f, true, Action::Onside, When::Onside},
         // Play select with a controller in hand, when nothing else shows: a thumb's way to the next page, as Turbo.
         {"PAGE", Z, Anchor::Left, 0.13f, 0.05f, 0.03f, true, Action::None, When::PageOnly},
     }};
@@ -111,6 +118,8 @@ namespace {
         float x = 0, y = 0;           // pixels
         int control = -1;             // the button it went down on (-1 none), or stick_control
         float origin_x = 0, origin_y = 0;
+        uint32_t down_ms = 0;         // when it went down (☰ held: the recorder, touch_controls_update)
+        bool long_fired = false;      // held that long: its lift does nothing
     };
     constexpr int stick_control = 100;
     constexpr int swallowed = 101;  // a finger that put a toast or hint away: it presses nothing until it lifts
@@ -125,6 +134,7 @@ namespace {
     std::atomic<uint32_t> last_touch{0}, last_pad{0};
     std::atomic<bool> menu_open{true}, visible{false};
     std::atomic<bool> page_only{false};  // only the PAGE pill is up
+    std::atomic<bool> play_touch{false};  // touch_controls_touch_mode
 
     // The thumbs' buttons are placed for a 16:9 phone, in units of its height: on a narrower screen (a Surface Duo's 4:3 panel)
     // that puts them further in than a thumb reaches. They come out toward the edge, 0.07 of the height at 4:3. The small
@@ -381,13 +391,14 @@ namespace {
                 if (e->type == SDL_FINGERUP) {
                     auto it = fingers.find(e->tfinger.fingerId);
                     if (it != fingers.end() && it->second.control >= 0 && it->second.control < (int)buttons.size() &&
-                        button_at(x, y) == it->second.control) {
+                        button_at(x, y) == it->second.control && !it->second.long_fired) {
                         switch (buttons[(size_t)it->second.control].action) {
                             case Action::Menu: open_settings(); break;
                             case Action::Save: blitz_savestate_request(1); break;  // as F5
                             case Action::Load: blitz_savestate_request(2); break;  // as F7
                             case Action::Slot: blitz_savestate_slot_step(1); break;  // as F6
                             case Action::Redo: blitz_redo_request(); break;        // as F8
+                            case Action::Onside: blitz::onside_touch_toggle(0); break;  // the touch controls are player 1's
                             case Action::None: break;
                         }
                     }
@@ -398,6 +409,7 @@ namespace {
                     f.x = x;
                     f.y = y;
                     f.control = button_at(x, y);
+                    f.down_ms = SDL_GetTicks();
                     if (f.control < 0 && x < screen_w * stick_zone && !page_only) {
                         f.control = stick_control;
                         f.origin_x = x;
@@ -447,6 +459,7 @@ namespace {
     std::array<std::string, buttons.size()> drawn_label{};
     bool shown = false;
     uint16_t drawn_held = 0xFFFF;
+    bool drawn_onside = false;  // the ONSIDE pill lit (onside_assist.cpp)
     std::array<bool, buttons.size()> drawn_on{};  // on_screen as last drawn
     bool drawn_once = false;
 
@@ -627,6 +640,43 @@ namespace blitz {
     // Whether the touch controls are on screen (receiver_targets.cpp draws tap targets then, not button icons).
     bool touch_controls_showing() { return visible && !page_only; }  // the PAGE pill alone leaves taps to BLITZ DS
 
+    // The recorder's bubble and pill (recorder_ui_ios.mm): the band down the right edge that none of the right side's
+    // buttons reach into, in units of the screen's height from the top: below the top row (☰'s row: REDO / UNDO, L, +, S)
+    // and above TURBO, A (OK) and its receiver ring. Team select's UNIFORM and PRO BOWL (in it for that screen alone) aren't
+    // counted. Each button by its touch reach (radius * hit), as the fingers find them.
+    bool touch_controls_touch_mode() { return play_touch; }
+
+    // The recorder's pill (recorder_ui_ios.mm): whether a rectangle (fractions of the screen) would cover a button's touch
+    // reach (its box). Play's buttons count whether up now or not (so the pill doesn't jump as they come and go: TURBO's
+    // gone in the menus); team select's, the save state row and REDO only while they're up (as last shown).
+    bool touch_controls_overlap(float x0, float y0, float x1, float y1) {
+        std::lock_guard lock{mutex};
+        if (screen_w <= 1 || screen_h <= 1) return false;
+        const float X0 = x0 * screen_w, X1 = x1 * screen_w, Y0 = y0 * screen_h, Y1 = y1 * screen_h;
+        for (size_t i = 0; i < buttons.size(); i++) {
+            const Button& b = buttons[i];
+            const bool play = b.when == When::Always || b.when == When::NotMenus || b.when == When::Offense;
+            if (!play && !on_screen[i]) continue;
+            float cx, cy;
+            centre(b, cx, cy);
+            const float r = b.radius * screen_h * hit, hw = r * (b.pill ? 2.0f : 1.0f);
+            if (cx + hw > X0 && cx - hw < X1 && cy + r > Y0 && cy - r < Y1) return true;
+        }
+        return false;
+    }
+
+    void touch_controls_right_band(float* top, float* bottom) {
+        float t = 0.0f, b = 1.0f;
+        for (const Button& k : buttons) {
+            if (k.anchor != Anchor::Right || k.when == When::TeamSelect || k.when == When::PageOnly || k.when == When::Onside) continue;
+            const float reach = k.radius * hit;
+            if (k.y < 0.3f) t = std::max(t, k.y + reach);
+            else b = std::min(b, k.y - reach);
+        }
+        *top = t;
+        *bottom = b;
+    }
+
     // Game thread (controllers.cpp, player 1's read): the touch state merged into the controller's.
     void touch_controls_read(uint16_t* out_buttons, float* x, float* y) {
         if (!visible) return;
@@ -642,6 +692,24 @@ namespace blitz {
     // Every UI tick (main.cpp's update_gfx): show, hide and redraw.
     void touch_controls_update(SDL_Window* window) {
         ui_window = window;
+        // The hidden recorder (recorder.cpp, docs/RECORDER.md; on no menu): ☰ held 3 s is its shortcut (recorder::hold: on
+        // an iPhone the recorder's pill, elsewhere a clip started or stopped), and letting go after that doesn't open Settings. 3 s like a controller's hotkey + Select (team, 2026-11-29).
+        {
+            bool fire = false;
+            {
+                std::lock_guard lock{mutex};
+                const uint32_t now = SDL_GetTicks();
+                for (auto& [finger_id, f] : fingers) {
+                    if (f.control < 0 || f.control >= (int)buttons.size() || buttons[(size_t)f.control].action != Action::Menu) continue;
+                    if (f.long_fired || now - f.down_ms < 3000 || button_at(f.x, f.y) != f.control) continue;
+                    f.long_fired = true;
+                    fire = true;
+                }
+            }
+            if (fire) {
+                blitz::recorder::hold("menu button");  // iOS: the pill; elsewhere starts or stops a clip
+            }
+        }
         menu_open = recompui::is_context_capturing_input();
         bool on = std::get<bool>(recompui::config::get_general_config().get_option_value("touch_controls"));
         bool controller = SDL_NumJoysticks() > 0;
@@ -653,6 +721,8 @@ namespace blitz {
         // the game's picture is on the upper screen alone (menus, team select, cut scenes: the team, 2026-11-27). Live play over
         // both screens and play select on the lower keep the see-through look over the picture.
         pad_look = controller_screen || (blitz_ds_active() && blitz_ds_mode == 3 && blitz_ds_second_on_top != 0 && blitz_ds_panel_first == 0);
+        // The player is on the touch controls, menus aside (the recorder's pill keeps a spot for this and one for a controller).
+        play_touch = on && (controller_screen || (!(blitz_ds_active() && controller) && (!controller || last_touch.load() > last_pad.load())));
         bool want = on && ultramodern::is_game_started() && !menu_open &&
                     (controller_screen || (!(blitz_ds_active() && controller) && (!controller || last_touch.load() > last_pad.load())));
         // The PAGE pill alone (a controller in hand at play select) is gone (team, 2026-11-02): a controller has Z for it, and
@@ -720,6 +790,7 @@ namespace blitz {
                 case When::SaveStates: show[i] = general("savestate_buttons"); break;
                 case When::Redo: show[i] = general("redo_play"); break;  // in the menus: back a step (UNDO)
                 case When::PageOnly: show[i] = false; break;
+                case When::Onside: show[i] = blitz::onside_touch_window(0); break;
             }
             if (page_pill) show[i] = buttons[i].when == When::PageOnly;
         }
@@ -748,7 +819,8 @@ namespace blitz {
             SDL_GetWindowSizeInPixels(ui_window, &pw, &ph);
             fprintf(stderr, "[touch] layout %s: window %.0fx%.0f, pixels %dx%d\n", look ? "controller" : "overlay", sw, sh, pw, ph);
         }
-        if (layout || h != drawn_held || bx != drawn_bx || by != drawn_by || dx != drawn_dx || dy != drawn_dy) {
+        const bool onside_lit = blitz::onside_called();
+        if (layout || onside_lit != drawn_onside || h != drawn_held || bx != drawn_bx || by != drawn_by || dx != drawn_dx || dy != drawn_dy) {
             context.open();
             const float reach = stick_reach();
             float base_d = reach * 2 * 1080.0f, knob_d = reach * (look ? 0.98f : 0.9f) * 1080.0f;  // the controller's knob about half its ring, as the phone page's (team)
@@ -775,7 +847,7 @@ namespace blitz {
                 button_el[i]->set_height(d);
                 button_el[i]->set_border_radius(d * 0.5f);
                 place(button_el[i], cx, cy, b.pill ? d * 2.4f : d, d);
-                bool down = b.action == Action::None && (h & b.mask);
+                bool down = (b.action == Action::None && (h & b.mask)) || (b.action == Action::Onside && onside_lit);
                 if (cap_img[i] != nullptr) {
                     cap_img[i]->set_display(capped && !down ? recompui::Display::Block : recompui::Display::None);
                     cap_img_on[i]->set_display(capped && down ? recompui::Display::Block : recompui::Display::None);
@@ -815,6 +887,7 @@ namespace blitz {
             drawn_h = sh;
             drawn_pad_look = look;
             drawn_held = h;
+            drawn_onside = onside_lit;
             drawn_bx = bx;
             drawn_by = by;
             drawn_dx = dx;
@@ -832,6 +905,9 @@ struct SDL_Window;
 namespace blitz {
     void touch_controls_init() {}
     bool touch_controls_showing() { return false; }
+    void touch_controls_right_band(float* top, float* bottom) { *top = 0.14f; *bottom = 0.40f; }
+    bool touch_controls_touch_mode() { return false; }
+    bool touch_controls_overlap(float, float, float, float) { return false; }
     void touch_controls_read(uint16_t*, float*, float*) {}
     void touch_controls_update(SDL_Window*) {}
 }

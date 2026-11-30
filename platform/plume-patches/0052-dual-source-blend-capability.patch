@@ -1,0 +1,24 @@
+--- a/plume_render_interface_types.h
++++ b/plume_render_interface_types.h
+@@ -1793,6 +1793,9 @@
+         bool resolveRegion = false;
+         bool resolveModes = false;
+ 
++        // Blitz: SRC1 blend factors. Vulkan says per device (a Mali-G57's driver has none); the other backends always do.
++        bool dualSourceBlend = true;
++
+         // Bindless resources.
+         bool descriptorIndexing = false;
+         bool scalarBlockLayout = false;
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -4921,6 +4921,9 @@
+         capabilities.resolveRegion = true;
+         capabilities.resolveModes = false;
+         capabilities.descriptorIndexing = descriptorIndexingSupported;
++        // Blitz: BLITZ_DUAL_SOURCE=0 takes RT64's single-output path on a device that has it too, to compare.
++        capabilities.dualSourceBlend = deviceFeatures.features.dualSrcBlend && ((getenv("BLITZ_DUAL_SOURCE") == nullptr) || (atoi(getenv("BLITZ_DUAL_SOURCE")) != 0));
++        fprintf(stderr, "[vulkan] dual-source blending %s\n", capabilities.dualSourceBlend ? "used" : deviceFeatures.features.dualSrcBlend ? "not used (BLITZ_DUAL_SOURCE=0)" : "missing: single-output blending");
+         capabilities.scalarBlockLayout = scalarBlockLayoutSupported;
+ 
+         // Vulkan counts a stage's sampled images over every entry of a pipeline layout's sets (VkPipelineLayoutCreateInfo), whether

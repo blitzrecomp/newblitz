@@ -49,9 +49,9 @@ capture_record() {
     echo "the recorder didn't start: $(cat "$1/recorder.log")"; return 1
 }
 
-# capture_finish OUT_DIR: waits for the recording to close, then cuts the clips.
+# capture_finish OUT_DIR [cut.py options]: waits for the recording to close, then cuts the clips.
 capture_finish() {
     wait "$REC_PID" 2>/dev/null
     [ -f "$1/session.mov" ] || { echo "no recording made"; return 1; }
-    "$ROOT/.venv/bin/python" "$ROOT/tools/capture/cut.py" "$1" 2>/dev/null || python3 "$ROOT/tools/capture/cut.py" "$1"
+    "$ROOT/.venv/bin/python" "$ROOT/tools/capture/cut.py" "$@" 2>/dev/null || python3 "$ROOT/tools/capture/cut.py" "$@"
 }

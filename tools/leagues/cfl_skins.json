@@ -1,0 +1,21 @@
+{
+ "about": "CFL shades decided by the team (2026-11-28) where the face detector failed; the rest of the CFL keeps its research shades (the ESPN calibration doesn't fit CFL portraits). tools/league_roster.py --skins.",
+ "made": "2026-11-28",
+ "players": {
+  "cfl:nick-anderson": {
+   "name": "Nick Anderson",
+   "skin": 4,
+   "from": "the team's call on build/skin_portraits/uncalled.png (best guess from the photo's skin pixels, one shade lighter)"
+  },
+  "cfl:philip-ossai": {
+   "name": "Philip Ossai",
+   "skin": 4,
+   "from": "the team's call on build/skin_portraits/uncalled.png (best guess from the photo's skin pixels, one shade lighter)"
+  },
+  "cfl:nic-demski": {
+   "name": "Nic Demski",
+   "skin": 2,
+   "from": "the team's call on build/skin_portraits/uncalled.png (best guess from the photo's skin pixels, one shade lighter)"
+  }
+ }
+}

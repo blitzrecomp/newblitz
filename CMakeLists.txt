@@ -393,6 +393,8 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/main/save_sync_wifi.cpp
     ${CMAKE_SOURCE_DIR}/src/main/device_send.cpp
     ${CMAKE_SOURCE_DIR}/src/main/capture.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/recorder.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/media.cpp
     ${CMAKE_SOURCE_DIR}/src/main/toast.cpp
     ${CMAKE_SOURCE_DIR}/src/main/replay_screen.cpp
     ${CMAKE_SOURCE_DIR}/src/main/replay_gif.cpp
@@ -412,6 +414,7 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/game/known_roms.cpp
     ${CMAKE_SOURCE_DIR}/src/game/uniform_picker.cpp
     ${CMAKE_SOURCE_DIR}/src/game/receiver_targets.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/onside_assist.cpp
     ${CMAKE_SOURCE_DIR}/src/game/play_art.cpp
     ${CMAKE_SOURCE_DIR}/src/game/portraits.cpp
     ${CMAKE_SOURCE_DIR}/src/game/addons.cpp
@@ -467,6 +470,7 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/game/controllers_tab.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ui_theme.cpp
     ${CMAKE_SOURCE_DIR}/src/game/house_rules.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/autopilot.cpp
     ${CMAKE_SOURCE_DIR}/src/game/cpu_smart.cpp
     ${CMAKE_SOURCE_DIR}/src/game/season_tiebreak.cpp
     ${CMAKE_SOURCE_DIR}/src/game/content_dirs.cpp
@@ -482,10 +486,18 @@ elseif (APPLE)
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/macos_support.mm)
 elseif (WIN32)
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/platform_windows.cpp)
+    # The in-game recorder's encoder (recorder_backend.h): Media Foundation's Sink Writer, H.264 + AAC into an .mp4.
+    target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/recorder_windows.cpp)
+    target_link_libraries(BlitzRecompiled PRIVATE mfplat mfreadwrite mfuuid strmiids ole32)
 elseif (PS5)
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/platform_ps5.cpp)
 elseif (ANDROID)
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/platform_android.cpp)
+    # The in-game recorder's encoder (recorder_backend.h): the NDK's MediaCodec (hardware H.264/HEVC, AAC) and MediaMuxer.
+    target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/recorder_android.cpp)
+    # The recorder's pill on the screen (recorder_ui.h): Java's views (BlitzRecorderPill.java), the core's side here.
+    target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/recorder_ui_android.cpp)
+    target_link_libraries(BlitzRecompiled PRIVATE mediandk)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/platform_linux.cpp)
 endif()
@@ -496,6 +508,24 @@ if (APPLE)
     # Downloads with progress and the metered-network check (blitz_host.h http_get_progress, network_metered).
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/net_apple.mm)
     target_link_libraries(BlitzRecompiled PRIVATE "-framework Network")
+    # The in-game recorder's encoder (recorder_backend.h): AVAssetWriter on VideoToolbox, frames from IOSurfaces RT64 draws into.
+    target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/recorder_apple.mm)
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main/recorder_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(BlitzRecompiled PRIVATE "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Metal" "-framework QuartzCore" "-framework VideoToolbox")
+    if (NOT IOS)
+        target_link_libraries(BlitzRecompiled PRIVATE "-framework CoreAudio")  # the recorder's echo warning: is the Mac's output its own speaker
+    endif()
+    if (IOS)
+        # Settings → Media on a phone (media_ios.mm): play (AVKit), the share sheet, a clip into Photos.
+        target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/media_ios.mm)
+        set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main/media_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(BlitzRecompiled PRIVATE "-framework AVKit")
+        target_link_libraries(BlitzRecompiled PRIVATE "-framework Photos")  # BLITZ_RECORD_PHOTOS=1: a clip into the library too
+        # The recorder's bubble and pill on the screen (recorder_ui_ios.mm): the camera's preview dragged and pinched, mic and
+        # camera on / off, Settings → Media with the clip paused.
+        target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/recorder_ui_ios.mm)
+        set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main/recorder_ui_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    endif()
 endif()
 
 target_include_directories(BlitzRecompiled PRIVATE

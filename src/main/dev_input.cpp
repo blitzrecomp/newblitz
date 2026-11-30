@@ -15,6 +15,7 @@
 // "DUMP" writes an RDRAM dump (see BLITZ_DUMP_RDRAM_AT), "PAD -2" / "PAD +2" unplugs / plugs in
 // virtual controller 2 (BLITZ_VIRTUAL_PADS), "RESTART" does what Settings → Restart does, and "HANG [seconds]" stops the
 // game's thread at its next controller read, for good or for that long (the freeze rescue's tests, savestate.cpp).
+// "RECORD start|stop|status|pause|resume|mute|unmute|camoff|camon|discard|hold|settings|back" runs the hidden in-game recorder (recorder.cpp, docs/RECORDER.md).
 // On a PS5 the live file is /data/blitzrecomp/live.txt, if it's there when the title starts (lines appended over FTP).
 #include <atomic>
 extern "C" volatile int blitz_ds_res_max;  // lib/rt64 rt64_workload_queue.cpp: GFX dsmax
@@ -41,6 +42,8 @@ extern "C" void blitz_savestate_quiet(int on);
 #include <vector>
 
 #include "recomp.h"
+#include "recorder.h"
+#include "blitz_media.h"  // RECORD settings / back: the recorder pill's Settings trip
 #include "recompinput/profiles.h"
 #include "recompui/recompui.h"
 #include "ultramodern/config.hpp"
@@ -49,12 +52,19 @@ extern "C" void blitz_savestate_request(int op);  // savestate.cpp
 extern "C" void blitz_menu_step_input(int port, uint16_t* buttons);
 extern "C" void blitz_replay_input(int port, uint16_t* buttons, float* x, float* y);  // replay.cpp
 extern "C" void blitz_rt64_render_to_ram(int mode);  // rt64_raster_shader_cache.cpp
+extern "C" void blitz_test_background(int on, int no_vis);  // savestate.cpp
 extern "C" void blitz_rt64_fast_filter(int mode);     // rt64_framebuffer_renderer.cpp (BLITZ_FAST_FILTER)
 extern "C" void blitz_rt64_present_skip(int rule);    // rt64_present_queue.cpp (BLITZ_PRESENT_SKIP)
 extern "C" void blitz_rt64_picture_first(int on);     // rt64_present_queue.cpp (BLITZ_DS_PICTURE_FIRST)
 extern "C" void blitz_rt64_ui_every(int every);       // rt64_present_queue.cpp (BLITZ_DS_UI_EVERY)
 
+#include <cstring>
+extern "C" int blitz_play_mode(void);  // savestate.cpp: the input trace says which screen
+extern "C" void blitz_ps_sleep_set(int skip);  // dev_monitor.cpp: the hitch hunt
+extern "C" void blitz_rt64_flush_textures();    // RT64 (platform/rt64-patches/0047)
+
 namespace blitz {
+    void onside_touch_toggle(int touch_port);   // onside_assist.cpp (the live command ONSIDE: the touch pill's tap)
     void ds_tap(int screen, float x, float y);  // ds_view.cpp
     void replay_open();                         // replay_screen.cpp (the live command REPLAY)
     void replay_close();
@@ -84,6 +94,9 @@ namespace blitz {
     void roster_room_open();  // roster_room.cpp (Modern; Classic has a stub)
     void tall_set(const std::string& name, float value);  // tall_view.cpp
     void play_art_live(const std::string& args);          // play_art.cpp
+    void autopilot_live(const std::string& args);         // autopilot.cpp
+    void autopilot_input_first(int port, uint16_t* buttons, float* x, float* y);
+    void autopilot_input_last(int port, uint16_t* buttons, float* x, float* y);
 }
 
 namespace {
@@ -211,7 +224,7 @@ namespace {
         using namespace ultramodern::renderer;
         GraphicsConfig cfg = get_graphics_config();
         if (key == "ar") {
-            cfg.ar_option = value == "Original" ? AspectRatio::Original : AspectRatio::Expand;
+            cfg.ar_option = value == "Original" ? AspectRatio::Original : value == "Manual" || value == "16:9" ? AspectRatio::Manual : AspectRatio::Expand;
         }
         else if (key == "hr") {
             cfg.hr_option = value == "Original" ? HUDRatioMode::Original : value == "Full" ? HUDRatioMode::Full : HUDRatioMode::Clamp16x9;
@@ -259,6 +272,12 @@ namespace {
             double secs = 0;
             ss >> secs;
             hang_until_ms = secs > 0 ? steady_ms() + (int64_t)(secs * 1000) : -1;
+            return true;
+        }
+        if (word == "BACKGROUND") {  // "BACKGROUND on [novi]", "BACKGROUND off": the app away and back as a phone's is (the freeze rescue)
+            std::string how, vis;
+            ss >> how >> vis;
+            blitz_test_background(how == "on" ? 1 : 0, vis == "novi" ? 1 : 0);
             return true;
         }
         if (word == "KEY") {  // "KEY Return", "KEY Down", "KEY Backspace": an app menu's key (SDL's names), as a remote can't touch
@@ -367,10 +386,30 @@ namespace {
             fprintf(stderr, "[input] BOARD %d\n", end);
             return true;
         }
+        if (word == "FLUSHTEX") {  // what iOS does back from the background: every game texture uploads again once (RT64 0047)
+            blitz_rt64_flush_textures();
+            return true;
+        }
+        if (word == "ONSIDE") {  // "ONSIDE": what a tap on the touch controls' ONSIDE pill does (onside_assist.cpp)
+            blitz::onside_touch_toggle(0);
+            return true;
+        }
+        if (word == "PSSLEEP") {  // "PSSLEEP skip|keep": play select's setup sleep (dev_monitor.cpp, the hitch hunt)
+            std::string v;
+            ss >> v;
+            blitz_ps_sleep_set(v == "skip" ? 1 : 0);
+            return true;
+        }
         if (word == "PLAYART") {  // "PLAYART off|first|full|auto", "PLAYART width 2.2": Play Art for this run (play_art.cpp)
             std::string rest;
             std::getline(ss, rest);
             blitz::play_art_live(rest);
+            return true;
+        }
+        if (word == "AUTOPILOT") {  // "AUTOPILOT on|loop|off|status": the CPU plays both sides (autopilot.cpp)
+            std::string rest;
+            std::getline(ss, rest);
+            blitz::autopilot_live(rest);
             return true;
         }
         if (word == "PEEK") {  // "PEEK 0x80720E80 10": that many words, to the log
@@ -454,6 +493,37 @@ namespace {
             std::string centre;
             ss >> w >> h >> centre;
             if (w > 0 && h > 0) blitz::request_window_size(w, h, centre == "centre");
+            return true;
+        }
+        if (word == "RECORD") {  // "RECORD start [1280x720] [hevc] [mic] [stacked|side]", "RECORD stop", "RECORD status", "RECORD": toggle (recorder.cpp)
+            std::string what, arg;
+            ss >> what;
+            if (what == "start") {
+                blitz::recorder::Options o = blitz::recorder::options_from_env();
+                while (ss >> arg) {
+                    int w = 0, h = 0;
+                    if (std::sscanf(arg.c_str(), "%dx%d", &w, &h) == 2) { o.width = w; o.height = h; }
+                    else if (arg == "hevc" || arg == "h264") o.codec = arg;
+                    else if (arg == "mic") o.mic = true;
+                    else if (arg == "cam" || arg == "camera") o.camera = "clip";
+                    else if (arg == "pip") o.camera = "pip";
+                    else if (arg == "preview") o.camera_preview = true;
+                    else if (arg == "game" || arg == "stacked" || arg == "side") o.screens = arg;  // BLITZ DS: both screens
+                }
+                blitz::recorder::start(o);
+            }
+            else if (what == "stop") blitz::recorder::stop("RECORD stop");
+            // The phone's recorder pill, without a phone: pause / resume, the mic and the camera live, its Settings trip.
+            else if (what == "pause") { if (!blitz::recorder::pause()) fprintf(stderr, "[record] nothing to pause\n"); }
+            else if (what == "resume") { if (!blitz::recorder::resume()) fprintf(stderr, "[record] nothing to resume\n"); }
+            else if (what == "mute" || what == "unmute") blitz::recorder::set_mic_muted(what == "mute");
+            else if (what == "camoff" || what == "camon") blitz::recorder::set_camera_hidden(what == "camoff");
+            else if (what == "discard" || what == "trash") blitz::recorder::discard("RECORD discard");  // the pill's trash
+            else if (what == "hold") blitz::recorder::hold("RECORD hold");  // as ☰ or hotkey + Select held 3 s
+            else if (what == "settings") blitz::media_recorder_settings();
+            else if (what == "back") blitz::media_recorder_back();
+            else if (what == "status") fprintf(stderr, "[record] %s\n", blitz::recorder::status().c_str());
+            else blitz::recorder::toggle();
             return true;
         }
         if (word == "REPLAY") {  // "REPLAY open", "REPLAY save", "REPLAY close": Instant Replay (replay_screen.cpp)
@@ -636,6 +706,7 @@ namespace blitz {
 
     // Returning false makes the runtime report "no response" for the port, as for an empty one.
     void receiver_targets_filter(int port, uint16_t* buttons, float* x, float* y);  // receiver_targets.cpp
+    void onside_input(int port, uint16_t* buttons, float* x, float* y);  // onside_assist.cpp: watches for a called onside kick
 
     // Scripted presses for player 1 (BLITZ_INPUT, live.sh), added to the controller's own.
     void add_scripted(uint16_t* buttons, float* x, float* y) {
@@ -661,8 +732,14 @@ namespace blitz {
             return false;
         }
         std::call_once(parsed, parse);
+        // BLITZ_INPUT_TRACE=1: a player's buttons at each stage below, whenever any of them changes (the end-screen skip
+        // hunt, 2026-11-29: the team's presses worked in play but couldn't skip a result screen). 3000 lines at most.
+        static const bool trace = getenv("BLITZ_INPUT_TRACE") != nullptr;
+        uint16_t st[7] = {*buttons, 0, 0, 0, 0, 0, 0};
+        blitz::autopilot_input_first(controller_num, buttons, x, y);  // Autopilot: the game gets nothing (Start asks to stop)
         if (live_mode) dev_hang(controller_num);
         pregame_input_filter(controller_num, buttons);  // season_pregame.cpp: what closed that screen stays its own
+        st[1] = *buttons;
         if (controller_num >= 0 && controller_num < 4) {
             std::lock_guard lock{inject_mutex};
             if (injected[controller_num].buttons && std::chrono::steady_clock::now() < injected[controller_num].until) {
@@ -670,10 +747,28 @@ namespace blitz {
             }
         }
         if (controller_num == 0) add_scripted(buttons, x, y);
+        onside_input(controller_num, buttons, x, y);  // before Receiver Buttons and menu steps change anything
         // Last, so a scripted press goes through Receiver Buttons and menu steps the way a controller's does.
         receiver_targets_filter(controller_num, buttons, x, y);
+        st[2] = *buttons;
         blitz_menu_step_input(controller_num, buttons);
+        st[3] = *buttons;
         blitz_replay_input(controller_num, buttons, x, y);
+        st[4] = *buttons;
+        blitz::autopilot_input_last(controller_num, buttons, x, y);  // ... but its own presses through waiting screens
+        st[5] = *buttons;
+        // The stick as the game reads a direction (st[6]: 1 up, 2 down, 4 left, 8 right past 0.6): the onside kick wants Up.
+        st[6] = (uint16_t)((*y > 0.6f ? 1 : 0) | (*y < -0.6f ? 2 : 0) | (*x < -0.6f ? 4 : 0) | (*x > 0.6f ? 8 : 0));
+        if (trace && controller_num >= 0 && controller_num < 4) {
+            static uint16_t last[4][7];
+            static int lines = 0;
+            if (std::memcmp(last[controller_num], st, sizeof st) != 0 && lines < 3000) {
+                lines++;
+                std::memcpy(last[controller_num], st, sizeof st);
+                fprintf(stderr, "[input trace] %.3f s P%d mode %d: pad %04X pregame %04X receivers %04X menustep %04X replay %04X game %04X stick %X\n",
+                        seconds_since_start(), controller_num + 1, blitz_play_mode(), st[0], st[1], st[2], st[3], st[4], st[5], st[6]);
+            }
+        }
         return true;
     }
 }

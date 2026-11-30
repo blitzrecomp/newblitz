@@ -42,6 +42,10 @@ uint64_t blitz_cop0_count(void);
 void blitz_on_dma_done(uint8_t* rdram, uint32_t rom_end, int32_t ram_end);
 // RT64 extended commands (src/game/gfx_ext.cpp).
 void blitz_gfx_frame_begin(void);
+void blitz_draw_switch(int32_t on, uint32_t ra);  // dev_monitor.cpp: the hitch hunt
+void blitz_mark_point(uint32_t addr);
+void blitz_ps_sleep_arm(void);
+int blitz_ps_sleep_skip(void);
 void blitz_gfx_scissor_reset(void);
 void blitz_sprite_node(uint8_t* rdram, int32_t node);
 void blitz_sprite_before_texrect(uint8_t* rdram, int32_t gp);
@@ -170,6 +174,7 @@ void blitz_opp_uniform(uint8_t* rdram, recomp_context* ctx);
 void blitz_opp_input(recomp_context* ctx);
 void blitz_opp_label_off(uint8_t* rdram, recomp_context* ctx);
 void blitz_checkpoint_clock(uint8_t* rdram, recomp_context* ctx);
+int32_t blitz_onside_decide(uint8_t* rdram, recomp_context* ctx);  // onside_assist.cpp
 void blitz_checkpoint_pause_quit(uint8_t* rdram, recomp_context* ctx);
 void blitz_checkpoint_vs(uint8_t* rdram, recomp_context* ctx);
 void blitz_adv_cpu_skill(uint8_t* rdram, recomp_context* ctx);
@@ -183,6 +188,8 @@ void blitz_cpu_fourth_down_fake(uint8_t* rdram, recomp_context* ctx);
 void blitz_cpu_punt_fake(uint8_t* rdram, recomp_context* ctx, int second_roll);
 void blitz_cpu_fg_fake(uint8_t* rdram, recomp_context* ctx);
 int blitz_cpu_go_for_two(uint8_t* rdram, recomp_context* ctx);
+// Settings → Rules → Autopilot Skill (src/game/autopilot.cpp): the CPU levels while Autopilot plays.
+void blitz_autopilot_skill(uint8_t* rdram);
 #endif
 
 #ifdef __cplusplus

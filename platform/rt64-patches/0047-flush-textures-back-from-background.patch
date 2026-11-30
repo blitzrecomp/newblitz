@@ -1,0 +1,89 @@
+diff --git a/src/hle/rt64_state.cpp b/src/hle/rt64_state.cpp
+index aa4f4c1..ed8d648 100644
+--- a/src/hle/rt64_state.cpp
++++ b/src/hle/rt64_state.cpp
+@@ -1653,6 +1653,10 @@ namespace RT64 {
+         // Evict from the texture cache that are too old and should no longer be maintained.
+         // The texture manager should also be notified of any hashes that were removed.
+         blitzPhase(BlitzWatchGfx, "evict");
++        if (ext.textureCache->blitzTakeFlush()) {
++            textureManager.hashSet.clear();  // Blitz: so each texture's next load uploads it again (rt64_texture_cache.cpp)
++        }
++
+         if (ext.textureCache->evict(workloadCounter, evictedTextureHashes)) {
+             textureManager.removeHashes(evictedTextureHashes);
+         }
+diff --git a/src/render/rt64_texture_cache.cpp b/src/render/rt64_texture_cache.cpp
+index a24cd29..447d5cb 100644
+--- a/src/render/rt64_texture_cache.cpp
++++ b/src/render/rt64_texture_cache.cpp
+@@ -353,6 +353,12 @@ namespace RT64 {
+         listIterators[textureIndex] = accessList.begin();
+     }
+ 
++    // Blitz (iOS): back from the background, every game texture is looked up afresh once, so each is uploaded again from
++    // RDRAM as it's next used. An upload iOS refused around the switch left a texture undefined (a jersey as static for the
++    // rest of the game, the team's iPhone 2026-11-28). Only the hash lookup is forgotten: workloads still queued keep their
++    // textures, and the old copies age out as usual. The UI's textures are renewed the same way (main.cpp).
++    static std::atomic<bool> blitzFlushTextures{ false };
++
+     bool TextureMap::evict(uint64_t submissionFrame, std::vector<uint64_t> &evictedHashes) {
+         evictedHashes.clear();
+ 
+@@ -386,7 +392,11 @@ namespace RT64 {
+                 creationFrames[textureIndex] = 0;
+                 freeSpaces.push_back(textureIndex);
+                 listIterators[textureIndex] = accessList.end();
+-                hashMap.erase(textureHash);
++                // Blitz: after a flush the hash may already name a newer upload of the same texture; leave that one be.
++                auto hashIt = hashMap.find(textureHash);
++                if ((hashIt != hashMap.end()) && (hashIt->second == textureIndex)) {
++                    hashMap.erase(hashIt);
++                }
+                 evictedHashes.push_back(textureHash);
+                 it = decltype(it)(accessList.erase(std::next(it).base()));
+ 
+@@ -1836,6 +1846,21 @@ namespace RT64 {
+         return textureMap.get(textureIndex);
+     }
+ 
++    void TextureCache::blitzFlushOnce() {
++        blitzFlushTextures = true;
++    }
++
++    bool TextureCache::blitzTakeFlush() {
++        if (!blitzFlushTextures.exchange(false)) {
++            return false;
++        }
++
++        std::unique_lock lock(textureMapMutex);
++        fprintf(stderr, "[textures] back from the background: %zu textures will upload again as they're next drawn\n", textureMap.hashMap.size());
++        textureMap.hashMap.clear();
++        return true;
++    }
++
+     bool TextureCache::evict(uint64_t submissionFrame, std::vector<uint64_t> &evictedHashes) {
+         std::unique_lock lock(textureMapMutex);
+         return textureMap.evict(submissionFrame, evictedHashes);
+@@ -1912,3 +1937,8 @@ namespace RT64 {
+         maxSize = textureMap.replacementMap.maxTexturePoolSize;
+     }
+ };
++
++// Blitz (src/main/main.cpp, iOS): back from the background, every game texture uploads again once (blitzTakeFlush).
++extern "C" void blitz_rt64_flush_textures() {
++    RT64::TextureCache::blitzFlushOnce();
++}
+diff --git a/src/render/rt64_texture_cache.h b/src/render/rt64_texture_cache.h
+index b31192e..f53e27b 100644
+--- a/src/render/rt64_texture_cache.h
++++ b/src/render/rt64_texture_cache.h
+@@ -258,6 +258,8 @@ namespace RT64 {
+         void setReplacementOperation(uint64_t hash, ReplacementOperation operation);
+         void removeUnusedEntriesFromDatabase();
+         bool evict(uint64_t submissionFrame, std::vector<uint64_t> &evictedHashes);
++        static void blitzFlushOnce();  // Blitz: the next frame forgets every texture hash, so each uploads again (iOS)
++        bool blitzTakeFlush();         // Blitz: true (and the hashes forgotten) once after blitzFlushOnce
+         void incrementLock();
+         void decrementLock();
+         void waitForAllStreamThreads(bool clearQueueImmediately);

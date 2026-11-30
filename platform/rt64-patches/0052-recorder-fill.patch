@@ -1,0 +1,45 @@
+diff --git a/src/render/rt64_vi_renderer.h b/src/render/rt64_vi_renderer.h
+--- a/src/render/rt64_vi_renderer.h
++++ b/src/render/rt64_vi_renderer.h
+@@ -51,6 +51,8 @@
+             // With fit: where that target starts on the real one (BLITZ DS, both screens recorded: one half of it).
+             int32_t fitX = 0;
+             int32_t fitY = 0;
++            // With fit: made as big as covers the target instead (centred, what's outside it cut): the recorder's Fill.
++            bool fill = false;
+         };
+ 
+         VIRenderer();
+diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
+--- a/src/render/rt64_vi_renderer.cpp
++++ b/src/render/rt64_vi_renderer.cpp
+@@ -82,7 +82,7 @@
+             const float targetHeight = float(p.targetHeight);
+             const float pictureWidth = std::max(float(scissor.right - scissor.left), 1.0f);
+             const float pictureHeight = std::max(float(scissor.bottom - scissor.top), 1.0f);
+-            const float s = std::min(targetWidth / pictureWidth, targetHeight / pictureHeight);
++            const float s = p.fill ? std::max(targetWidth / pictureWidth, targetHeight / pictureHeight) : std::min(targetWidth / pictureWidth, targetHeight / pictureHeight);
+             const float offsetX = (targetWidth - pictureWidth * s) * 0.5f - float(scissor.left) * s + float(p.fitX);
+             const float offsetY = (targetHeight - pictureHeight * s) * 0.5f - float(scissor.top) * s + float(p.fitY);
+             RenderViewport fitted = viewport;
+diff --git a/src/hle/rt64_blitz_record.cpp b/src/hle/rt64_blitz_record.cpp
+--- a/src/hle/rt64_blitz_record.cpp
++++ b/src/hle/rt64_blitz_record.cpp
+@@ -63,6 +63,9 @@
+         // That path: the frame presented at host_ns is about to go to the surface, at queued_ns (both the steady clock), so
+         // the sink can tell its frames apart by the surface's own timestamps.
+         void (*window_frame)(void *user, int64_t host_ns, int64_t queued_ns);
++        // The game's picture alone (layout 0): 1 to fill the clip (scaled until it covers it, centred, the sides or the top
++        // and bottom cut), 0 to fit it whole (bars). Both screens are always fitted.
++        uint32_t fill;
+     };
+ 
+     void blitz_rt64_record_set(const BlitzRecordSink *sink);
+@@ -415,6 +418,7 @@
+         c.fitX = halves.picture.left;
+         c.fitY = halves.picture.top;
+         c.fit = !p.stored;
++        c.fill = c.fit && (r.sink.fill != 0) && (r.sink.layout == 0) && !halves.split;
+         if (p.stored && halves.split && (p.storedAspect > 0.0f)) {
+             // Instant Replay's frame, in the picture's half.
+             const uint32_t aw = 1000, ah = uint32_t(lroundf(1000.0f / p.storedAspect));

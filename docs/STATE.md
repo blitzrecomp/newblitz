@@ -1,6 +1,6 @@
-# State of the project after 1.0.6
+# State of the project after 1.0.7
 
-Internal (tools/public_exclude.txt leaves it out). Written 2026-11-28 while 1.0.6 was prepared; 1.0.6 shipped that day (build 1014, docs/LAUNCH.md),
+Internal (tools/public_exclude.txt leaves it out). Written 2026-11-28 while 1.0.6 was prepared; 1.0.6 (build 1014) and 1.0.7 (build 1028) both shipped that day (docs/LAUNCH.md),
 as the hand-off for a quiet stretch: "this will likely be our last release for a bit". Start here, then follow the
 links. Anything marked "(unverified)" was taken from notes, not checked against the tree.
 
@@ -30,6 +30,13 @@ release), docs/HUMAN_TESTS.md (what still needs a device), docs/design/SEASON_PA
   between quarters; League selector (◀ ▶ look, × chooses, restart prompts); Lineups Current or All Starters; "Standard
   or Advanced season?"; Restart in place on phones; Play Art in Blitz style; START in one place on every controller;
   the Uniform Picker starts on Auto. Per-run status: docs/LAUNCH.md.
+- **1.0.7 (shipped 2026-11-28, build 1028):** CFL Rules v1 (a league pak's `"rules"`: 3 downs for 20, punts and field
+  goals on 3rd, the 2026 single to the 40, two-point try from the 3, interception touchback at the 25; Settings → Rules
+  → Realism → League Rules, on by default; app only, carts play the player's own Realism) and League Lineups
+  (`lineups/current.json` in a pak: Settings → Teams → Lineups, All Starters (Healthy) or 2026 (Opening Day)). The same
+  day the Pac-12 and CFL paks got per-team `cpu_skill` from 2026 results and hand-checked current lineups (healthy
+  starters: an injured starter stays in; a benched one is replaced). The catalog's **`newer`** list gives the CFL rules
+  pak (.9, min_build 1028) to 1.0.7 while 1.0.6 keeps .7 (1.0.6 refuses unknown league keys). PS5 1.0.7 pinned, untested.
 
 ## How the pieces fit
 
@@ -76,12 +83,14 @@ owner's say: season-server catalog deploy, public tree push, GitHub release, upd
 
 ## Parked branches and how to resume each
 
-All local or on the private repo; nothing below is merged into 1.0.6. Check with `git branch --no-merged 1.0.6`.
+All on the private repo; nothing below is merged into main (= 1.0.7). Check with `git branch --no-merged main`.
 
-- **autopilot** (9cb8d50, also on origin; docs/AUTOPILOT.md lives on the branch): CPU plays both sides, game after
-  game. Passed on the Mac for 1.0.5 (HUD, game after game, stop/take over, records, capture). **Owes a LONG run** (an
-  hour or more, back to back), a real controller's Start, a recording with sound, Android, and recording on the big
-  display. Resume: merge the current line in, apply new patches by hand, then do the long run first.
+- **autopilot** (on origin; docs/AUTOPILOT.md on the branch): CPU plays both sides, game after game. **Internal tool,
+  never shipped to players** (owner, 2026-11-28). Has 1.0.7 merged in, Autopilot Skill (Even default / Even + Catch-Up /
+  Teams'), and the recorder fix (other New Blitz copies' windows are left out). Used for the Pac-12 promo (tools/capture,
+  window 1440x810 on the laptop; keep the Mac awake with caffeinate; nothing else running) and the Duo's CFL proof run
+  (Android works; test_env.txt `BLITZ_AUTOPILOT=loop`). Catch-Up's 4th-quarter boost is strong (a 9-point gap counted
+  as 22); tone it down if it matters. Still untried: a real controller's Start.
 - **model-replacement** (386706e, 45+ commits; parked 2026-11-13): HD ball, helmets, whole player, field, free camera
   (rt64 patches 0037-0047). Goal: "Madden-27 graphics in the Blitz 2000 engine" as a proof of concept. To revive,
   rebase onto the current line and renumber its rt64 patches (the Duo work took 0038-0045: start at 0046+), resolve
@@ -104,6 +113,9 @@ All local or on the private repo; nothing below is merged into 1.0.6. Check with
   docs/SURFACE_DUO.md "Not known yet" (full-fidelity frame rate on two screens, controls with no controller, the
   launcher still locked to landscape) and docs/BLITZ_DS.md (RG DS probe findings, Mali upload race, memory budget).
   Next devices named: Thor, Retroid Pocket 5/6 (the owner's RP5 is away for weeks), cheap handhelds.
+- **league-auto** (3473c72): `tools/league_starters.py`, a keyless (ESPN + optional CFBD key in build/cfbd_key)
+  "healthy starters" generator for league lineups. A helper for **periodic** roster refreshes (no daily job, owner's
+  call); it can't tell injured from benched, so check QB calls by hand. CFL has no usable open source until June.
 - **pak-compat** (777f868): the old-build compatibility harness (tools/tests/pak_compat: a local catalog, an
   old-build runner, drives, an ares script). Run it for every pak change; the final 2026 Season pak passed builds
   1.0.0-1.0.5 with it.
@@ -114,8 +126,8 @@ All local or on the private repo; nothing below is merged into 1.0.6. Check with
 - **rf-repin** (d5ca467): the RecompFrontend pin is upstream main (2ddbfc8) in the tree since 11-14; the branch is
   history (unverified that it was merged as a branch).
 - **research/32-teams-no-teamplus:** research on a slot allocator (any franchise in any slot); not planned.
-- **Follow-ups after the 1.0.6 launch:** the known issues below; PS5 1.0.6 build (untested); decide when the
-  remaining parked branches should go back to main.
+- **Follow-ups after 1.0.7:** the known issues below; PS5 builds untested; decide when the remaining parked branches
+  should go back to main.
 
 ## Known issues and open follow-ups
 
@@ -132,8 +144,18 @@ All local or on the private repo; nothing below is merged into 1.0.6. Check with
 - **Pac-12 and CFL fidelity:** the art and rosters were produced by a design agent in another app; checked in game
   but not frame-by-frame. Known: the CFL's Saskatchewan alternate has stripe breaks on the pants (pants coordinates
   not done in the CFL pak), and the Pac-12 pak's final
-  title is "Pac-12 2026" (it was "Blitz: Pac-12" in test builds and in SEASON_PAK.md's older examples). Rosters are
-  snapshots (Pac-12: season start; CFL: preseason); they don't update weekly.
+  title is "Pac-12 2026" (it was "Blitz: Pac-12" in test builds and in SEASON_PAK.md's older examples). Rosters: the
+  opening-day snapshot plus a Current lineup as of 2026-11-28 (CFL: end of season), refreshed by hand from time to time
+  (research and pipeline in the design agent's Codex folders, `work/<league>/current/`; `tools/league_roster.py
+  --current`).
+- **CFL Rules not seen live:** a real single (a kick downed in the end zone), an end-zone interception, a kickoff
+  touchback; seen only with the test switch (BLITZ_TEST_SINGLE) or in code.
+- **A pak added by hand is replaced** by the catalog's version on Check or auto-update, and a waiting download is dropped
+  if Keep Rosters and Uniforms Up to Date is off; removing a league pak resets League to NFL 2026.
+- **Classic builds fail** on every platform (art_dropin.cpp:958 XXH64_state_t, since November); Classic isn't a release
+  target. **PSP links fail** on stubs missing since 1.0.4-1.0.5 (savesync, crew_hover, capture, DS hooks).
+- **Regress baselines** were re-recorded on 1.0.6 on this Mac only (build/regress/base is gitignored); another Mac
+  must re-record before trusting `make regress`.
 - **Tournament with a league pak** was never played to the end live (only the menus and an ares kickoff).
 - **PS5 builds after 1.0.2 are untested** on a console; Blitz Builder says so ("Sends New Blitz 1.0.x (build N)").
 - **Linux AppImage untested;** Intel Macs unsupported.

@@ -64,6 +64,7 @@ namespace blitz {
     void lineup_overlay_now(uint8_t* rdram);    // content_pack_tp.cpp
     void post_status(const std::string& msg);  // notices.cpp: a toast
     void hints_mark_team_select();             // hints.cpp
+    void autopilot_team_select_frame();        // autopilot.cpp
     uint8_t* monitor_rdram();                  // dev_monitor.cpp
 #if BLITZ_MODERN
     bool fs_register_file(const std::string& name, std::vector<uint8_t> data);  // art_dropin.cpp: added game files
@@ -687,6 +688,7 @@ extern "C" {
     // Each frame of the selection loop (0x802F9A10): s5 / r21 the side, s7 / r23 its player slot, s6 / r22 the cursor.
     void blitz_uniform_picker(uint8_t* rdram, recomp_context* ctx) {
         blitz_team_select_frame();  // savestate.cpp: □ goes back here, in every mode
+        blitz::autopilot_team_select_frame();  // autopilot.cpp: Back to Back picks the teams
         // Season: uniforms too since 2026-11-02 (team), but no Pro Bowl (a crew isn't the team the standings follow), and
         // no team select hint, which names it.
         bool season = MEM_W(0, (gpr)(int32_t)game_mode) == 2;

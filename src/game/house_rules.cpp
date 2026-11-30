@@ -531,11 +531,13 @@ namespace {
 namespace blitz {
     void add_cpu_rules(recomp::config::Config& c);                // cpu_smart.cpp: the CPU section
     void add_receiver_option(recomp::config::Config& c);          // receiver_targets.cpp: Receiver Buttons
+    void add_onside_option(recomp::config::Config& c);            // onside_assist.cpp: Onside Assist
     void add_play_art_option(recomp::config::Config& c);          // play_art.cpp: Play Art
 #if BLITZ_MODERN
     void add_crew_option(recomp::config::Config& c);              // crew.cpp: Pick Your Crew
 #endif
     void cpu_rules_vs_screen(uint8_t* rdram, bool season);
+    void add_autopilot_option(recomp::config::Config& c);         // autopilot.cpp: Autopilot
 
     void create_rules_tab() {
         recomp::config::Config& c = recompui::config::create_config_tab("Rules", tab, false);
@@ -561,6 +563,7 @@ namespace blitz {
                           "clash). Your team re-dresses on the spot.",
                           true);
         blitz::add_receiver_option(c);
+        blitz::add_onside_option(c);
         blitz::add_play_art_option(c);
 #if BLITZ_MODERN
         c.add_enum_option("cpu_uniforms", "Unpicked Uniforms",
@@ -618,6 +621,7 @@ namespace blitz {
             c.add_enum_option(ch.id, ch.name, std::string(ch.help) + not_in_season_note, opts, 0u);
         }
         add_cpu_rules(c);
+        blitz::add_autopilot_option(c);
         c.add_option_change_callback("preset", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
                                                   recomp::config::OptionChangeContext ctx) {
             uint32_t i = std::get<uint32_t>(cur);
@@ -714,8 +718,11 @@ namespace blitz {
     }
 }
 
+extern "C" void blitz_autopilot_vs_screen(uint8_t* rdram);  // autopilot.cpp
+
 // main 0x8024B880: the VS screen's code process has just cleared every code.
 extern "C" void blitz_house_rules(uint8_t* rdram) {
+    blitz_autopilot_vs_screen(rdram);  // Autopilot: the CPU plays both sides of this game
     bool season = MEM_W(0, (gpr)(int32_t)game_mode) == 2;
     auto set = [&](uint32_t flag) { MEM_W(0, (gpr)(int32_t)flag) = 0xF; };  // both teams
     recomp::config::Config& c = config();

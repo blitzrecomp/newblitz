@@ -1513,6 +1513,15 @@ namespace blitz {
         fprintf(stderr, "[sync] %d settings file(s) from an import put in place and read again\n", n);
     });
 
+    // main.cpp, as the app quits, with the game stopped and its saves written: a sync under way gets a few seconds to finish
+    // before the process ends. A send not yet due (push_quiet) goes at the next start's look, as after any quit.
+    void save_sync_at_quit() {
+        if (!job_running) return;
+        fprintf(stderr, "[cloud] quitting: the sync under way gets up to 5 s\n");
+        for (int i = 0; i < 50 && job_running; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        fprintf(stderr, "[cloud] %s\n", job_running ? "still syncing: it ends with the app, and the next start syncs again" : "the sync finished");
+    }
+
     // Every UI tick (firstrun.cpp builder_update).
     void save_sync_update() {
         // Dev: BLITZ_OPEN_SAVES=menu|cloud|on|pad opens that screen once at start (to look at its sizes with

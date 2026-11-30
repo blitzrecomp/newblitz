@@ -101,7 +101,13 @@ func overlap(_ d: SCDisplay) -> CGFloat { let r = d.frame.intersection(window.fr
 guard let display = content.displays.max(by: { overlap($0) < overlap($1) }) else { fail("no display") }
 
 // The display, only this app's windows, cropped to its window: so the app's own sound is captured with it.
-let filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+// ScreenCaptureKit treats every copy of the app (same bundle id) as one app, so a second New Blitz (an agent's test
+// copy from another worktree) would draw over the recording: its windows are excepted, and checked again every 2 s.
+func otherCopies(_ c: SCShareableContent) -> [SCWindow] {
+    c.windows.filter { $0.owningApplication?.bundleIdentifier == app.bundleIdentifier && $0.owningApplication?.processID != pid }
+}
+var excepted = otherCopies(content)
+let filter = SCContentFilter(display: display, including: [app], exceptingWindows: excepted)
 let scale = CGFloat(filter.pointPixelScale)
 let cfg = SCStreamConfiguration()
 var frame = window.frame
@@ -137,6 +143,18 @@ do {
     }
 } catch {
     fail("can't start capture (\(error.localizedDescription)). Allow screen recording for this terminal: System Settings → Privacy & Security → Screen & System Audio Recording")
+}
+
+Task {
+    while true {
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard let c = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { continue }
+        let now = otherCopies(c)
+        if Set(now.map { $0.windowID }) == Set(excepted.map { $0.windowID }) { continue }
+        excepted = now
+        try? await stream.updateContentFilter(SCContentFilter(display: display, including: [app], exceptingWindows: now))
+        FileHandle.standardError.write("blitz_record: excepting \(now.count) window(s) of other copies\n".data(using: .utf8)!)
+    }
 }
 
 signal(SIGINT, SIG_IGN)

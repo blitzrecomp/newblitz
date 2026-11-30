@@ -101,6 +101,8 @@ namespace blitz {
     void reset_data_update();
     void pak_backups_open();    // pak_backups.cpp: Settings → General → Controller Pak Backups
     void pak_backups_update();
+    void media_open();          // media.cpp: Settings → Media → Clips
+    void media_update();
     void save_sync_open();      // save_sync.cpp: Settings → General → Save Sync
     void save_sync_update();
     void save_sync_open_file(const std::filesystem::path& path);
@@ -1426,6 +1428,7 @@ namespace blitz {
     void builder_update() {
         blitz::reset_data_update();  // Reset Data and Restore a Backup's screens (reset_data.cpp)
         blitz::pak_backups_update();  // Controller Pak Backups' screens (pak_backups.cpp)
+        blitz::media_update();        // the Media tab's visibility and the clip list (media.cpp)
         blitz::save_sync_update();    // Save Sync's screens (save_sync.cpp)
 #if defined(BLITZ_PLATFORM_PS5)
         ps5_no_rom::tick();  // no ROM yet: how to add one
@@ -1493,6 +1496,14 @@ namespace blitz {
                     abandoned = true;
                 }
                 blitz::pak_backups_open();
+            }
+            else if (r == 12) {
+                if (running()) {
+                    log("abandoned at=%s for %s", step_names[st.step], "media");
+                    st = State{};
+                    abandoned = true;
+                }
+                blitz::media_open();
             }
             else if (r == 11) {
                 if (running()) {

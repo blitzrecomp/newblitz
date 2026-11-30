@@ -10,6 +10,11 @@
 	<true/>
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
+	<!-- The hidden recorder's mic and camera (docs/RECORDER.md): the hardened runtime refuses both without these. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.device.camera</key>
+	<true/>
 	<!-- Lets lldb and `sample` attach (development). Drop for distribution builds (M5). -->
 	<key>com.apple.security.get-task-allow</key>
 	<true/>

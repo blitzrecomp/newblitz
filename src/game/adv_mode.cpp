@@ -24,6 +24,7 @@ namespace blitz {
     const SeasonData* pack_season();  // content_pack_tp.cpp: the active pack's season, else the built-in one
     bool season_content();  // content_dirs.cpp: the 2026 Season is here (bundled or the pak)
     bool league_selected();  // season_settings.cpp: League is a league pack, not NFL 2026
+    void autopilot_original_game(bool original);  // autopilot.cpp: Rules → Autopilot Skill's row
     void league_lineups_row(bool others_hidden);  // season_settings.cpp: a league pak's Lineups row (shown with a current lineup)
     void season_option_changed(const char* id, recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant prev,
                                recomp::config::OptionChangeContext ctx);
@@ -128,6 +129,7 @@ namespace blitz {
         season.update_option_hidden("live_rosters", false);
         recomp::config::Config& rules = recompui::config::get_config("rules");
         for (const char* id : {"uniform_picker", "cpu_uniforms", "pick_crew"}) rules.update_option_hidden(id, o || none);
+        blitz::autopilot_original_game(o);  // Original 1999's Autopilot plays at the teams' own (autopilot.cpp; the row is dev-only too)
     }
 
     // The 2026 Season just arrived (Add-Ons: a download or Add…): New Blitz is what it's for, so Game turns to it (from

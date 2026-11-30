@@ -1,0 +1,34 @@
+diff --git a/plume_metal.cpp b/plume_metal.cpp
+index 236382c..a4774ec 100644
+--- a/plume_metal.cpp
++++ b/plume_metal.cpp
+@@ -15,6 +15,8 @@
+ #include <CoreFoundation/CoreFoundation.h>
+ 
+ #include <algorithm>
++#include <atomic>
++#include <cstdio>
+ #include <mutex>
+ 
+ #include "plume_metal.h"
+@@ -2300,6 +2302,20 @@ namespace plume {
+     }
+ 
+     void MetalCommandList::commit() {
++        // Blitz: a command buffer the system refused (on iOS: GPU work from the background) leaves what it drew or uploaded
++        // undefined. Said once per kind, with the label, so a log shows it (src/main/main.cpp flushes textures on return).
++        mtl->addCompletedHandler([](MTL::CommandBuffer *cmdBuffer) {
++            if (cmdBuffer->status() == MTL::CommandBufferStatusError) {
++                static std::atomic<int> said{ 0 };
++                const NS::Error *error = cmdBuffer->error();
++                const NS::String *label = cmdBuffer->label();
++                if (said.fetch_add(1) < 20) {
++                    fprintf(stderr, "[gpu] command buffer failed: error %ld (%s)%s%s\n", (error != nullptr) ? long(error->code()) : 0L,
++                            ((error != nullptr) && (error->localizedDescription() != nullptr)) ? error->localizedDescription()->utf8String() : "?",
++                            (label != nullptr) ? ", " : "", (label != nullptr) ? label->utf8String() : "");
++                }
++            }
++        });
+         mtl->commit();
+         mtl->release();
+         mtl = nullptr;

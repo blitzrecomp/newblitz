@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include "recomp.h"
@@ -47,6 +48,86 @@ namespace {
     constexpr int32_t retrace_queue = (int32_t)0x8005DF20;    // what the dispatcher's own osRecvMesg reads
 }
 
+// The default heap, checked (crash hunt: build 1028's crash in the big message's sparks, 2026-11-29, read a sprite pointer
+// 0x1B31306A out of their heap array). At the dispatcher's loop head no process is inside malloc or free, so the heap is
+// whole. Each block's 0x20-byte header (heap_alloc 0x800026A8): +0 0xABCDEF98, +4 prev, +8 next, +0xC 0x89FEDCBA, +0x10 its
+// size, +0x1C 0xA1B2C3D4. The heap's own header (heap_init 0x800024C4, at the heap's start, 0x8009EB00 for the default one,
+// just past the Z-buffer): +0 the first block's size (the whole heap less 0x40), +4 the free list, +8 the used list. The
+// sparks' arrays (ovl_a 0x8030B640, slots 0x803344C4/C8), when a slot holds a used block's data: each 20-byte entry's sprite
+// (+0x10) is 0 or a pointer. Logs the first bad thing it finds, and once each; "ok" lines only for the checks after a hold
+// or a load. A few microseconds: a few hundred blocks.
+extern "C" void blitz_heap_check(uint8_t* rdram, const char* when) {
+    constexpr int32_t heap_ptr = (int32_t)0x8005E33C;
+    auto word = [&](uint32_t a) { return (uint32_t)MEM_W(0, (gpr)(int32_t)a); };
+    auto in_ram = [](uint32_t a) { return a >= 0x80000400u && a < 0x807FFFE0u && (a & 3) == 0; };
+    static std::atomic<int> said{0};
+    static uint32_t last_bad = 0;
+    const bool quiet = std::strcmp(when, "periodic") == 0;
+    const uint32_t heap = word((uint32_t)heap_ptr);
+    if (!in_ram(heap)) return;
+    const uint32_t lo = heap + 0x20, hi = heap + 0x40 + word(heap);
+    auto bad = [&](const char* what, uint32_t at, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+        if (at == last_bad || said.load() >= 24) return false;
+        last_bad = at;
+        said++;
+        fprintf(stderr, "[heap] BAD after %s: %s at %08X: %08X %08X %08X %08X (heap %08X-%08X)\n", when, what, at, a0, a1, a2, a3, lo, hi);
+        fflush(stderr);
+        return true;
+    };
+    static uint32_t used_data[4096];  // the dispatcher's thread only
+    static uint32_t used_size[4096];
+    size_t used_n = 0;
+    uint32_t counts[2] = {0, 0};
+    for (int list = 0; list < 2; list++) {
+        uint32_t prev = 0;
+        for (uint32_t b = word(heap + 4 + 4 * list); b != 0; b = word(b + 8)) {
+            if (!in_ram(b) || b < lo || b + 0x20 > hi) {
+                bad(list ? "a used block's address" : "a free block's address", prev, prev ? word(prev + 8) : b, 0, 0, 0);
+                return;
+            }
+            const uint32_t size = word(b + 0x10);
+            if (word(b) != 0xABCDEF98u || word(b + 0xC) != 0x89FEDCBAu || word(b + 0x1C) != 0xA1B2C3D4u || b + 0x20 + size > hi ||
+                word(b + 4) != prev) {
+                bad(list ? "a used block's header" : "a free block's header", b, word(b), word(b + 4), word(b + 0xC), word(b + 0x10));
+                return;
+            }
+            if (list == 1 && used_n < 4096) {
+                used_data[used_n] = b + 0x20;
+                used_size[used_n++] = size;
+            }
+            if (++counts[list] > 20000) {
+                bad("a list that doesn't end", b, 0, 0, 0, 0);
+                return;
+            }
+            prev = b;
+        }
+    }
+    for (uint32_t slot : {0x803344C4u, 0x803344C8u}) {
+        if (MEM_W(0, (gpr)phase_addr) != 2) break;  // ovl_a, where the slots are, is in only during a game
+        const uint32_t arr = word(slot);
+        for (size_t i = 0; i < used_n && arr != 0; i++) {
+            if (used_data[i] != arr) continue;
+            const uint32_t entries = used_size[i] / 20;
+            for (uint32_t e = 0; e + 1 < entries; e++) {  // the last one is a spare the game never writes
+                const uint32_t sprite = word(arr + e * 20 + 0x10);
+                if (sprite != 0 && !in_ram(sprite)) {
+                    if (!bad("a sparks entry's sprite", arr + e * 20, word(arr + e * 20), word(arr + e * 20 + 4), word(arr + e * 20 + 8), sprite)) return;
+                    // build 1028's crash read "\x1b10j", the start of one of the game's text strings: which one, if it's text
+                    std::string text;
+                    for (uint32_t i = 0; i < 48; i++) {
+                        const char c = (char)MEM_B(0, (gpr)(int32_t)(arr + e * 20 + 0x10 + i));
+                        if (c == 0) break;
+                        text += (c >= 0x20 && c < 0x7F) ? c : '.';
+                    }
+                    fprintf(stderr, "[heap]   the sprite word as text: \"%s\"\n", text.c_str());
+                    return;
+                }
+            }
+        }
+    }
+    if (!quiet) fprintf(stderr, "[heap] ok after %s: %u used, %u free blocks\n", when, counts[1], counts[0]);
+}
+
 // The dispatcher's loop head, every time round (blitz2000.toml).
 extern "C" void blitz_replay_gate(uint8_t* rdram) {
     blitz::replay_phase = MEM_W(0, (gpr)phase_addr);
@@ -78,6 +159,7 @@ extern "C" void blitz_replay_gate(uint8_t* rdram) {
             osRecvMesg(rdram, retrace_queue, NULLPTR, OS_MESG_BLOCK);
         }
         blitz::settings_hold_held(false);
+        blitz_heap_check(rdram, "a Settings hold");
     }
     if (blitz::background_hold.load()) {
         fprintf(stderr, "[background] the game holds\n");
@@ -85,6 +167,11 @@ extern "C" void blitz_replay_gate(uint8_t* rdram) {
             osRecvMesg(rdram, retrace_queue, NULLPTR, OS_MESG_BLOCK);
         }
         fprintf(stderr, "[background] the game carries on\n");
+        blitz_heap_check(rdram, "the background");
+    }
+    {   // and once a second or so, quietly (only what's wrong)
+        static uint32_t passes = 0;
+        if (++passes % 64 == 0) blitz_heap_check(rdram, "periodic");
     }
     if (!blitz::replay_gate_request.load()) return;
     fprintf(stderr, "[replay] game stopped\n");
@@ -94,6 +181,7 @@ extern "C" void blitz_replay_gate(uint8_t* rdram) {
     }
     blitz::replay_gated = false;
     fprintf(stderr, "[replay] game running\n");
+    blitz_heap_check(rdram, "Instant Replay");
 }
 
 // The controller read (dev_input.cpp get_input): while the replay's up the game gets nothing, and a button still held

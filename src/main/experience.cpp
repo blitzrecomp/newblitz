@@ -176,6 +176,7 @@ namespace {
 
 namespace blitz {
     void post_status(const std::string& msg);  // notices.cpp
+    void log_shutdown();                        // app_log.cpp
 }
 
 namespace blitz {
@@ -285,7 +286,8 @@ namespace blitz {
         if (CreateProcessW(s.wstring().c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, s.parent_path().wstring().c_str(), &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
-            std::exit(0);
+            blitz::log_shutdown();
+            std::_Exit(0);  // as at main's end: no static destructors under the renderer, which is never taken down
         }
         fprintf(stderr, "[experience] CreateProcess failed: %lu\n", GetLastError());
         return;

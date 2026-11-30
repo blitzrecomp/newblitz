@@ -260,3 +260,17 @@ namespace blitz {
 namespace blitz {
     void early_init() {}
 }
+
+// The hitch hunt (2026-11-28): the phone's heat (NSProcessInfoThermalState: 0 nominal, 1 fair, 2 serious, 3 critical) and
+// Low Power Mode, for fps_counter.cpp's [device] line. A bad minute in a season game looked like iOS holding the app back.
+extern "C" int blitz_ios_thermal(int* low_power) {
+    NSProcessInfo* info = [NSProcessInfo processInfo];
+    *low_power = info.isLowPowerModeEnabled ? 1 : 0;
+    return (int)info.thermalState;
+}
+
+// Screen recording, AirPlay mirroring or a cable mirror (UIScreen.isCaptured): fps_counter.cpp lightens the game while it's
+// on. Main thread only (UIKit).
+extern "C" int blitz_ios_screen_captured(void) {
+    return [UIScreen mainScreen].isCaptured ? 1 : 0;
+}

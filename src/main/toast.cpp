@@ -301,6 +301,13 @@ namespace blitz {
         eyebrow->set_text(upper(top));
         eyebrow->set_display(top.empty() ? recompui::Display::None : recompui::Display::Block);
         title->set_text(upper(main));
+        // The card's width is shrunk to fit, and RmlUi measured a short title narrower than it draws: "SAVED TO PHOTOS"
+        // wrapped inside a card sized for one line and ran into the flame rule (the team's iPhone, 2026-11-29). A short title
+        // stays on one line (the card grows to it); a long one is laid out at the card's full width, so it wraps where
+        // it was measured.
+        const bool short_title = main.size() <= 24;
+        title->set_white_space(short_title ? recompui::WhiteSpace::Nowrap : recompui::WhiteSpace::Normal);
+        card->set_min_width(short_title ? 0.0f : blitz::ui::px(420));
         context.close();
         if (!shown) {
             set_look(0.0f, 12.0f);

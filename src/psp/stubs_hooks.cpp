@@ -52,12 +52,28 @@ extern "C" int blitz_season_pregame(uint8_t*, recomp_context*) { return 0; }
 // ---- ds_view.cpp: no drive summary ----
 extern "C" void blitz_ds_play(const char*, const char*, int, const char*, int, int, int, int, int, int, int) {}
 
+// ---- autopilot.cpp: no Autopilot on the PSP (it would need the settings UI and the prompt) ----
+extern "C" void blitz_autopilot_vs_screen(uint8_t*) {}
+extern "C" void blitz_autopilot_play_top(uint8_t*) {}
+extern "C" void blitz_autopilot_game_over(uint8_t*) {}
+namespace blitz {
+    bool autopilot_engaged() { return false; }
+    void autopilot_team_select_frame() {}
+    void add_autopilot_option(recomp::config::Config&) {}
+    void autopilot_original_game(bool) {}
+}
+
 // ---- receiver_targets.cpp: Receiver Buttons off; the game's own pick ----
 extern "C" int32_t blitz_pass_target(uint8_t*, int32_t, int32_t picked) { return picked; }
+// ---- onside_assist.cpp: the game's own onside kick only (the same option, so rules.json is the same file) ----
+extern "C" int32_t blitz_onside_decide(uint8_t*, recomp_context* ctx) { return (int32_t)ctx->r16; }
 namespace blitz {
     // The same option (id and default) as the desktop, so rules.json is the same file.
     void add_receiver_option(recomp::config::Config& c) {
         c.add_bool_option("receiver_buttons", "Receiver Buttons", "Off on the PSP.", false);
+    }
+    void add_onside_option(recomp::config::Config& c) {
+        c.add_bool_option("onside_assist", "Onside Assist", "Not on the PSP: the game's own way (Up and all three buttons).", true);
     }
     // ---- play_art.cpp (draws through gfx_ext's camera tag, off here): the same option, so rules.json is the same ----
     void add_play_art_option(recomp::config::Config& c) {

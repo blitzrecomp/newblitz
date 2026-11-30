@@ -1,0 +1,79 @@
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index e6ea344..90aa2f0 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -1211,15 +1211,19 @@ namespace plume {
+         // Memory that's host cached but not coherent (Mali's readback type, flags 0xB on an RG DS) needs its CPU cache invalidated
+         // before a read, or a readback can return what the cache held from earlier. VMA does nothing here for coherent memory.
+         if (blitzCacheSync(device->allocator, allocation, "invalidate")) {
+-            vmaInvalidateAllocation(device->allocator, allocation, 0, VK_WHOLE_SIZE);
++            // Only what will be read, when the caller says (the recorder's readback: one frame, not the whole buffer).
++            const bool ranged = (readRange != nullptr) && (readRange->end > readRange->begin);
++            vmaInvalidateAllocation(device->allocator, allocation, ranged ? readRange->begin : 0, ranged ? (readRange->end - readRange->begin) : VK_WHOLE_SIZE);
+         }
+ 
+         return data;
+     }
+ 
+     void VulkanBuffer::unmap(uint32_t subresource, const RenderRange *writtenRange) {
+-        // And flushed after a write, for the same memory. Nothing for coherent memory.
+-        if (blitzCacheSync(device->allocator, allocation, "flush")) {
++        // And flushed after a write, for the same memory. Nothing for coherent memory, nor when the caller says it wrote
++        // nothing (an empty writtenRange, as D3D12 takes it: a readback, where the flush of a frame cost the recorder ~5 ms).
++        const bool wroteNothing = (writtenRange != nullptr) && (writtenRange->end <= writtenRange->begin);
++        if (!wroteNothing && blitzCacheSync(device->allocator, allocation, "flush")) {
+             vmaFlushAllocation(device->allocator, allocation, 0, VK_WHOLE_SIZE);
+         }
+ 
+@@ -2525,6 +2529,12 @@ namespace plume {
+     static std::atomic<bool> androidWindowReported{ false };
+     // BLITZ DS: a second screen's window has its own life (BlitzActivity's Presentation); it never follows the app's.
+     static std::atomic<ANativeWindow *> androidSecondWindow{ nullptr };
++    // The in-game recorder's (the game's recorder_android.cpp): a video encoder's input surface. Its own life too, and its
++    // acquire never waits: an encoder that's behind loses the frame, the game doesn't.
++    static std::atomic<ANativeWindow *> androidRecordWindow{ nullptr };
++    static bool androidOwnLife(ANativeWindow *window) {
++        return (window != nullptr) && ((window == androidSecondWindow.load()) || (window == androidRecordWindow.load()));
++    }
+ 
+     static VkResult createAndroidSurface(VkInstance instance, ANativeWindow *window, VkSurfaceKHR *surface) {
+         VkAndroidSurfaceCreateInfoKHR surfaceCreateInfo = {};
+@@ -2535,7 +2545,7 @@ namespace plume {
+ 
+     // True when the swap chain's surface is on the current window (rebuilding it first if the window changed).
+     bool VulkanSwapChain::refreshAndroidSurface() {
+-        if ((desc.renderWindow != nullptr) && (desc.renderWindow == androidSecondWindow.load())) {
++        if (androidOwnLife(desc.renderWindow)) {
+             return surface != VK_NULL_HANDLE;
+         }
+ 
+@@ -2949,7 +2959,7 @@ namespace plume {
+ 
+     bool VulkanSwapChain::needsResize() const {
+ #   if defined(__ANDROID__)
+-        if (androidWindowReported.load() && (androidCurrentWindow.load() != desc.renderWindow) && (desc.renderWindow != androidSecondWindow.load())) {
++        if (androidWindowReported.load() && (androidCurrentWindow.load() != desc.renderWindow) && !androidOwnLife(desc.renderWindow)) {
+             return true;
+         }
+ 
+@@ -3061,7 +3071,7 @@ namespace plume {
+         VulkanCommandSemaphore *interfaceSemaphore = static_cast<VulkanCommandSemaphore *>(signalSemaphore);
+ #   if defined(__ANDROID__)
+         // BLITZ DS: a second screen that's stopped taking frames mustn't stop the game with it.
+-        const uint64_t acquireTimeout = (desc.renderWindow == androidSecondWindow.load()) ? 100000000ull : UINT64_MAX;
++        const uint64_t acquireTimeout = (desc.renderWindow == androidRecordWindow.load()) ? 0ull : (desc.renderWindow == androidSecondWindow.load()) ? 100000000ull : UINT64_MAX;
+ #   else
+         const uint64_t acquireTimeout = UINT64_MAX;
+ #   endif
+@@ -5476,6 +5486,11 @@ extern "C" void plume_android_second_window(ANativeWindow *window) {
+     plume::androidSecondWindow.store(window);
+ }
+ 
++// The recorder's encoder surface (rt64_blitz_record.cpp), or nullptr once it's gone.
++extern "C" void plume_android_record_window(ANativeWindow *window) {
++    plume::androidRecordWindow.store(window);
++}
++
+ extern "C" void plume_android_set_window(ANativeWindow *window) {
+     plume::androidCurrentWindow.store(window);
+     plume::androidWindowReported.store(true);

@@ -1,0 +1,60 @@
+diff --git a/src/hle/rt64_state.cpp b/src/hle/rt64_state.cpp
+index ed8d648..d27c35b 100644
+--- a/src/hle/rt64_state.cpp
++++ b/src/hle/rt64_state.cpp
+@@ -8,7 +8,11 @@
+ #include <chrono>
+ namespace RT64 { extern std::atomic<uint64_t> statGpuWaitMs, statRamPasses, statRamSkips; extern std::atomic<int> renderToRAMMode; }
+ 
++#include <algorithm>
+ #include <cassert>
++#include <cstdio>
++#include <mutex>
++#include <vector>
+ #include <cinttypes>
+ #include <cstring>
+ 
+@@ -35,6 +39,31 @@ namespace RT64 { extern std::atomic<uint64_t> statGpuWaitMs, statRamPasses, stat
+ 
+ extern "C" { extern volatile int blitz_replay_keep_presenting; }  // rt64_blitz_replay.cpp
+ 
++// Blitz: a frame copy back to the N64's RAM that reaches where it shouldn't, logged (crash hunt, 1.0.7 report 2026-11-29: the
++// default heap's sparks array held 0x1B31306A). The Z-buffer ends exactly where the default heap's header starts (0x9EB00), and
++// the game's own images are 256 rows: a write past either is said once per framebuffer, kind and row count (32 lines at most).
++static void blitzCheckRamWrite(const char *kind, const RT64::Framebuffer *fb, uint32_t pairColorAddress, uint32_t rowWidth, uint32_t rowStart, uint32_t rowEnd) {
++    constexpr uint32_t heapHeader = 0x9EB00, gameRows = 256;
++    const uint32_t rowBytes = fb->imageRowBytes(rowWidth);
++    const uint32_t start = fb->addressStart + rowStart * rowBytes, end = fb->addressStart + rowEnd * rowBytes;
++    const bool intoHeap = (fb->addressStart < heapHeader) && (end > heapHeader);
++    if (!intoHeap && (rowEnd <= gameRows)) {
++        return;
++    }
++    static std::mutex mutex;
++    static std::vector<uint64_t> said;
++    std::lock_guard<std::mutex> lock(mutex);
++    const uint64_t key = (uint64_t(fb->addressStart) << 24) ^ (uint64_t(rowEnd) << 1) ^ uint64_t(kind[0] == 'd');
++    if ((said.size() >= 32) || (std::find(said.begin(), said.end(), key) != said.end())) {
++        return;
++    }
++    said.push_back(key);
++    fprintf(stderr, "[rt64] RAM write %s: framebuffer %08X (pair's color %08X) width %u, rows %u-%u of height %u (max %u), bytes %08X-%08X%s\n",
++        kind, 0x80000000u | fb->addressStart, 0x80000000u | pairColorAddress, rowWidth, rowStart, rowEnd, fb->height, fb->maxHeight,
++        0x80000000u | start, 0x80000000u | end, intoHeap ? ": INTO THE DEFAULT HEAP (header 8009EB00)" : "");
++    fflush(stderr);
++}
++
+ namespace RT64 {
+     const float ShiftScaleMap[] = {
+         1.0f,
+@@ -1520,9 +1549,11 @@ namespace RT64 {
+                 pairCursor = framebufferPairCursor;
+                 while (pairCursor < maxFramebufferPair) {
+                     if (getFramebufferPairs(pairCursor)) {
++                        blitzCheckRamWrite("color", colorFb, colorFb->addressStart, colorWriteWidth, colorRowStart, std::min(colorRowEnd, colorFb->height));
+                         colorFb->copyNativeToRAM(&RDRAM[colorFb->addressStart], colorWriteWidth, colorRowStart, std::min(colorRowEnd, colorFb->height));
+ 
+                         if (depthWriteWidth > 0) {
++                            blitzCheckRamWrite("depth", depthFb, colorFb->addressStart, depthWriteWidth, depthRowStart, std::min(depthRowEnd, depthFb->height));
+                             depthFb->copyNativeToRAM(&RDRAM[depthFb->addressStart], depthWriteWidth, depthRowStart, std::min(depthRowEnd, depthFb->height));
+                         }
+                     }

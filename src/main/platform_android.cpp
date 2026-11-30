@@ -219,6 +219,22 @@ namespace blitz {
 
     const char* secure_kind() { return "the Android Keystore"; }
 
+    // The hidden recorder's BLITZ_RECORD_GALLERY=1 (recorder_android.cpp): BlitzActivity.addVideoToGallery, MediaStore's
+    // Movies/New Blitz.
+    bool android_add_to_gallery(const std::string& path, const std::string& mime) {
+        Activity a;
+        if (!a) return false;
+        jmethodID m = a.method("addVideoToGallery", "(Ljava/lang/String;Ljava/lang/String;)Z");
+        if (!m) return false;
+        JNIEnv* env = a.env;
+        jstring jp = jstr(env, path), jm = jstr(env, mime);
+        jboolean ok = env->CallStaticBooleanMethod(a.cls, m, jp, jm);
+        bool threw = a.failed("addVideoToGallery");
+        env->DeleteLocalRef(jp);
+        env->DeleteLocalRef(jm);
+        return ok && !threw;
+    }
+
     // The app's external files folder (Android/data/<package>/files): adb push and file managers reach it.
     std::filesystem::path rom_drop_folder() {
         const char* p = SDL_AndroidGetExternalStoragePath();

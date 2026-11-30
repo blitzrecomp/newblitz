@@ -33,6 +33,14 @@
 #include <cstdint>
 #include <cstdlib>
 extern "C" void plume_save_pipeline_cache();  // lib/rt64's Plume
+extern "C" void blitz_frame_build_stats(uint64_t* builds, double* max_gap_ms);  // gfx_ext.cpp
+extern "C" uint32_t blitz_peek32(uint32_t addr);
+extern "C" int blitz_hitch_log(void);  // dev_monitor.cpp: the hitch hunt's lines wanted
+#ifdef BLITZ_IOS
+extern "C" int blitz_ios_thermal(int* low_power);  // platform_ios.mm
+extern "C" int blitz_ios_screen_captured(void);     // platform_ios.mm
+#endif                                   // dev_monitor.cpp
+extern "C" void blitz_sp_task_counts(uint64_t* gfx, uint64_t* audio);              // dev_monitor.cpp
 extern "C" void blitz_rt64_stats(uint64_t*, uint64_t*, uint64_t*, uint64_t*, uint64_t*, uint64_t*, uint64_t*, uint64_t*, uint64_t*, uint64_t*, uint64_t*);  // rt64_raster_shader_cache.cpp
 
 // The same struct as rt64_raster_shader_cache.cpp's: all running totals, but presentRule.
@@ -44,7 +52,13 @@ struct BlitzRt64Watch {
 };
 extern "C" void blitz_rt64_watch_read(BlitzRt64Watch* w);
 
-#ifdef __ANDROID__
+// The stall watchdog, the [render] line and [frames]: Potato Mode on Android, always on iOS (the team's iPhone felt choppy on
+// 2026-11-28 and its log could say how long a stall was, not what the renderer was doing).
+#if defined(__ANDROID__) || defined(BLITZ_IOS)
+#define BLITZ_WATCH 1
+#endif
+
+#ifdef BLITZ_WATCH
 #include <cstring>
 #include <fcntl.h>
 #include <pthread.h>
@@ -53,7 +67,9 @@ extern "C" void blitz_rt64_watch_read(BlitzRt64Watch* w);
 extern "C" void blitz_rt64_watch_peaks(uint64_t* vi_pass_max_us, uint64_t* texture_highest);
 extern "C" void blitz_rt64_watch_sizes(uint32_t* size);
 extern "C" const char* blitz_rt64_watch_phase(int thread, int* tid);
+#ifdef __ANDROID__
 extern "C" int plume_narrow_barriers_on();
+#endif
 #endif
 
 namespace blitz { bool replay_is_open(); }  // replay_screen.cpp
@@ -92,7 +108,7 @@ namespace {
     int log_ticks[4] = {};
     std::atomic<uint64_t> swaps_total{0};  // the game's swaps this launch (game_frames), read on any thread
 
-#ifdef __ANDROID__
+#ifdef BLITZ_WATCH
     std::atomic<uint64_t> watch_vi_ticks{0}, watch_swaps{0}, watch_save_ms{0};
     std::atomic<bool> watch_saving{false};
 
@@ -107,15 +123,25 @@ namespace {
         return started;
     }
 
+    void name_this_thread(const char* name) {
+#   ifdef __APPLE__
+        pthread_setname_np(name);
+#   else
+        pthread_setname_np(pthread_self(), name);
+#   endif
+    }
+
+#   ifdef __ANDROID__
     // Off the VI thread: a write to a slow card shouldn't hold it, and the watchdog needs its own thread clear to watch.
     void* save_pipeline_cache_thread(void*) {
-        pthread_setname_np(pthread_self(), "Blitz Cache");
+        name_this_thread("Blitz Cache");
         const Clock::time_point start = Clock::now();
         plume_save_pipeline_cache();
         watch_save_ms += (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
         watch_saving = false;
         return nullptr;
     }
+#   endif
 
     struct TaskStat { long faults; char state; };
 
@@ -160,6 +186,14 @@ namespace {
         return f;
     }
 
+    const char* narrow_barriers() {
+#   ifdef __ANDROID__
+        return plume_narrow_barriers_on() != 0 ? "narrow" : "full";
+#   else
+        return "metal";  // Plume's Vulkan barriers: not on iOS
+#   endif
+    }
+
     int watch_ms(Clock::time_point from, Clock::time_point to) {
         return (int)std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
     }
@@ -167,7 +201,7 @@ namespace {
     unsigned long long watch_delta(uint64_t now, uint64_t before) { return (unsigned long long)(now - before); }
 
     void* watchdog(void*) {
-        pthread_setname_np(pthread_self(), "Blitz Watch");
+        name_this_thread("Blitz Watch");
         constexpr int tick_ms = 50, stall_ms = 250;
 
         Clock::time_point now = Clock::now(), last = now, vi_at = now, swap_at = now, first_at = now, report_at = now, faults_at = now, token_at = now;
@@ -322,7 +356,7 @@ namespace {
                             watch_delta(saved, report_save), watch_delta(w.compileMs, report_base.compileMs));
                     say_present(w, report_base, report_age / 1000.0);
                     fprintf(stderr, "[frames] target %ux%u at %.2f, first %ux%u with %u images, second %ux%u with %u, %s barriers; highest texture drawn %llu, %llu of %llu at 256 or above\n",
-                            size[0], size[1], size[2] / 100.0, size[3], size[4], size[5], size[6], size[7], size[8], plume_narrow_barriers_on() != 0 ? "narrow" : "full",
+                            size[0], size[1], size[2] / 100.0, size[3], size[4], size[5], size[6], size[7], size[8], narrow_barriers(),
                             (unsigned long long)texture_highest, watch_delta(w.texturesPast256, report_base.texturesPast256), watch_delta(w.textureDraws, report_base.textureDraws));
                 }
                 report_base = w;
@@ -407,8 +441,12 @@ namespace blitz {
         // 3 VIs and 1 VI in pairs.
         uint32_t origin = ultramodern::renderer::get_vi_origin_now();
         Clock::time_point now = Clock::now();
-#ifdef __ANDROID__
+#ifdef BLITZ_WATCH
+#   ifdef BLITZ_IOS
+        static const bool watching = true;
+#   else
         static const bool watching = getenv("BLITZ_LEAN") != nullptr;
+#   endif
         if (watching) {
             watch_vi_ticks.fetch_add(1, std::memory_order_relaxed);
             static bool watch_started = false;
@@ -420,11 +458,23 @@ namespace blitz {
 #endif
         if (window_start == Clock::time_point{}) window_start = log_start = now;
         ticks_since_swap++;
+        // What process_dispatcher's frame build waits on, each VI of a frame (0x80273E00): drawing on (0x802A9B6C), the last
+        // gfx task not yet done (0x8005E388), frames waiting for the VI (0x8002B67C). Said with the frame if it's a hitch.
+        // Only for the hitch hunt's [gap] line (BLITZ_HITCH_LOG=1 or the Development rows: dev_monitor.cpp blitz_hitch_log).
+        const bool hitch_log = blitz_hitch_log() != 0;
+        static char gate_trace[64];
+        static int gate_len = 0;
+        if (ticks_since_swap == 1) gate_len = 0;
+        if (hitch_log && gate_len + 6 < (int)sizeof(gate_trace)) {
+            const uint32_t on = blitz_peek32(0x802A9B6C), pending = blitz_peek32(0x8005E388), queued = blitz_peek32(0x8002B67C);
+            gate_len += snprintf(gate_trace + gate_len, sizeof(gate_trace) - gate_len, "%s%c%c%u", gate_len ? " " : "", on ? 'D' : 'd', pending ? 'P' : 'p', queued);
+        }
         if (origin != last_origin) {
             last_origin = origin;
             if (last_frame != Clock::time_point{}) log_ticks[std::clamp(ticks_since_swap, 1, 4) - 1]++;
+            const int vis_this_frame = ticks_since_swap;
             ticks_since_swap = 0;
-#ifdef __ANDROID__
+#ifdef BLITZ_WATCH
             watch_swaps.fetch_add(1, std::memory_order_relaxed);
 #endif
             if (last_frame != Clock::time_point{}) {
@@ -432,7 +482,22 @@ namespace blitz {
                 worst_ms = std::max(worst_ms, gap);
                 log_worst_ms = std::max(log_worst_ms, gap);
                 if (gap > 58.3) log_hitches++;       // 4+ vblanks (3.5 x 16.67 ms)
-                else if (gap > 41.7) log_held3++;  // 3 vblanks
+                // Each hitch, said (2026-11-28): did the game stop building frames, or build ones that never reached the VI?
+                // The hitch hunt's alone (hitch_log); the [fps] line counts them either way.
+                if (hitch_log) {
+                    static uint64_t builds_at = 0, gfx_at = 0, audio_at = 0;
+                    uint64_t builds = 0, gfx = 0, audio = 0;
+                    double max_build_gap = 0;
+                    blitz_frame_build_stats(&builds, &max_build_gap);
+                    blitz_sp_task_counts(&gfx, &audio);
+                    if (gap > 58.3 && ultramodern::is_game_started())
+                        fprintf(stderr, "[gap] %.0f ms, %d VIs: frames built %llu, gfx tasks %llu, audio tasks %llu, longest between builds %.0f ms; per VI %s\n", gap,
+                                vis_this_frame, (unsigned long long)(builds - builds_at), (unsigned long long)(gfx - gfx_at), (unsigned long long)(audio - audio_at), max_build_gap, gate_trace);
+                    builds_at = builds;
+                    gfx_at = gfx;
+                    audio_at = audio;
+                }
+                if (gap <= 58.3 && gap > 41.7) log_held3++;  // 3 vblanks
             }
             last_frame = now;
             frames++;
@@ -453,7 +518,11 @@ namespace blitz {
             double secs = std::chrono::duration<double>(now - log_start).count();
             // A freeze where the VI still ticks is the game (or its renderer) stuck, not the clock: said once, so a
             // phone log can tell the two apart (the team's iPhone, 2026-10-29: the lines just stopped in the menus).
+#ifdef BLITZ_IOS
+            static const bool potato = true;  // the [render] line only: no pipeline cache on Metal
+#else
             static const bool potato = getenv("BLITZ_LEAN") != nullptr;
+#endif
             if (potato && ultramodern::is_game_started()) {
                 uint64_t queued, compiled, compile_ms, uber, fast, gpu_wait_ms, slots, frame_gpu_ms, frame_wait_ms, ram_passes, ram_skips;
                 blitz_rt64_stats(&queued, &compiled, &compile_ms, &uber, &fast, &gpu_wait_ms, &slots, &frame_gpu_ms, &frame_wait_ms, &ram_passes, &ram_skips);
@@ -474,6 +543,20 @@ namespace blitz {
                         (unsigned long long)ram_passes, (unsigned long long)ram_skips, (unsigned long long)gpu_wait_ms, (unsigned long long)frame_gpu_ms, (unsigned long long)frame_wait_ms, (unsigned long long)uber, (unsigned long long)fast, (unsigned long long)compiled,
                         (unsigned long long)queued, (unsigned long long)compile_ms, (unsigned long long)slots);
             }
+#ifdef BLITZ_IOS
+            // The phone's heat and Low Power Mode, said when either changes (and once at the start).
+            {
+                static int last_heat = -1, last_low = -1;
+                int low = 0;
+                const int heat = blitz_ios_thermal(&low);
+                if (heat != last_heat || low != last_low) {
+                    static const char* names[] = {"nominal", "fair", "serious", "critical"};
+                    fprintf(stderr, "[device] heat %s, Low Power Mode %s\n", heat >= 0 && heat < 4 ? names[heat] : "?", low ? "on" : "off");
+                    last_heat = heat;
+                    last_low = low;
+                }
+            }
+#endif
             static bool stalled = false;
             if (ultramodern::is_game_started() && log_frames > 0) {
                 latest_fps = (float)(log_frames / secs);
@@ -485,7 +568,7 @@ namespace blitz {
                         std::chrono::duration<double>(now - last_frame).count());
                 stalled = true;
             }
-#ifndef __ANDROID__
+#ifndef BLITZ_WATCH
             // No watchdog here, so no [frames]: while a second window draws (BLITZ DS on the Mac), [present] comes with [fps].
             {
                 static BlitzRt64Watch present_base{};
@@ -518,8 +601,42 @@ namespace blitz {
         }
     }
 
+#ifdef BLITZ_IOS
+    // While the screen's being recorded (or mirrored), the encoder competes with the game for the phone: anti-aliasing off
+    // and no in-between frames (the game's own 30), for this session only (graphics.json is never touched); the player's
+    // own two settings come back when the capture ends. Checked about once a second, on the UI thread (UIKit's).
+    void capture_profile_update() {
+        static int ticks = 0, captured = 0;
+        static ultramodern::renderer::Antialiasing saved_msaa{};
+        static ultramodern::renderer::RefreshRate saved_rr{};
+        if (++ticks < 1000) return;  // update_gfx runs about once a millisecond
+        ticks = 0;
+        const int now = blitz_ios_screen_captured();
+        if (now == captured) return;
+        captured = now;
+        using namespace ultramodern::renderer;
+        GraphicsConfig cfg = get_graphics_config();
+        if (now) {
+            saved_msaa = cfg.msaa_option;
+            saved_rr = cfg.rr_option;
+            cfg.msaa_option = Antialiasing::None;
+            cfg.rr_option = RefreshRate::Original;
+        }
+        else {
+            cfg.msaa_option = saved_msaa;
+            cfg.rr_option = saved_rr;
+        }
+        set_graphics_config(cfg);
+        fprintf(stderr, "[device] screen %s\n", now ? "captured (recording or mirroring): anti-aliasing off, 30 fps presents, for now"
+                                                    : "no longer captured: your graphics settings back");
+    }
+#endif
+
     // Every UI tick (main.cpp's update_gfx): show or hide, and the latest second.
     void fps_update() {
+#ifdef BLITZ_IOS
+        capture_profile_update();
+#endif
         bool want = ultramodern::is_game_started() && enabled() && !replay_is_open();  // the game's stopped under a replay
         if (!want) {
             if (shown) {

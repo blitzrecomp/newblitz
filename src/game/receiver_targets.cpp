@@ -54,6 +54,8 @@ extern "C" int blitz_ds_active(void);          // ds_view.cpp
 extern "C" int blitz_ds_icons_on_second(int* w, int* h);
 extern "C" volatile int blitz_ds_screen_mode;  // tall_view.cpp: 0 both screens, 1 game + companion, 2 stylus
 
+namespace blitz { bool autopilot_engaged(); }  // autopilot.cpp: the CPU plays both sides
+
 namespace {
     constexpr uint32_t players = 0x802D1590, stride = 0xB98, ball_owner = 0x80364D20, slot_of_pad = 0x8002AD94;
     constexpr uint32_t play_phase = 0x802EA4A8, play_flags = 0x802EA510, offense = 0x802EA47C, passer = 0x802EA4C0;
@@ -339,7 +341,8 @@ namespace blitz {
     // Every UI tick (main.cpp): the icons over the receivers while a human's quarterback has the ball.
     void receiver_targets_update(SDL_Window* window) {
         uint8_t* rdram = monitor_rdram();
-        if (!ultramodern::is_game_started() || window == nullptr || !(setting_on() || stylus_on()) || recompui::is_context_capturing_input()) {
+        if (!ultramodern::is_game_started() || window == nullptr || !(setting_on() || stylus_on()) || recompui::is_context_capturing_input() ||
+            blitz::autopilot_engaged()) {  // Autopilot: no human quarterback
             hide();
             return;
         }
@@ -471,7 +474,7 @@ namespace blitz {
 // to. The stick alone can't single out a receiver standing near another in its direction (iPhone, 2026-10-23: three
 // taps, three balls to the same man), so a receiver button's choice replaces the game's pick outright.
 extern "C" int32_t blitz_pass_target(uint8_t* rdram, int32_t qb, int32_t picked) {
-    if (rdram == nullptr) return picked;
+    if (rdram == nullptr || blitz::autopilot_engaged()) return picked;
     int slot = rd(rdram, (uint32_t)qb + f_slot);
     if (slot < 0 || slot > 3) return picked;
     std::lock_guard lock{mutex};

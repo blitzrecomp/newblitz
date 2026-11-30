@@ -15,8 +15,10 @@
 // State is tracked per frame so commands are only emitted on change.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <atomic>
 #include <cctype>
+#include <cstring>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +33,7 @@
 
 extern "C" int blitz_tall_2d(void);  // tall_view.cpp
 extern "C" int blitz_play_select_on_screen(void);  // below
+extern "C" int blitz_force_color_clear(void);  // widescreen.cpp: Screen Shape wider than 4:3 (Full Screen or 16:9)
 
 namespace {
     constexpr uint32_t gameplay_camera = 0x80318CB0;  // ovl_a camera callback while a game is on
@@ -49,6 +52,14 @@ namespace {
     std::vector<std::pair<int32_t, int32_t>> mirror_ranges;
     int32_t mirror_gp = 0, mirror_start = 0;
     std::atomic<uint32_t> gfx_frames{0}, play_select_draws{0}, play_select_frame{0};
+    // Screens Autopilot's Back to Back finds its way by (autopilot.cpp): the frame each art was last drawn in (0 never).
+    // The title's art, the main menu's header (its words "MAIN MENU" are a sprite of their own, named after the text),
+    // and the Controller Pak menu's tabs. A leading '*': the name holds it.
+    constexpr const char* landmarks[] = {"BLITZTIT.WMS", "*MAIN MEN", "CNFBLU1.WMS"};
+    std::atomic<int64_t> landmark_ms[std::size(landmarks)] = {};
+    int64_t steady_ms() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
     uint16_t cur_origin = G_EX_ORIGIN_NONE;
     uint8_t cur_aspect = G_EX_ASPECT_AUTO;
     bool hud_scissor_widened = false;
@@ -72,7 +83,17 @@ namespace {
         float x;          // object position in the game's 512-wide space
         float y;          // and up its 384, from the bottom
         float left, right;  // screen extent
+        float height;     // the image's, scaled
     };
+
+    // FUMBLE's box (a built image under the word 10jFUMBLE, high in the middle) is group 0x802, not a call's frames (0x800),
+    // so it stays centred while its word (group 0x34, y 353) went with the play's result to the right edge: the word sat
+    // half out of its box in widescreen (the team's iPhone clip, 2026-11-28). A call's words inside such a box stay with it.
+    // The boxes drawn this frame and last (in case a box comes after its words).
+    constexpr uint32_t group_call_box = 0x802;  // tall_view.cpp's fumble_frames
+    struct Box { float left, right, y, height; };
+    std::array<Box, 4> boxes_now{}, boxes_last{};
+    size_t boxes_now_n = 0, boxes_last_n = 0;
 
     SpriteInfo sprite_info(uint8_t* rdram, int32_t node) {
         SpriteInfo info{};
@@ -86,6 +107,7 @@ namespace {
         float width = image != 0 ? (float)(uint32_t)MEM_W(image_width, image) : 0.0f;
         info.left = info.x - anchor * scale;
         info.right = info.left + width * scale;
+        info.height = image != 0 ? (float)(uint32_t)MEM_W(image_width + 4, image) * read_float(rdram, obj + obj_scale_x + 4) : 0.0f;
         return info;
     }
 
@@ -125,6 +147,33 @@ namespace {
         return false;
     }
 
+    // The big messages in play (TOUCHDOWN!, 1ST DOWN, INTERCEPTION, SAFETY...: MSG_ images) and their sparks zoom and slide
+    // past the 4:3 picture's edges. Centred, they were cut off by the game's 4:3 scissor at those edges while the field
+    // filled the wide picture behind them (the team's iPhone clip, 2026-11-29: "UCHDOW"); they get the wide scissor instead.
+    // Only these images, only in play: menus and panels that slide in from past the 4:3 edges stay hidden there. The tall
+    // view fits its 2D to a screen itself (tall_view.cpp) and keeps the game's scissor.
+    bool big_message(uint8_t* rdram, int32_t node) {
+        if ((uint32_t)MEM_W(0, camera_callback) != gameplay_camera || blitz_tall_2d()) return false;
+        int32_t img = MEM_W(obj_image, MEM_W(node_obj, node));
+        if (img == 0) return false;
+        auto starts = [&](const char* p) {
+            for (int i = 0; p[i]; i++) if ((char)std::toupper((unsigned char)MEM_B(image_name + i, img)) != p[i]) return false;
+            return true;
+        };
+        return starts("MSG_") || starts("SPARK");
+    }
+
+    bool in_call_box(const SpriteInfo& s) {
+        if (s.group != 0x34) return false;  // only a call's words
+        const float mid = (s.left + s.right) * 0.5f;
+        auto inside = [&](const Box& b) {
+            return mid >= b.left && mid <= b.right && std::fabs(s.y - b.y) <= std::max(b.height, 16.0f) + 8.0f;
+        };
+        for (size_t i = 0; i < boxes_now_n; i++) if (inside(boxes_now[i])) return true;
+        for (size_t i = 0; i < boxes_last_n; i++) if (inside(boxes_last[i])) return true;
+        return false;
+    }
+
     uint16_t hud_origin(uint8_t* rdram, const SpriteInfo& s) {
         if ((uint32_t)MEM_W(0, camera_callback) != gameplay_camera) {
             return G_EX_ORIGIN_NONE;  // menus keep their 4:3 layout
@@ -141,7 +190,8 @@ namespace {
                 // The play's result (14 YARD RETURN over 1ST DOWN AND 30), high on the screen, kept by the right edge: it
                 // mirrors the scoreboard by the left one, as it does on a 4:3 screen (team, 2026-11-26). The big messages
                 // (TOUCHDOWN, 1ST DOWN at y 247-271) and the sparks (283) stay in the middle, and so does play select's PAGE.
-                if (s.y >= 300.0f && !blitz_play_select_on_screen()) return G_EX_ORIGIN_RIGHT;
+                // Words inside a centred box of their own (FUMBLE) stay in the middle with it.
+                if (s.y >= 300.0f && !blitz_play_select_on_screen()) return in_call_box(s) ? G_EX_ORIGIN_NONE : G_EX_ORIGIN_RIGHT;
                 return G_EX_ORIGIN_NONE;
             case group_player_bars:
                 // Spread the bar row: each element keeps its distance from a point that sits at the
@@ -260,8 +310,26 @@ extern "C" void blitz_player_tags_end(uint8_t* rdram) {
     group(rdram, play_cursor, scene_id(), false);
 }
 
+// The hitch hunt (2026-11-28, fps_counter.cpp's [gap] line): frames the game built, and the longest wait between two.
+static std::atomic<uint64_t> frame_builds{0};
+static std::atomic<uint64_t> frame_build_last_us{0}, frame_build_max_gap_us{0};
+
+extern "C" void blitz_frame_build_stats(uint64_t* builds, double* max_gap_ms) {
+    *builds = frame_builds.load(std::memory_order_relaxed);
+    *max_gap_ms = frame_build_max_gap_us.exchange(0, std::memory_order_relaxed) / 1000.0;
+}
+
 extern "C" void blitz_gfx_frame_begin(void) {
+    {
+        const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const uint64_t last = frame_build_last_us.exchange(now, std::memory_order_relaxed);
+        if (last != 0 && now - last > frame_build_max_gap_us.load(std::memory_order_relaxed)) frame_build_max_gap_us.store(now - last, std::memory_order_relaxed);
+        frame_builds.fetch_add(1, std::memory_order_relaxed);
+    }
     camera_calls = 0;
+    boxes_last = boxes_now;
+    boxes_last_n = boxes_now_n;
+    boxes_now_n = 0;
     cur_origin = G_EX_ORIGIN_NONE;
     cur_aspect = G_EX_ASPECT_AUTO;
     hud_scissor_widened = false;
@@ -273,15 +341,92 @@ extern "C" void blitz_gfx_scissor_reset(void) {
     hud_scissor_widened = false;
 }
 
+// Autopilot (autopilot.cpp): the empty ports' bars along the bottom ("PRESS START" / "TO JOIN IN") would be on every
+// frame of footage nobody plays, so while it plays they aren't drawn. Everything the sprite puts in the display list
+// stays (its texture load and tile settings: the next sprites may rely on them, and taking them back garbled the score
+// bug and the play-result banners); only its rectangles (G_TEXRECT and the two RDPHALF words after each) become
+// G_NOOPs of the same length.
+namespace blitz { bool autopilot_engaged(); }
+namespace {
+    bool hide_sprite = false;  // this sprite's rectangles become no-ops
+    int32_t hide_gp = 0, hide_from = 0;  // the cursor's address (Gfx**) and its value just before the rectangles
+    constexpr const char* join_bars[] = {"TB_EMPTY.WMS", "TB_JOIN.WMS", "TB_PRESS.WMS"};
+    void sprite_before_texrect(uint8_t* rdram, int32_t gp);
+}
+
 extern "C" void blitz_sprite_node(uint8_t* rdram, int32_t node) {
     cur_node = node;
+    hide_sprite = false;
+    if (node != 0 && blitz::autopilot_engaged()) {
+        int32_t img = MEM_W(obj_image, MEM_W(node_obj, node));
+        for (const char* n : join_bars) hide_sprite = hide_sprite || (img != 0 && image_is(rdram, img, n));
+    }
+}
+
+// The big messages' left side (TOUCHDOWN! zooming in, past the 4:3 picture's left edge): G_TEXRECT can't start left of
+// x 0, so sprite_texrect cuts each row there itself (0x80016D38: ulx 0, s moved on by what was cut). In widescreen that
+// edge is in the middle of the picture, and the letters were sliced on it ("UCHDOW", the team's iPhone clip, 2026-11-29). The
+// rows it cut become RT64's extended rectangles (signed coordinates, the same 24 bytes) starting where the game had them,
+// from the row's first texel (its tile's uls). Only the big messages (big_message), only in Expand. BLITZ_WS_MSG_LEFT=0
+// leaves the game's cut.
+namespace {
+    int32_t msg_gp = 0, msg_from = 0;  // the cursor's address and its value before sprite_texrect's commands
+
+    void uncut_message_rows(uint8_t* rdram, int32_t from, int32_t end) {
+        if (from == 0 || end <= from || end - from > 0x4000) return;
+        uint16_t tile_uls[8] = {};  // each tile's uls (10.2) from its last G_SETTILESIZE
+        for (int32_t a = from; a + 8 <= end; a += 8) {
+            const uint32_t w0 = (uint32_t)MEM_W(0, a), w1 = (uint32_t)MEM_W(4, a);
+            if ((w0 >> 24) == 0xF2) {
+                tile_uls[(w1 >> 24) & 7] = (uint16_t)((w0 >> 12) & 0xFFF);
+                continue;
+            }
+            if ((w0 >> 24) != 0xE4 || a + 24 > end) continue;
+            const uint32_t e1 = (uint32_t)MEM_W(4, a + 8), f1 = (uint32_t)MEM_W(4, a + 16);
+            if (((uint32_t)MEM_W(0, a + 8) >> 24) != 0xE1 || ((uint32_t)MEM_W(0, a + 16) >> 24) != 0xF1) continue;
+            const int32_t ulx = (int32_t)((w1 >> 12) & 0xFFF), uly = (int32_t)(w1 & 0xFFF);
+            const int32_t lrx = (int32_t)((w0 >> 12) & 0xFFF), lry = (int32_t)(w0 & 0xFFF);
+            const uint32_t tile = (w1 >> 24) & 7;
+            const int32_t s = (int16_t)(e1 >> 16), t = (int16_t)(e1 & 0xFFFF);
+            const int32_t dsdx = (int16_t)(f1 >> 16), dtdy = (int16_t)(f1 & 0xFFFF);
+            const int32_t s0 = (int32_t)tile_uls[tile] << 3;  // 10.2 to 10.5
+            a += 16;
+            if (ulx != 0 || dsdx <= 0 || s <= s0) continue;  // not cut
+            // sprite_texrect moved s on by (cut * dsdx) >> 7, the cut in 10.2: undo it.
+            const int32_t cut = ((s - s0) << 7) / dsdx;
+            if (cut <= 0 || cut > 4 * 1024) continue;
+            GfxCommand c[3];
+            gEXTextureRectangle(c, G_EX_ORIGIN_NONE, G_EX_ORIGIN_NONE, (int16_t)-cut, (int16_t)uly, (int16_t)lrx, (int16_t)lry, tile,
+                                (int16_t)s0, (int16_t)t, (int16_t)dsdx, (int16_t)dtdy);
+            for (int k = 0; k < 3; k++) {
+                MEM_W(0, a - 16 + 8 * k) = (int32_t)c[k].values.word0;
+                MEM_W(4, a - 16 + 8 * k) = (int32_t)c[k].values.word1;
+            }
+        }
+    }
 }
 
 extern "C" void blitz_sprite_before_texrect(uint8_t* rdram, int32_t gp) {
+    sprite_before_texrect(rdram, gp);
+    static const bool msg_left = !getenv("BLITZ_WS_MSG_LEFT") || getenv("BLITZ_WS_MSG_LEFT")[0] != '0';
+    msg_gp = 0;
+    if (msg_left && cur_node != 0 && big_message(rdram, cur_node) && blitz_force_color_clear()) {
+        msg_gp = gp;
+        msg_from = MEM_W(0, gp);
+    }
+    if (hide_sprite) {
+        hide_gp = gp;
+        hide_from = MEM_W(0, gp);  // after our own commands: only sprite_texrect's are looked at
+    }
+}
+
+namespace {
+void sprite_before_texrect(uint8_t* rdram, int32_t gp) {
     if (cur_node == 0) {
         return;
     }
     SpriteInfo s = sprite_info(rdram, cur_node);
+    if (s.group == group_call_box && boxes_now_n < boxes_now.size()) boxes_now[boxes_now_n++] = {s.left, s.right, s.y, s.height};
     GfxCommand cmds[6];
     int n = 0;
 
@@ -295,21 +440,23 @@ extern "C" void blitz_sprite_before_texrect(uint8_t* rdram, int32_t gp) {
     }
 
     uint16_t origin = hud_origin(rdram, s);
-    if (origin != cur_origin && origin == G_EX_ORIGIN_NONE && hud_scissor_widened) {
-        // Back to unanchored sprites (e.g. banners after the HUD): restore the game's own 4:3 clip,
-        // ED000000 007FC3FC, so they don't spill into the widescreen sides.
+    // The scissor: the whole wide picture for anchored sprites and the big messages, the game's own 4:3 for the rest.
+    const bool wide_clip = origin != G_EX_ORIGIN_NONE || big_message(rdram, cur_node);
+    if (!wide_clip && hud_scissor_widened) {
+        // Back to unanchored sprites (e.g. panels after the HUD): restore the game's own 4:3 clip,
+        // ED000000 007FC3FC, so they don't spill into the widescreen sides (menus slide in from past them).
         gEXSetScissor(&cmds[n], 0, G_EX_ORIGIN_NONE, G_EX_ORIGIN_NONE, 0, 0, 511, 255);
         n += 2;
         hud_scissor_widened = false;
     }
+    if (wide_clip && !hud_scissor_widened) {
+        // A rect's scissor is narrowed with it; widen the HUD scissor (same 0..511 in game
+        // coordinates, but anchored to both edges) so anchored sprites aren't clipped.
+        gEXSetScissor(&cmds[n], 0, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, 0, -1, 255);
+        n += 2;
+        hud_scissor_widened = true;
+    }
     if (origin != cur_origin) {
-        if (origin != G_EX_ORIGIN_NONE && !hud_scissor_widened) {
-            // A rect's scissor is narrowed with it; widen the HUD scissor (same 0..511 in game
-            // coordinates, but anchored to both edges) so anchored sprites aren't clipped.
-            gEXSetScissor(&cmds[n], 0, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, 0, -1, 255);
-            n += 2;
-            hud_scissor_widened = true;
-        }
         // RDP::movedFromOrigin adds origin * 512 * 4 / 0x400 (10.2 fixed point); cancel it so the
         // sprite keeps its game position relative to the origin point.
         int16_t offset = origin == G_EX_ORIGIN_NONE ? 0 : (int16_t)(-2 * origin);
@@ -334,7 +481,7 @@ extern "C" void blitz_sprite_before_texrect(uint8_t* rdram, int32_t gp) {
         static std::vector<std::string> seen;
         if (std::find(seen.begin(), seen.end(), name) == seen.end() && seen.size() < 4000) {
             seen.push_back(name);
-            fprintf(stderr, "[ws] sprite %s %.0f-%.0f\n", name, s.left, s.right);
+            fprintf(stderr, "[ws] sprite %s %.0f-%.0f y %.0f group %X\n", name, s.left, s.right, s.y, s.group);
         }
     }
     static const bool log = getenv("BLITZ_WS_LOG") != nullptr;  // lists edge art, to find more to add
@@ -353,6 +500,16 @@ extern "C" void blitz_sprite_before_texrect(uint8_t* rdram, int32_t gp) {
         play_select_draws++;
         play_select_frame = gfx_frames.load();
     }
+    for (size_t i = 0; img != 0 && i < std::size(landmarks); i++) {
+        bool hit = false;
+        if (landmarks[i][0] == '*') {
+            char name[17] = {};
+            for (int k = 0; k < 16; k++) name[k] = (char)MEM_B(image_name + k, img);
+            hit = strstr(name, landmarks[i] + 1) != nullptr;
+        }
+        else hit = image_is(rdram, img, landmarks[i]);
+        if (hit) landmark_ms[i] = steady_ms();
+    }
     if (!mirror_backdrops.empty() && edge && s.right - s.left >= 128.0f && aspect != G_EX_ASPECT_STRETCH && mirror_ranges.size() < 32) {
         bool listed = false;
         for (const char* n : mirror_backdrops) listed = listed || (img != 0 && image_is(rdram, img, n));
@@ -362,6 +519,8 @@ extern "C" void blitz_sprite_before_texrect(uint8_t* rdram, int32_t gp) {
         }
     }
 }
+
+}  // namespace
 
 // Art as wide as the picture, this sprite (tall_view.cpp, before it's scaled): a screen, not play (halftime, stats).
 extern "C" int blitz_sprite_full_width(uint8_t* rdram, int32_t node) {
@@ -378,9 +537,30 @@ extern "C" int blitz_sprite_full_width(uint8_t* rdram, int32_t node) {
 
 extern "C" uint32_t blitz_play_select_draws(void) { return play_select_draws.load(); }
 extern "C" int blitz_play_select_on_screen(void) { return play_select_draws.load() != 0 && gfx_frames.load() - play_select_frame.load() < 4; }
+// 0 the title, 1 the main menu, 2 the Controller Pak menu: ms since it was last drawn (a day if never).
+extern "C" int64_t blitz_landmark_age_ms(int which) {
+    if (which < 0 || which >= (int)std::size(landmarks)) return 86400000;
+    int64_t t = landmark_ms[which].load();
+    return t == 0 ? 86400000 : steady_ms() - t;
+}
 
 // sprite_draw, after sprite_texrect returns (0x80013DB0): the end of a noted sprite's commands.
 extern "C" void blitz_sprite_after_texrect(uint8_t* rdram) {
+    if (msg_gp != 0) {
+        uncut_message_rows(rdram, msg_from, MEM_W(0, msg_gp));
+        msg_gp = 0;
+    }
+    if (hide_sprite) {
+        hide_sprite = false;
+        int32_t end = hide_gp != 0 ? MEM_W(0, hide_gp) : 0;
+        for (int32_t a = hide_from; hide_from != 0 && a + 24 <= end && end - hide_from < 0x1000; a += 8) {
+            if (((uint32_t)MEM_W(0, a) >> 24) == 0xE4 && ((uint32_t)MEM_W(0, a + 8) >> 24) == 0xE1 &&
+                ((uint32_t)MEM_W(0, a + 16) >> 24) == 0xF1) {
+                for (int32_t k = a; k < a + 24; k += 4) MEM_W(0, k) = 0;  // G_NOOP, three times
+                a += 16;
+            }
+        }
+    }
     if (mirror_start == 0) return;
     mirror_ranges.emplace_back(mirror_start, MEM_W(0, mirror_gp));
     mirror_start = 0;
@@ -520,7 +700,6 @@ namespace {
     }
 }
 
-extern "C" int blitz_force_color_clear(void);  // widescreen.cpp: Aspect Ratio is Expand
 
 extern "C" void blitz_gfx_prologue(uint8_t* rdram, int32_t task) {
     if ((uint32_t)MEM_W(0, task) != 1) {  // M_GFXTASK

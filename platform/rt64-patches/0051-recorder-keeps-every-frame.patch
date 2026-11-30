@@ -1,0 +1,73 @@
+diff --git a/src/hle/rt64_blitz_record.h b/src/hle/rt64_blitz_record.h
+--- a/src/hle/rt64_blitz_record.h
++++ b/src/hle/rt64_blitz_record.h
+@@ -27,4 +27,14 @@ namespace RT64 {
+     // that doesn't show the picture is taken, and once per recorded frame. secondWindow: the second swap chain's.
+     void blitzRecordWindow(RenderDevice *device, RenderCommandList *commandList, const ShaderLibrary *shaderLibrary, const RenderSwapChain *swapChain,
+         RenderTexture *texture, bool secondWindow);
++
++    // A clip is being recorded (a sink is set). The present thread's skip rule reads it: while recording, a present is
++    // dropped only when two newer ones wait, so the clip gets every game frame (RT64's rule drops one whenever one newer
++    // waits, which the window's in-between frames hide and a 30 fps clip doesn't).
++    bool blitzRecordActive();
++
++    // A present the present thread dropped (a newer one waited): its framebuffer becomes the last one seen, so the next
++    // present of the other buffer counts as new. Without it, with the game's two buffers A B A, a dropped B made the next
++    // A look like the A already recorded, and one dropped frame left a 3-frame hole (iPhone, 2026-11-29).
++    void blitzRecordSkipped(uint32_t origin);
+ };
+diff --git a/src/hle/rt64_blitz_record.cpp b/src/hle/rt64_blitz_record.cpp
+--- a/src/hle/rt64_blitz_record.cpp
++++ b/src/hle/rt64_blitz_record.cpp
+@@ -245,6 +245,22 @@ namespace RT64 {
+ #   endif
+     }
+ 
++    std::atomic<bool> blitzRecordOn{false};
++
++    bool blitzRecordActive() {
++        return blitzRecordOn.load(std::memory_order_relaxed);
++    }
++
++    void blitzRecordSkipped(uint32_t origin) {
++        if (!blitzRecordActive()) {
++            return;
++        }
++
++        Recorder &r = recorder();
++        std::unique_lock<std::mutex> lock(r.mutex);
++        r.lastOrigin = origin;
++    }
++
+     void blitzRecordFrame(RenderDevice *device, const char *api, RenderCommandList *commandList, const VIRenderer::RenderParams &p,
+         uint32_t origin, uint64_t workloadId)
+     {
+@@ -648,6 +664,7 @@ extern "C" {
+         std::scoped_lock lock(r.mutex);
+         r.generation++;
+         r.sinkSet = (sink != nullptr);
++        RT64::blitzRecordOn.store(sink != nullptr, std::memory_order_relaxed);
+         r.sink = (sink != nullptr) ? *sink : BlitzRecordSink{};
+         r.noted = false;
+         r.lastOrigin = 0;
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -1111,7 +1111,8 @@ namespace RT64 {
+                 // (two screens' default), 0 never drop.
+                 const bool twoScreens = (secondChain != nullptr) && secondValid;
+                 const int presentSkipRule = blitz_present_skip_rule.load(std::memory_order_relaxed);
+-                const int skipRule = (presentSkipRule >= 0) ? presentSkipRule : (twoScreens ? 2 : 1);
++                // Recording a clip (rt64_blitz_record.cpp): 2 too, so the clip has every game frame (a hand-set rule stays).
++                const int skipRule = (presentSkipRule >= 0) ? presentSkipRule : ((twoScreens || blitzRecordActive()) ? 2 : 1);
+                 if (skipRule == 0) {
+                     skipPresent = false;
+                 }
+@@ -1134,6 +1135,7 @@ namespace RT64 {
+ 
+                 if (skipPresent) {
+                     statPresentSkips.fetch_add(1, std::memory_order_relaxed);
++                    blitzRecordSkipped(present.screenVI.fbAddress());
+                     skipInterpolation();
+                     notifyPresentId(present);
+                 }

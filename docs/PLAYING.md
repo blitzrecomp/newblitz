@@ -67,6 +67,10 @@ No controller for everyone? **Settings → Players → Phone Controllers → Tur
 
 - **Connect** with an HDMI cable, or mirror to an Apple TV with AirPlay (Control Center → Screen Mirroring).
 - **Settings → Graphics → TV Mode** switches to full screen with a widescreen picture in one go.
+- **Settings → Graphics → Screen Shape** picks the picture's shape and changes it at once: **4:3 (Original)** as on the
+  N64, **16:9** like a TV (a wider phone or window shows thin bars at the sides), or **Full Screen** (the field drawn as
+  wide as the screen). Hold the hotkey (**R3**) and press **D-pad down**, or press **F10**, to step through them.
+  **Widescreen HUD** (where the score sits in 16:9 or Full Screen) is hidden in 4:3, where it changes nothing.
 - **Without TV Mode,** **L3 + R3** (both sticks pressed in) toggles full screen from the controller, and **F11** does it from the keyboard.
 - **Pair everyone's controllers first,** then hand them out. Settings → Players shows who is who.
 
@@ -139,7 +143,8 @@ second in, it closes the app and goes back to its menu, before the app hears of 
 - **F5** (or on a controller, hold the hotkey, **R3** (the right stick pressed in; L3 too on one-stick handhelds), and press **R1**) saves the game exactly as it is, mid-play included (on an RG DS, whose L1/R1 are turbo, it's **R2**, and **L2** loads; only a press made after the stick is in counts, so holding turbo and then pushing a stick in hard does nothing). **F7** (or **hotkey + L1**) loads it back, in this session or after quitting and reopening the app. A small note at the bottom right of the screen says "Slot 1: state saved" or "Slot 1: state loaded" and fades after a moment.
 - **Quitting during a game** (Cmd+Q, the window's close button or Settings → Quit) asks once, **Quit Blitz?**, so a window closed by accident doesn't end a game. **Quit** saves the game as it is and closes the app (**Keep Playing** goes back to it). The next time the app opens, a note at the bottom right (at the top on a phone) says **Pick up your last game?** with the score: press **△** (Y on Xbox, X on Switch; the button the note shows), or click or tap the note, and you're straight back in. Leave it and it goes after about 12 seconds, or as soon as you press **□** or **Start** or pick something in the menus. It's offered once, on the first start after quitting: a game you don't pick up then isn't offered again (the file stays in `savestates` as `quit.declined.state`). This saved game is separate from the three slots and is used up when you resume it. If the game can't be saved at that moment, the app says so and offers **Quit Anyway** (the game is lost) or **Keep Playing**.
 - **The hotkey's other buttons:** **□ / ○** (or **D-pad left / right**) pick the slot, **△** (or **D-pad up**) is Redo Play,
-  **Select** takes a screenshot, and on two screens **Start** switches them. While it's held the game gets none of these.
+  **Select** takes a screenshot, **D-pad down** (or **F10**) steps the Screen Shape (4:3, 16:9, Full Screen), and on
+  two screens **Start** switches them. While it's held the game gets none of these.
 - There are three slots, and a fourth, **Auto**, which the app fills itself when it goes to the background in the middle of a
   game (a clamshell closed, another app opened on a phone). **F6** (**Shift+F6** goes back, or **hotkey + ○ / □**) picks one, and the note shows whether it's empty or when it was saved. Saving replaces what's in the current slot. Settings → Saves → Save State Buttons turns the controller buttons off.
 - A state only loads in the same version of the app that saved it. After an update, save a new one.

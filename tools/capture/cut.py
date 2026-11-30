@@ -52,9 +52,12 @@ def tags(e):
         return ["MARK"]
     t = []
     scored = e.get("scored", 0)
-    if e.get("turnover") and scored >= 6:
+    # The game's log flags every change of hands, kick and punt returns too (end_reason 4, "return"): those aren't
+    # turnovers, and an Autopilot game has dozens of them.
+    turnover = e.get("turnover") and e.get("end_reason") != 4
+    if turnover and scored >= 6:
         t.append("PICK-SIX")
-    elif e.get("turnover"):
+    elif turnover:
         t.append("TURNOVER")
     if scored >= 6 and "PICK-SIX" not in t:
         t.append("TD")

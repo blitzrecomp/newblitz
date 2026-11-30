@@ -1,0 +1,64 @@
+{
+ "about": "Per-shade reference colours for ESPN NFL headshots: the median CIELAB (OpenCV float, L 0-100) of the sampled face colour of the players the team shaded by eye in Roster Room (362, 2026-10-18), sampled with tools/skin_from_portrait.py. ESPN's studio lighting reads faces 1-2 swatches lighter than the game's palette, so samples are matched to these instead of the raw swatches (team, 2026-11-28). Leave-one-out against his picks: within one shade 93%, exact 51%. The match uses each shade's median Individual Typology Angle, ITA = atan2(L - 50, b*) in degrees (the dermatology measure of skin tone, which leaves out a*, redness): flushed light faces otherwise read one or two shades dark. Same leave-one-out score (93% within one shade), fewer light-to-brown misses.",
+ "weights": [
+  1.5,
+  0.65,
+  0.65
+ ],
+ "shades": {
+  "5": {
+   "lab": [
+    75.513,
+    19.438,
+    18.078
+   ],
+   "players": 115,
+   "ita": 54.1
+  },
+  "1": {
+   "lab": [
+    73.529,
+    20.453,
+    23.875
+   ],
+   "players": 15,
+   "ita": 43.57
+  },
+  "2": {
+   "lab": [
+    67.371,
+    22.383,
+    27.891
+   ],
+   "players": 44,
+   "ita": 31.36
+  },
+  "3": {
+   "lab": [
+    62.0,
+    23.984,
+    27.594
+   ],
+   "players": 59,
+   "ita": 21.79
+  },
+  "4": {
+   "lab": [
+    52.289,
+    22.719,
+    25.031
+   ],
+   "players": 110,
+   "ita": 5.22
+  },
+  "0": {
+   "lab": [
+    46.014,
+    19.562,
+    20.094
+   ],
+   "players": 19,
+   "ita": -9.14
+  }
+ }
+}

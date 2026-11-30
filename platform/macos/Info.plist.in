@@ -30,5 +30,10 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <!-- Creator Mode, the in-game recorder (docs/RECORDER.md): asked only when a clip is recorded with the mic or the camera on. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Creator Mode records your voice on a game clip, when you record with the microphone on.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Creator Mode records you beside a game clip, when you record with the camera on.</string>
 </dict>
 </plist>

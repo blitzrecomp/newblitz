@@ -1,0 +1,1907 @@
+{
+ "about": "Skin shades from each player's official portrait (tools/league_skins.py, tools/skin_from_portrait.py's calibrated ITA match; no name, position, race or ethnicity input). tools/league_roster.py --skins.",
+ "made": "2026-11-28",
+ "players": {
+  "pac12:bsu:roger-carreon": {
+   "name": "Roger Carreon",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    234,
+    150,
+    130
+   ],
+   "ita": 40.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Carreon__Roger.JPG"
+  },
+  "pac12:bsu:jason-steele": {
+   "name": "Jason Steele",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    246,
+    194,
+    181
+   ],
+   "ita": 67.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Steele__Jason.JPG"
+  },
+  "pac12:bsu:daylon-metoyer": {
+   "name": "Daylon Metoyer",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    230,
+    155,
+    123
+   ],
+   "ita": 36.0,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Metoyer__Daylon.JPG"
+  },
+  "pac12:bsu:maddux-madsen": {
+   "name": "Maddux Madsen",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    242,
+    187,
+    171
+   ],
+   "ita": 62.6,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Madsen__Maddux.JPG"
+  },
+  "pac12:bsu:dylan-riley": {
+   "name": "Dylan Riley",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    193,
+    110,
+    80
+   ],
+   "ita": 9.2,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Riley__Dylan.JPG"
+  },
+  "pac12:bsu:ben-ford": {
+   "name": "Ben Ford",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    246,
+    168,
+    151
+   ],
+   "ita": 51.8,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Ford__Ben.JPG"
+  },
+  "pac12:bsu:cam-bates": {
+   "name": "Cam Bates",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    174,
+    106,
+    80
+   ],
+   "ita": 3.5,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Bates__Cam.JPG"
+  },
+  "pac12:bsu:jayden-virgin-morgan": {
+   "name": "Jayden Virgin-Morgan",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    238,
+    176,
+    152
+   ],
+   "ita": 51.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Virgin-Morgan__Jayden.JPG"
+  },
+  "pac12:bsu:david-latu": {
+   "name": "David Latu",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    220,
+    141,
+    118
+   ],
+   "ita": 32.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Latu__David.jpg"
+  },
+  "pac12:bsu:max-stege": {
+   "name": "Max Stege",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    246,
+    193,
+    178
+   ],
+   "ita": 65.4,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Stege__Max.JPG"
+  },
+  "pac12:bsu:boen-phelps": {
+   "name": "Boen Phelps",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    244,
+    163,
+    147
+   ],
+   "ita": 50.0,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Phelps__Boen.JPG"
+  },
+  "pac12:bsu:jake-ripp": {
+   "name": "Jake Ripp",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    244,
+    176,
+    159
+   ],
+   "ita": 56.2,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Ripp__Jake.JPG"
+  },
+  "pac12:bsu:jaden-mickey": {
+   "name": "Jaden Mickey",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    215,
+    131,
+    98
+   ],
+   "ita": 22.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Mickey__Jaden.JPG"
+  },
+  "pac12:bsu:derek-ganter-jr": {
+   "name": "Derek Ganter Jr.",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    170,
+    95,
+    69
+   ],
+   "ita": -3.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Ganter_Jr.__Derek.JPG"
+  },
+  "pac12:bsu:canaan-moore": {
+   "name": "Canaan Moore",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    246,
+    200,
+    184
+   ],
+   "ita": 67.5,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Moore__Canaan.JPG"
+  },
+  "pac12:bsu:rasean-jones": {
+   "name": "Rasean Jones",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    222,
+    146,
+    110
+   ],
+   "ita": 29.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Jones__Rasean.JPG"
+  },
+  "pac12:bsu:matt-wagner": {
+   "name": "Matt Wagner",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    243,
+    183,
+    167
+   ],
+   "ita": 60.6,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Wagner__Matt.JPG"
+  },
+  "pac12:bsu:lopez-sanusi": {
+   "name": "Lopez Sanusi",
+   "skin": 0,
+   "research_skin": 3,
+   "sample_rgb": [
+    133,
+    73,
+    56
+   ],
+   "ita": -29.6,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Sanusi__Lopez.JPG"
+  },
+  "pac12:bsu:travis-anderson": {
+   "name": "Travis Anderson",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    242,
+    177,
+    151
+   ],
+   "ita": 50.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/broncosports.com/images/2026/7/28/Anderson__Travis.JPG"
+  },
+  "pac12:csu:toriyan-johnson": {
+   "name": "Toriyan Johnson",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    189,
+    127,
+    92
+   ],
+   "ita": 16.8,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/JOHNSON__Toriyan_HS.jpg"
+  },
+  "pac12:csu:phillip-ocon": {
+   "name": "Phillip Ocon",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    190,
+    140,
+    114
+   ],
+   "ita": 29.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2025/7/10/OCON__Phillip_HS25.jpg"
+  },
+  "pac12:csu:quinton-harris": {
+   "name": "Quinton Harris",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    172,
+    115,
+    87
+   ],
+   "ita": 8.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/8/7/QHarris.jpg"
+  },
+  "pac12:csu:hauss-hejny": {
+   "name": "Hauss Hejny",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    202,
+    142,
+    128
+   ],
+   "ita": 41.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/HEJNY__Hauss_HS.jpg"
+  },
+  "pac12:csu:mel-brown": {
+   "name": "Mel Brown",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    198,
+    139,
+    101
+   ],
+   "ita": 23.6,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/BROWN__Mel_HS.jpg"
+  },
+  "pac12:csu:terrence-smith-jr": {
+   "name": "Terrence Smith Jr.",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    220,
+    163,
+    126
+   ],
+   "ita": 38.1,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/SMITH__Terrance_HS.jpg"
+  },
+  "pac12:csu:juice-vereen": {
+   "name": "Juice Vereen",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    225,
+    168,
+    126
+   ],
+   "ita": 37.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/VEREEN__Juice_HS.jpg"
+  },
+  "pac12:csu:stephon-wright": {
+   "name": "Stephon Wright",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    179,
+    119,
+    90
+   ],
+   "ita": 12.1,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/WRIGHT__Stephon_HS.jpg"
+  },
+  "pac12:csu:jack-moran": {
+   "name": "Jack Moran",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    194,
+    143,
+    122
+   ],
+   "ita": 35.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2025/7/10/MORAN__Jack_HS25.jpg"
+  },
+  "pac12:csu:brandon-kelley": {
+   "name": "Brandon Kelley",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    189,
+    142,
+    131
+   ],
+   "ita": 45.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/KELLEY__Brandon_HS.jpg"
+  },
+  "pac12:csu:oumar-diomande": {
+   "name": "Oumar Diomande",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    158,
+    108,
+    90
+   ],
+   "ita": 0.8,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/DIOMANDE__Oumar_HS.jpg"
+  },
+  "pac12:csu:kenyon-agurs": {
+   "name": "Kenyon Agurs",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    127,
+    86,
+    71
+   ],
+   "ita": -31.2,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2025/7/10/AGURS__Kenyon_HS25.jpg"
+  },
+  "pac12:csu:caleb-presley": {
+   "name": "Caleb Presley",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    170,
+    113,
+    86
+   ],
+   "ita": 6.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/8/7/CPresley.jpg"
+  },
+  "pac12:csu:tre-shawn-moore": {
+   "name": "Tre'Shawn Moore",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    218,
+    156,
+    117
+   ],
+   "ita": 33.1,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/MOORE__Tre_Shawn_HS.jpg"
+  },
+  "pac12:csu:kali-nguma": {
+   "name": "Kali Nguma",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    212,
+    151,
+    115
+   ],
+   "ita": 31.8,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/1/28/NGUMA__Kali_HS.jpg"
+  },
+  "pac12:csu:durell-robinson": {
+   "name": "Durell Robinson",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    166,
+    108,
+    80
+   ],
+   "ita": 2.4,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2026/8/7/DRobinson.jpg"
+  },
+  "pac12:csu:tommy-maher": {
+   "name": "Tommy Maher",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    197,
+    143,
+    126
+   ],
+   "ita": 39.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2025/7/10/MAHER__Tommy_HS25.jpg"
+  },
+  "pac12:csu:cj-blocker": {
+   "name": "CJ Blocker",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    153,
+    105,
+    82
+   ],
+   "ita": -3.4,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/csurams.com/images/2025/7/10/BLOCKER__CJ_HS25.jpg"
+  },
+  "pac12:fre:brayden-walton": {
+   "name": "Brayden Walton",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    211,
+    140,
+    123
+   ],
+   "ita": 36.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/WALTON__Brayden_2026.png",
+   "kept": "research shade kept: flushed face in the photo reads 3 shades dark",
+   "calibrated_skin": 2
+  },
+  "pac12:fre:edward-fonua": {
+   "name": "Edward Fonua",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    224,
+    160,
+    133
+   ],
+   "ita": 42.2,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/FONUA__Edward_2026.png"
+  },
+  "pac12:fre:rolan-fullwood": {
+   "name": "Rolan Fullwood",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    129,
+    86,
+    73
+   ],
+   "ita": -31.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/FULLWOOD__Rolan_2026.png"
+  },
+  "pac12:fre:jayden-mandal": {
+   "name": "Jayden Mandal",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    224,
+    157,
+    133
+   ],
+   "ita": 42.5,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/MANDAL__Jayden_2026.png"
+  },
+  "pac12:fre:rayshon-luke": {
+   "name": "Rayshon Luke",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    176,
+    111,
+    82
+   ],
+   "ita": 6.5,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/LUKE__Rayshon_2026.png"
+  },
+  "pac12:fre:josiah-freeman": {
+   "name": "Josiah Freeman",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    200,
+    131,
+    98
+   ],
+   "ita": 21.0,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/FREEMAN__Josiah_2026.png"
+  },
+  "pac12:fre:ezekiel-avit": {
+   "name": "Ezekiel Avit",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    150,
+    97,
+    76
+   ],
+   "ita": -10.1,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/AVIT__Ezekiel_2026.png"
+  },
+  "pac12:fre:deijon-laffitte": {
+   "name": "Deijon Laffitte",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    200,
+    128,
+    98
+   ],
+   "ita": 20.4,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/LAFFITTE__Deijon_2026.png"
+  },
+  "pac12:fre:martin-owusu": {
+   "name": "Martin Owusu",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    198,
+    125,
+    94
+   ],
+   "ita": 17.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/OWUSU__Martin_2026.png"
+  },
+  "pac12:fre:jahzon-jacks": {
+   "name": "Jahzon Jacks",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    203,
+    136,
+    104
+   ],
+   "ita": 24.6,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/JACKS__Jahzon_2026.png"
+  },
+  "pac12:fre:k-vion-thunderbird": {
+   "name": "K'vion Thunderbird",
+   "skin": 0,
+   "research_skin": 3,
+   "sample_rgb": [
+    117,
+    79,
+    69
+   ],
+   "ita": -45.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/THUNDERBIRD__K_vion_2026.png"
+  },
+  "pac12:fre:tytus-khajavi": {
+   "name": "Tytus Khajavi",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    232,
+    165,
+    132
+   ],
+   "ita": 41.0,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/KHAJAVI__Tytus_2026.png"
+  },
+  "pac12:fre:simeon-harris": {
+   "name": "Simeon Harris",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    189,
+    122,
+    93
+   ],
+   "ita": 15.6,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/HARRIS__Simeon_2026.png"
+  },
+  "pac12:fre:loyall-mouzon": {
+   "name": "Loyall Mouzon",
+   "skin": 0,
+   "research_skin": 3,
+   "sample_rgb": [
+    117,
+    83,
+    74
+   ],
+   "ita": -46.5,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/MOUZON__Loyall_2026.png"
+  },
+  "pac12:fre:manaki-watanabe": {
+   "name": "Manaki Watanabe",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    217,
+    155,
+    121
+   ],
+   "ita": 35.1,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/WATANABE__Manaki_2026.png"
+  },
+  "pac12:fre:bryson-donelson": {
+   "name": "Bryson Donelson",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    191,
+    127,
+    97
+   ],
+   "ita": 18.8,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/DONELSON__Bryson_2026.png"
+  },
+  "pac12:fre:dylan-hampsten": {
+   "name": "Dylan Hampsten",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    236,
+    176,
+    162
+   ],
+   "ita": 59.8,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/HAMPSTEN__Dylan_2026.png"
+  },
+  "pac12:fre:gerayas-grimes": {
+   "name": "Gerayas Grimes",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    193,
+    126,
+    95
+   ],
+   "ita": 18.1,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/gobulldogs.com/images/2026/7/8/GRIMES__Gerayes_2026.png"
+  },
+  "pac12:ors:nathan-elu": {
+   "name": "Nathan Elu",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    218,
+    153,
+    142
+   ],
+   "ita": 51.0,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_EluNathan_1109.jpg"
+  },
+  "pac12:ors:carter-guillaume": {
+   "name": "Carter Guillaume",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    201,
+    138,
+    129
+   ],
+   "ita": 42.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_GuillaumeCarter_1087.jpg"
+  },
+  "pac12:ors:tyler-voltin": {
+   "name": "Tyler Voltin",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    222,
+    169,
+    160
+   ],
+   "ita": 62.9,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_VoltinTyler_0252.jpg"
+  },
+  "pac12:ors:braden-atkinson": {
+   "name": "Braden Atkinson",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    208,
+    152,
+    140
+   ],
+   "ita": 50.8,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_AtkinsonBraden_1748.jpg"
+  },
+  "pac12:ors:aj-newberry": {
+   "name": "AJ Newberry",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    171,
+    109,
+    76
+   ],
+   "ita": 3.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/4/23/04102026_FB_NewberryAJ_0139.jpg"
+  },
+  "pac12:ors:xayvion-noland": {
+   "name": "Xayvion Noland",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    219,
+    156,
+    122
+   ],
+   "ita": 35.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_NolandXayvion_0478.jpg"
+  },
+  "pac12:ors:eddie-freauff": {
+   "name": "Eddie Freauff",
+   "skin": 0,
+   "research_skin": 3,
+   "sample_rgb": [
+    116,
+    80,
+    68
+   ],
+   "ita": -43.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/27/02112026_FB_Headshot_FreauffEddie_0504.jpg"
+  },
+  "pac12:ors:takari-hickle": {
+   "name": "Takari Hickle",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    187,
+    122,
+    94
+   ],
+   "ita": 15.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_HickleTakari-_1296.jpg"
+  },
+  "pac12:ors:daniel-matagi": {
+   "name": "Daniel Matagi",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    214,
+    155,
+    131
+   ],
+   "ita": 41.8,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_MatagiDaniel_1016.jpg"
+  },
+  "pac12:ors:tevita-pome-e": {
+   "name": "Tevita Pome'e",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    201,
+    131,
+    102
+   ],
+   "ita": 22.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_Pome_eTevita--_1258.jpg"
+  },
+  "pac12:ors:aiden-sullivan": {
+   "name": "Aiden Sullivan",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    204,
+    144,
+    120
+   ],
+   "ita": 34.3,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_SullivanAiden_0312.jpg"
+  },
+  "pac12:ors:dylan-layne": {
+   "name": "Dylan Layne",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    210,
+    149,
+    138
+   ],
+   "ita": 49.1,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_LayneDylan_1019.jpg"
+  },
+  "pac12:ors:trey-glasper": {
+   "name": "Trey Glasper",
+   "skin": 3,
+   "research_skin": 5,
+   "sample_rgb": [
+    207,
+    141,
+    103
+   ],
+   "ita": 25.2,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_GasperTrey_0557.jpg"
+  },
+  "pac12:ors:sailasa-vadrawale-iii": {
+   "name": "Sailasa Vadrawale III",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    200,
+    134,
+    106
+   ],
+   "ita": 25.0,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_VadrawaleSailasa_0718.jpg"
+  },
+  "pac12:ors:caleb-ojeda": {
+   "name": "Caleb Ojeda",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    221,
+    164,
+    148
+   ],
+   "ita": 53.4,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_OjedaCaleb_1707.jpg"
+  },
+  "pac12:ors:jesse-legree": {
+   "name": "Jesse Legree",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    147,
+    96,
+    79
+   ],
+   "ita": -13.2,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_LegreeJesse_0691.jpg"
+  },
+  "pac12:ors:eric-olsen": {
+   "name": "Eric Olsen",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    217,
+    155,
+    146
+   ],
+   "ita": 54.7,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_OlsenEric_0959.jpg"
+  },
+  "pac12:ors:drake-vickers": {
+   "name": "Drake Vickers",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    222,
+    159,
+    133
+   ],
+   "ita": 42.4,
+   "from": "the research's own sample",
+   "portrait": "https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/oregonstate.sidearmsports.com/images/2026/3/9/02112026_FB_Headshot_VickersDrake_0381.jpg"
+  },
+  "pac12:sds:joseph-borjon": {
+   "name": "Joseph Borjon",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    245,
+    180,
+    150
+   ],
+   "ita": 49.3,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/3WyaeprY6uDJ-wJR4Gebp3lxyc-gUqdw-_PW44tsFVQ/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3LzJkTVkzejh3dW82b2Q2VnRGUmNYUmZBQThWdnZqNHNuV1NLY3R5R00uanBn.jpg"
+  },
+  "pac12:sds:kalan-ellis": {
+   "name": "Kalan Ellis",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    239,
+    168,
+    122
+   ],
+   "ita": 35.7,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/vk2931B56e3REu1KJ7-Kc3BbGW8-eid40Bi2biHM2es/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L0JYa1ZWeGtoR0Q5ZTBwODZRM1NkMDJnNnVTbEwzRWJnWW9QVmZLTmouanBn.jpg"
+  },
+  "pac12:sds:isaac-lucas": {
+   "name": "Isaac Lucas",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    183,
+    110,
+    69
+   ],
+   "ita": 5.8,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/IiOy4rye7DxfSuI4PNvnNZ25Mw6VnDgOPqbY6_e545k/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L0pRNmlYU2NRZUQzWklqTTVzZkRZZURRV0JwT1EycVpIZFJ2cGxKb00uanBn.jpg"
+  },
+  "pac12:sds:jayden-denegal": {
+   "name": "Jayden Denegal",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    198,
+    122,
+    78
+   ],
+   "ita": 13.0,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/wn_z_GWCsfYbGk4coUJf3KvgZTP0RlTHdTR4MEh-cOU/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L0VVTlc4RjU3V3FhZ0RWMDdDRUNyM001ektLS3R3VkoxMEkxNU5ZaFMuanBn.jpg"
+  },
+  "pac12:sds:lucky-sutton": {
+   "name": "Lucky Sutton",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    198,
+    126,
+    87
+   ],
+   "ita": 16.2,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/7ggibINkO0a9RysU2_5cyKtVPKjQC8vLHT05KsEuK3k/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L2hyNWNRMjhIcWlHNzVwZWtWdDFNdnUzeThHTmxNa3VISlA5cDJXb3cuanBn.jpg"
+  },
+  "pac12:sds:jordan-napier": {
+   "name": "Jordan Napier",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    178,
+    115,
+    86
+   ],
+   "ita": 9.3,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/Oi5JySZzifCuaElPyfUsreGvWfzr-CaarW2SrO0MsvM/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L2VVdkcxcThXeVBtd3NhdDRnaEw4TzlsZWZzM2Q5MUhYQ1ZHaFNNZ2YuanBn.jpg"
+  },
+  "pac12:sds:jacob-bostick": {
+   "name": "Jacob Bostick",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    210,
+    133,
+    89
+   ],
+   "ita": 19.4,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/TDq2nLjXeay4JziPZgMZ3iTLPq9mXHSNZbNZbZVkkRY/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3LzFOOU1JNEpZZ2U1OEZvQUV5R2Nac1JPVG55QW5YaXI3SFB5endrUksuanBn.jpg"
+  },
+  "pac12:sds:brady-nassar": {
+   "name": "Brady Nassar",
+   "skin": 3,
+   "research_skin": 5,
+   "sample_rgb": [
+    224,
+    145,
+    99
+   ],
+   "ita": 25.1,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/a4FAI4g3dGzMMgISxp5GPb-7SrtCJT1G6CZYGcnoOI8/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L3ZjVG9iR0RZTlhGZFRXSklGUkIwWlBNQmNxcVZtc1BkSmJlTENkenYuanBn.jpg"
+  },
+  "pac12:sds:malachi-finau": {
+   "name": "Malachi Finau",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    211,
+    131,
+    87
+   ],
+   "ita": 18.5,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/Yq9TgI3iuJUQLggPN58If6-y3_w8oha10BV3zuJg1XI/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L3VNRlo2UFlDQk5JV0RUMTY0N3BnSlQ1VTZvMEhKS1VWak51MlpQSTEuanBn.jpg"
+  },
+  "pac12:sds:gavriel-lightfoot": {
+   "name": "Gavriel Lightfoot",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    203,
+    126,
+    88
+   ],
+   "ita": 17.0,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/Npo7Ww0DtQ4zgBWQLFEVO7eDQdqxv1xhqupYb9a6lMA/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L1o5a1p4aERUWUc1SVVrbWhCMkRja2QzQk9wZnUzRG1mZU1FaHczaFAuanBn.jpg"
+  },
+  "pac12:sds:tano-letuli": {
+   "name": "Tano Letuli",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    224,
+    147,
+    103
+   ],
+   "ita": 26.7,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/imqomziTjAKtFVlLgxfFQ7Gf59xaavjD6_-5LM6sY4o/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L2hPT2MyMmVLS0czT3BoVGFXZjVWcHlYb0p6UFd0ZjVZZER5NWh1MHQuanBn.jpg"
+  },
+  "pac12:sds:sione-hala": {
+   "name": "Sione Hala",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    239,
+    167,
+    122
+   ],
+   "ita": 35.6,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/kFhmbiKo7szQTuAPMFiZOiHOVB5W819EKwFrsp2I7x0/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L1ZsQTZuVGFkb2NPWXduZXRZR2tNeFRYREMyRlFiMkJZQ2R4NGtGOEUuanBn.jpg"
+  },
+  "pac12:sds:dalesean-staley": {
+   "name": "Dalesean Staley",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    154,
+    96,
+    72
+   ],
+   "ita": -8.5,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/JEtXeO57vMKSNmQtCrNg-5jFFW4AArO_RODMO_Hdib8/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L20waHJMTVBOUlE5OWlCZnlENDBSWkZnY0RTZmJJb0g1bnRGQWNUVGouanBn.jpg"
+  },
+  "pac12:sds:josiah-cox": {
+   "name": "Josiah Cox",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    155,
+    91,
+    63
+   ],
+   "ita": -9.8,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/mzM9HWjUa943Ewi0xTg9iCWhGAm_L5QMVb6QkHwtMtA/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI1LzA4LzI2L3ZFRTJWVnRYY1hiekpWSG5URExmck9ER0pZMWk4RlBrWTZ4T0xqRWgucG5n.png"
+  },
+  "pac12:sds:cooper-dileva": {
+   "name": "Cooper DiLeva",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    241,
+    171,
+    137
+   ],
+   "ita": 43.0,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/i9NlqNEWjUKOFiisJpwfsztF1UX11elGw5Or70yByaM/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L3BIaFVFWE5UV1RJelcyejBobVJBTUVmeDRBM2F1YXN1OUlid1lvdjYuanBn.jpg"
+  },
+  "pac12:sds:jaylon-hawkins": {
+   "name": "Jaylon Hawkins",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    156,
+    94,
+    67
+   ],
+   "ita": -8.3,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/USVrGgaysgF2sPIE7JRf-xSaKAMeN_a0qkRG2oF6usc/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3LzZnMDBMc0hGM0hnVzBBUVlHVDBqUHJNUGRySHlWWGFlOTdpOTJBRmcuanBn.jpg"
+  },
+  "pac12:sds:nathan-acevedo": {
+   "name": "Nathan Acevedo",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    233,
+    161,
+    115
+   ],
+   "ita": 32.6,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/RT4exHRY1gBTRSADHhv1DeqSaceHHCLQVFATHrOaQ3w/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L3hEUjVLVExkekg2RnFKNVlRYmY1UExmNTZRTnZxY2VwSm1JWkR4eHEuanBn.jpg"
+  },
+  "pac12:sds:djibril-rahman": {
+   "name": "Djibril Rahman",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    142,
+    89,
+    68
+   ],
+   "ita": -17.9,
+   "from": "the research's own sample",
+   "portrait": "https://goaztecs.com/imgproxy/87ObsceT6iTYjzem3QX-X0eZWVOLPZE1GmD0FE-JKvc/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3Nkc3UtcHJvZC8yMDI2LzA4LzI3L2xiTkJCZnBqbVZQcng0QkxXVjU3Q0Mza0JWNFFCN0l0M2xzT2ZxR0cuanBn.jpg"
+  },
+  "pac12:txs:rasheed-jackson": {
+   "name": "Rasheed Jackson",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    135,
+    79,
+    60
+   ],
+   "ita": -26.0,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.17_FB_mediaday_Offense_RasheedJackson_HM-2.jpg"
+  },
+  "pac12:txs:mikel-udengwu": {
+   "name": "Mikel Udengwu",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    162,
+    96,
+    72
+   ],
+   "ita": -5.6,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.17_FB_mediaday_Offense_MikelUdengwu_HM-2.jpg"
+  },
+  "pac12:txs:sully-burns": {
+   "name": "Sully Burns",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    235,
+    179,
+    159
+   ],
+   "ita": 56.7,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.17_FB_mediaday_Offense_SullyBurns_HM-2.jpg"
+  },
+  "pac12:txs:brad-jackson": {
+   "name": "Brad Jackson",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    222,
+    160,
+    146
+   ],
+   "ita": 52.5,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.17_FB_mediaday_Offense_BradJackson_HM-2.jpg"
+  },
+  "pac12:txs:torrance-burgess-jr": {
+   "name": "Torrance Burgess Jr.",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    179,
+    112,
+    85
+   ],
+   "ita": 8.1,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.17_FB_mediaday_Offense_TorranceBurgessJr._HM-2.jpg"
+  },
+  "pac12:txs:beau-sparks": {
+   "name": "Beau Sparks",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    208,
+    148,
+    131
+   ],
+   "ita": 42.9,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.17_FB_mediaday_Offense_BeauSparks_HM-2.jpg"
+  },
+  "pac12:txs:chris-dawn-jr": {
+   "name": "Chris Dawn, Jr.",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    163,
+    98,
+    71
+   ],
+   "ita": -4.0,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.17_FB_mediaday_Offense_ChrisDawnJr._HM-2.jpg"
+  },
+  "pac12:txs:donterry-russell": {
+   "name": "DonTerry Russell",
+   "skin": 0,
+   "research_skin": 3,
+   "sample_rgb": [
+    127,
+    78,
+    62
+   ],
+   "ita": -32.7,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_Defense_DonTerryRussell_HM-2.jpg"
+  },
+  "pac12:txs:jo-laison-landry": {
+   "name": "Jo'Laison Landry",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    138,
+    83,
+    63
+   ],
+   "ita": -22.6,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_defense_Jo_LaisonLandry_HM-2.jpg"
+  },
+  "pac12:txs:bryce-carter": {
+   "name": "Bryce Carter",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    136,
+    81,
+    64
+   ],
+   "ita": -26.1,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_Defense_BryceCarter_HM-2.jpg"
+  },
+  "pac12:txs:terrence-cooks-ii": {
+   "name": "Terrence Cooks II",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    127,
+    87,
+    68
+   ],
+   "ita": -27.6,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2025/3/26/Terrence_Cooks-7567.png"
+  },
+  "pac12:txs:ayden-jones": {
+   "name": "Ayden Jones",
+   "skin": 0,
+   "research_skin": 1,
+   "sample_rgb": [
+    158,
+    96,
+    75
+   ],
+   "ita": -7.4,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_Defense_AydenJones_HM-2.jpg"
+  },
+  "pac12:txs:ryan-nolan": {
+   "name": "Ryan Nolan",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    225,
+    162,
+    122
+   ],
+   "ita": 35.7,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_Defense_RyanNolan_HM-2.jpg"
+  },
+  "pac12:txs:trez-moore": {
+   "name": "Trez Moore",
+   "skin": 0,
+   "research_skin": 3,
+   "sample_rgb": [
+    128,
+    77,
+    60
+   ],
+   "ita": -31.6,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_Defense_TrezMoore_HM-2.jpg"
+  },
+  "pac12:txs:dylan-cunanan": {
+   "name": "Dylan Cunanan",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    219,
+    141,
+    114
+   ],
+   "ita": 30.7,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_Defense_DylanCunanan_HM-2.jpg"
+  },
+  "pac12:txs:tymere-jackson": {
+   "name": "Tymere Jackson",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    129,
+    95,
+    76
+   ],
+   "ita": -22.5,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2025/3/27/Tymere_Jackson-7965.png"
+  },
+  "pac12:txs:jayden-bradley": {
+   "name": "Jayden Bradley",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    200,
+    131,
+    94
+   ],
+   "ita": 19.6,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_Defense_JaydenBradley_HM-2.jpg"
+  },
+  "pac12:txs:jacob-bonilla": {
+   "name": "Jacob Bonilla",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    189,
+    120,
+    93
+   ],
+   "ita": 15.0,
+   "from": "the research's own sample",
+   "portrait": "https://txst.com/images/2026/8/6/26.07.15_FB_mediaday_Defense_JacobBonilla_HM-2.jpg"
+  },
+  "pac12:usu:jimmy-liston": {
+   "name": "Jimmy Liston",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    174,
+    118,
+    103
+   ],
+   "ita": 15.8,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/8/7/Liston__Jimmy.jpg"
+  },
+  "pac12:usu:george-maile": {
+   "name": "George Maile",
+   "skin": 2,
+   "research_skin": 1,
+   "sample_rgb": [
+    207,
+    132,
+    109
+   ],
+   "ita": 26.7,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/5/8/_DSC1812.jpg"
+  },
+  "pac12:usu:tavo-motu-apuaka": {
+   "name": "Tavo Motu'apuaka",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    215,
+    144,
+    129
+   ],
+   "ita": 41.1,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/5/8/_DSC1839.jpg"
+  },
+  "pac12:usu:mccae-hillstead": {
+   "name": "McCae Hillstead",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    241,
+    189,
+    178
+   ],
+   "ita": 67.6,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2026/3/30/Hillstead__McCae.jpg"
+  },
+  "pac12:usu:javen-jacobs": {
+   "name": "Javen Jacobs",
+   "skin": 2,
+   "research_skin": 1,
+   "sample_rgb": [
+    206,
+    128,
+    115
+   ],
+   "ita": 29.8,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/5/7/_DSC4397.jpg"
+  },
+  "pac12:usu:javon-robinson": {
+   "name": "Javon Robinson",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    183,
+    125,
+    106
+   ],
+   "ita": 21.5,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2026/3/30/Robinson__Javon.jpg"
+  },
+  "pac12:usu:anthony-garcia": {
+   "name": "Anthony Garcia",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    220,
+    148,
+    135
+   ],
+   "ita": 45.3,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/5/7/_DSC4422.jpg"
+  },
+  "pac12:usu:ta-avili-tuitama": {
+   "name": "Ta'avili Tuitama",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    235,
+    173,
+    152
+   ],
+   "ita": 52.8,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2026/3/30/Tuitama__Ta_avili.jpg"
+  },
+  "pac12:usu:tyree-morris": {
+   "name": "Tyree Morris",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    228,
+    155,
+    130
+   ],
+   "ita": 40.4,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/5/8/_DSC2728.jpg"
+  },
+  "pac12:usu:carson-tujague": {
+   "name": "Carson Tujague",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    241,
+    161,
+    143
+   ],
+   "ita": 47.7,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/6/12/Tujague__Carson.jpg"
+  },
+  "pac12:usu:harrison-taggart": {
+   "name": "Harrison Taggart",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    239,
+    177,
+    166
+   ],
+   "ita": 62.3,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2026/3/30/Taggart__Harrison.jpg"
+  },
+  "pac12:usu:bronson-olevao-jr": {
+   "name": "Bronson Olevao Jr.",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    216,
+    134,
+    115
+   ],
+   "ita": 30.6,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/5/8/_DSC3549.jpg"
+  },
+  "pac12:usu:brevin-hamblin": {
+   "name": "Brevin Hamblin",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    234,
+    186,
+    183
+   ],
+   "ita": 74.7,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/5/7/_DSC4802.jpg"
+  },
+  "pac12:usu:markie-grant": {
+   "name": "Markie Grant",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    228,
+    158,
+    128
+   ],
+   "ita": 39.1,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2026/3/30/Grant__Markie.jpg"
+  },
+  "pac12:usu:kian-afrookhteh": {
+   "name": "Kian Afrookhteh",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    228,
+    166,
+    149
+   ],
+   "ita": 52.8,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2026/3/30/Afrookhteh__Kian.jpg"
+  },
+  "pac12:usu:grady-brosterhous": {
+   "name": "Grady Brosterhous",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    241,
+    189,
+    178
+   ],
+   "ita": 67.6,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2026/3/30/Hillstead__McCae.jpg"
+  },
+  "pac12:usu:d-angelo-mayes": {
+   "name": "D'Angelo Mayes",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    216,
+    142,
+    126
+   ],
+   "ita": 38.7,
+   "from": "the research's own sample",
+   "portrait": "https://utahstateaggies.com/images/2025/5/8/_DSC4821.jpg"
+  },
+  "pac12:wsu:ashton-tripp": {
+   "name": "Ashton Tripp",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    219,
+    150,
+    130
+   ],
+   "ita": 41.2,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/T1gGGNMW3qzhaRS3vlg4JDaIhM-PSRL8tpOR4EgzwlQ/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9iaU00QXdjY2JCcGZsdVBVSUZ4eGNZdU1KdjdZN3RCaXdPZVY2SXNjLnBuZw.png"
+  },
+  "pac12:wsu:noah-dunham": {
+   "name": "Noah Dunham",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    224,
+    159,
+    147
+   ],
+   "ita": 53.4,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/2pzIlW06sJCyVJvbaPvHV2k2HCGkK_w2y-PTUdu8DeA/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS90eWFYRTlOVGxQbVlBWG1uU1FCYzJpRkhUenVkSmhpWWNPMmJOOTdKLnBuZw.png"
+  },
+  "pac12:wsu:jonny-lester": {
+   "name": "Jonny Lester",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    221,
+    159,
+    142
+   ],
+   "ita": 49.3,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/YWwMxcX2j-WkVl0oREiDnLsPF3nyloCoSSZGfWCfQqg/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9aSFZrbFhCeXo4YWR2dzBSU28yQnhrOElkQ2tMd2dCbFRmUnV0c3poLnBuZw.png"
+  },
+  "pac12:wsu:caden-pinnick": {
+   "name": "Caden Pinnick",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    201,
+    136,
+    104
+   ],
+   "ita": 24.5,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/64DTMTVcWc8P82pAEn1cdOcZfu-vFJaqZagkULE8of0/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9JTUhHS1kzT0ZHMlJQc3UzUGM0WGcxZ21jZ2dKOWJsb2FpT3hDVkVYLnBuZw.png"
+  },
+  "pac12:wsu:kirby-vorhees": {
+   "name": "Kirby Vorhees",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    235,
+    171,
+    149
+   ],
+   "ita": 51.0,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/aPhwIaSu9XD8mc0NWuGOBqvfPnTLzkqX48WxLYevrBE/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9idnV1UXhnUkxoQ0V2eXh4V2g4Q3dEUTl0RHptREI5ZU5SZzFROWwxLnBuZw.png"
+  },
+  "pac12:wsu:tony-freeman": {
+   "name": "Tony Freeman",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    192,
+    126,
+    94
+   ],
+   "ita": 17.6,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/gQS_IU_7w_MeQfpgeft72_yKH5r9GlLxta99OwlB4zg/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS82S0VTYUNNcklLS2JiZFZaZGFtVlc3WWxoejhvQ3oyM1NEYmdzSlRuLnBuZw.png"
+  },
+  "pac12:wsu:darrius-clemons": {
+   "name": "Darrius Clemons",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    194,
+    121,
+    88
+   ],
+   "ita": 14.5,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/SmDrBFXjincWr-Ct3GxOvBxnL8aSrPq96Ypn_HXv3Hw/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9hZncyRks4MUxrMjU1a3BxdTMxRXBobEg5UEQ2bnI0VWlwNjVMMUpvLnBuZw.png"
+  },
+  "pac12:wsu:linus-zunk": {
+   "name": "Linus Zunk",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    223,
+    145,
+    133
+   ],
+   "ita": 43.7,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/PCDHbsd-1SfyaDWe21dtpZ7p0JkJHxyY6doci2tvRhY/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS80VEo2UnNYR0hMNDhkNEpBbEJETzZaY1BwOGdUTDRIbjN4SkRqUHcwLnBuZw.png"
+  },
+  "pac12:wsu:matyus-mclain": {
+   "name": "Matyus McLain",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    231,
+    159,
+    137
+   ],
+   "ita": 44.6,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/4lcd0MRVzfIGjqHrOAQDXcFo6ZgoR0VcYNdpvtdFsvU/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9RU0RrZnREVU8ycWhHalU3MmV4TjFweXd6eVZ0Z3hLNEhNeU83OW9YLnBuZw.png"
+  },
+  "pac12:wsu:kaden-beatty": {
+   "name": "Kaden Beatty",
+   "skin": 5,
+   "research_skin": 5,
+   "sample_rgb": [
+    220,
+    153,
+    141
+   ],
+   "ita": 49.8,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/k9SwXSTEpNCsg68lJoajzuU2vZTQblifXvB--aXOlWc/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9mcUdwUTNYQldTbFZFSzJ2VEh4N1Y4VFhaYkpseEpLM092OG0yZ2dOLnBuZw.png"
+  },
+  "pac12:wsu:keith-brown": {
+   "name": "Keith Brown",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    204,
+    138,
+    117
+   ],
+   "ita": 32.0,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/YEltDLBdPw59dYGHUtDc0zBGyUorlsxL1lPbWCCGA9Y/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS81ZzRCME5RemVQS09haTJFNlVSNWtQcUZtenBqbTVNVXJ2amtlQUVMLnBuZw.png"
+  },
+  "pac12:wsu:dj-warner": {
+   "name": "DJ Warner",
+   "skin": 0,
+   "research_skin": 2,
+   "sample_rgb": [
+    135,
+    85,
+    64
+   ],
+   "ita": -22.9,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/KPmw6ENLSLpPiLdYHXi70e3HxYnT-leSjQTPdQMdKSo/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9jTkpjYm9yQlA0cFdXaWtyb0hzVFBnZVpzaUwzd0ZHV0VLUWExdkFSLnBuZw.png"
+  },
+  "pac12:wsu:jaylen-thomas": {
+   "name": "Jaylen Thomas",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    229,
+    171,
+    145
+   ],
+   "ita": 48.7,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/GPMxeS0mDucWyLdEVXw6ZWVPcmioh42vtIYoI3TUJVY/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9tTGdGbGxGa2kxQXN5REYxY0dJZHNTTlJNa0pqMVhvdVk2RVR0UUt2LnBuZw.png"
+  },
+  "pac12:wsu:jeremiah-bernard": {
+   "name": "Jeremiah Bernard",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    184,
+    112,
+    77
+   ],
+   "ita": 7.7,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/jC1dKlnl_FOBCyWoVpzPBsVVQXUlA7EGHaxECumnzW8/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9pcGJMMzlOcUZ6cnlEMzFsSnpRcHFFMHhiUmpMc0JBcDRmQXI5TDJPLnBuZw.png"
+  },
+  "pac12:wsu:jack-stevens": {
+   "name": "Jack Stevens",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    223,
+    162,
+    138
+   ],
+   "ita": 45.5,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/KjBFX_b8WQjp2SxlvlNiBuTeG9l-SmbAfSOtq1ba_W0/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9OQ1JQc3F2QzdMMDI4Q245cko4TW40Tm5ad2ZnMlFxSjV6bjU2NlYzLnBuZw.png"
+  },
+  "pac12:wsu:owen-eshelman": {
+   "name": "Owen Eshelman",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    218,
+    148,
+    130
+   ],
+   "ita": 41.3,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/dmXjmj73NAdAS-KAajFvsFLg6YatwY7j5390QRMFjwY/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9tUFd0aEo4TVlralE5R093OGRBWVFRWWdUc1A1NEpTTXFVZTVqbVFELnBuZw.png"
+  },
+  "pac12:wsu:branden-ganashamoorthy": {
+   "name": "Branden Ganashamoorthy",
+   "skin": 3,
+   "research_skin": 1,
+   "sample_rgb": [
+    194,
+    128,
+    99
+   ],
+   "ita": 20.2,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/hcrK7hAoP-Aha_k5o1sndDxkCvZK6gr4rTV8Z-HArRo/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9BWUFrVHJGTmJjS1FJa2JzYWdsZkQ3cndramRUT1VHdVROVng3NnZRLnBuZw.png"
+  },
+  "pac12:wsu:daniel-blood": {
+   "name": "Daniel Blood",
+   "skin": 4,
+   "research_skin": 1,
+   "sample_rgb": [
+    174,
+    96,
+    64
+   ],
+   "ita": -1.7,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/jp7ZNr4j5Ue5y3OO8lfqrm4LVeYF7AAKr-IovL3Ye9w/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9vcHdSNVBHZVI1eXd1SWZNT0dvNTZZRkhRSUdrRTdvR0FiU1BDdVBKLnBuZw.png"
+  },
+  "pac12:wsu:jirah-leaupepetele": {
+   "name": "Jirah Leaupepetele",
+   "skin": 1,
+   "research_skin": 5,
+   "sample_rgb": [
+    224,
+    164,
+    136
+   ],
+   "ita": 43.9,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/Ii06Xy0XlxeqL9f-nYI7tOlpnaf-wZuKW9ngAIOELfc/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9MUW8wd2V4cENPR3BPQkxRMGw1V2dsdFFjbld3MmtrVzVNekRkRUtvLnBuZw.png"
+  },
+  "pac12:wsu:isaiah-hung": {
+   "name": "Isaiah Hung",
+   "skin": 2,
+   "research_skin": 5,
+   "sample_rgb": [
+    214,
+    136,
+    107
+   ],
+   "ita": 26.6,
+   "from": "the research's own sample",
+   "portrait": "https://wsucougars.com/imgproxy/5KXkmU-7IEP56fRwL2fkXNgfHzL0QK_zxv60a7UWQLI/rs:fit:1980:0:0:0/g:ce:0:0/q:90/aHR0cHM6Ly9zdG9yYWdlLmdvb2dsZWFwaXMuY29tL3dzdWNvdWdhcnMtY29tLXByb2QvMjAyNi8wOC8xOS9ncHlOVG9Kck5mMlFoenR1UlltWHZLUko3Tm1nU1RQQ3hYU2tybFNrLnBuZw.png"
+  }
+ },
+ "flagged": []
+}

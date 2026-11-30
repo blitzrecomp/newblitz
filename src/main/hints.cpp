@@ -37,6 +37,7 @@ extern "C" int blitz_ds_active(void);  // ds_view.cpp
 #include "ultramodern/ultramodern.hpp"
 #include "blitz_config.h"
 #include "ui_kit.h"
+#include "recorder.h"  // the Creator Mode hint: recorder::available
 
 namespace recompui {
     std::pair<recompinput::InputDevice, int> hint_input_info();  // ui_modal.cpp: player 1's device and profile
@@ -46,6 +47,8 @@ namespace blitz {
     uint8_t* monitor_rdram();  // dev_monitor.cpp
     bool touch_controls_showing();  // touch_controls.cpp: a phone's on-screen buttons are up
 }
+
+namespace blitz { bool autopilot_driving(); }  // autopilot.cpp
 
 namespace {
     using Clock = std::chrono::steady_clock;
@@ -74,7 +77,7 @@ namespace {
         Moment moment;
         Corner corner;        // where the card sits: no one spot is free on every screen
         const char* title;
-        const char* body;     // {A} {B} {Z} {START} {CLEFT} {NR} {MENU} {BACK} {TABL} {TABR} {R3} {L1} {R1} {DUP} {MOVE}
+        const char* body;     // {A} {B} {Z} {START} {CLEFT} {NR} {MENU} {BACK} {TABL} {TABR} {R3} {L1} {R1} {DUP} {DDOWN} {MOVE} {CREATOR}
         int max_seconds;      // 0: as long as the moment lasts
         int nth = 1;          // the moment's nth occurrence (Redo Play: the third play select)
         Moment also = Moment::None;  // a second moment it may show in
@@ -96,9 +99,18 @@ namespace {
             {"defense", Moment::Defense, Corner::BottomRight, "On defense",
              "{A} switches to the player nearest the ball. {B} tackles, or dives with turbo. Hold {Z} for turbo.", 10},
             {"redo", Moment::PlaySelect, Corner::TopRight, "Do-overs",
-             "Hold {R3}: + {R1} saves the game right here, + {L1} loads it back, + {DUP} replays the last play. L3 works as R3 does.", 14, 3},
+             "Hold {R3}: + {R1} saves the game right here, + {L1} loads it back, + {DUP} replays the last play, + {DDOWN} changes the screen's shape (4:3, 16:9, Full Screen). L3 works as R3 does.", 14, 3},
             {"settings_tour", Moment::Settings, Corner::BottomRight, "Finding your way",
              "{TABL} {TABR} change tabs. Rules turns on the Blitz codes. Players shows who's who and lets phones join.", 12},
+            // Creator Mode (recorder.cpp; public as a beta in 1.0.8), once a few plays in. Not where it isn't offered
+            // (recorder::available: Windows in 1.0.8).
+#if defined(BLITZ_IOS) || defined(__ANDROID__)
+            {"creator", Moment::PlaySelect, Corner::TopRight, "Creator Mode (beta)",
+             "{CREATOR} to open Creator Mode and record a clip of your game. Your clips are in Settings (Media).", 14, 8},
+#else
+            {"creator", Moment::PlaySelect, Corner::TopRight, "Creator Mode (beta)",
+             "{CREATOR} to start or stop a Creator Mode clip of your game. Your clips are in Settings (Media).", 14, 8},
+#endif
         };
         return list;
     }
@@ -122,6 +134,9 @@ namespace {
         if (id == "redo")
             return "At the top right: S saves the game right here, L loads it back, + picks the next slot. REDO replays the last play.";
         if (id == "settings_tour") return "Tap a tab along the top to change tabs. Rules turns on the Blitz codes. Players shows who's who and lets phones join.";
+        if (id == "creator")
+            return "Hold the menu button at the top left for 3 s to open Creator Mode and record a clip of your game. Your clips "
+                   "are in Settings (Media).";
         return nullptr;
     }
 
@@ -167,6 +182,7 @@ namespace {
             return rom_ready() ? Moment::LauncherReady : Moment::LauncherRom;
         }
         if (settings_open()) return Moment::Settings;
+        if (blitz::autopilot_driving()) return Moment::None;  // Autopilot plays (or sets up) the game: nothing to teach
         uint8_t* rdram = blitz::monitor_rdram();
         if (rdram == nullptr) return Moment::None;
         int32_t phase = *reinterpret_cast<int32_t*>(rdram + 0x2EA420);  // 0 intro and title, 1 menus, 7 attract demo
@@ -244,11 +260,21 @@ namespace {
         if (token == "BACK") return {kb ? key(SDL_SCANCODE_BACKSPACE) : bound(GI::BACK_MENU, "Back")};
         if (token == "TABL") return {kb ? key(SDL_SCANCODE_PAGEUP) : pad(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)};
         if (token == "TABR") return {kb ? key(SDL_SCANCODE_PAGEDOWN) : pad(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)};
-        if (token == "R3") return {kb ? Piece{"F5 / F7 / F8, or", false} : pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK)};
+        if (token == "R3") return {kb ? Piece{"F5 / F7 / F8 / F10, or", false} : pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK)};
         if (token == "L1") return {kb ? key(SDL_SCANCODE_F7) : pad(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)};  // loads
         if (token == "R1") return {kb ? key(SDL_SCANCODE_F5) : pad(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)};  // saves
         if (token == "DUP") return {kb ? key(SDL_SCANCODE_F8) : pad(SDL_CONTROLLER_BUTTON_DPAD_UP)};
+        if (token == "DDOWN") return {kb ? key(SDL_SCANCODE_F10) : pad(SDL_CONTROLLER_BUTTON_DPAD_DOWN)};  // Screen Shape
         if (token == "MOVE") return {Piece{kb ? "W A S D" : "the stick", false}};
+        if (token == "CREATOR") {  // Creator Mode's shortcut (controllers.cpp: the hotkey + Select held 3 s; capture.cpp's keys)
+#if defined(_WIN32)
+            if (kb) return {Piece{"Press Ctrl+Alt+F12", false}};
+#else
+            if (kb) return {Piece{"Press Ctrl+Option+F12", false}};
+#endif
+            return {Piece{"Hold", false}, pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK), Piece{"+", false}, pad(SDL_CONTROLLER_BUTTON_BACK),
+                    Piece{"for 3 s", false}};
+        }
         return {Piece{token, false}};
     }
 
@@ -606,6 +632,7 @@ namespace blitz {
         for (const Hint& h : hints()) {
             if ((h.moment != m && h.also != m) || done.count(h.id)) continue;
             if (occurrences[(int)m] < h.nth) continue;
+            if (std::string(h.id) == "creator" && !blitz::recorder::available()) continue;
             show(h);
             fprintf(stderr, "[hints] %s\n", h.id);
             return;

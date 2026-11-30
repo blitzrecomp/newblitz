@@ -248,9 +248,11 @@ namespace blitz {
         fs::path prev = recompui::file::get_app_folder_path() / "blitz.prev.log";
         std::string log = read_file(prev);
         // A crash on the way out (Settings → Restart and Main Menu end the app and start it again; the frontend's
-        // shutdown can fault after the game has stopped, 2026-11-15) lost nothing: no report for it.
+        // shutdown can fault after the game has stopped, 2026-11-15) lost nothing: no report for it. Nor after any quit
+        // began (the runtime's "[quit]" line, n64modernruntime 0043): the saves were written as the game stopped.
         size_t crash_at = log.find("[crash]");
-        size_t closing = std::min(log.find("Unable to shutdown debugger plugin"), log.find("[firstrun] main menu: leaving"));
+        size_t closing = std::min({log.find("Unable to shutdown debugger plugin"), log.find("[firstrun] main menu: leaving"),
+                                   log.find("[quit] the app is closing")});
         if (crash_at != std::string::npos && closing < crash_at) {
             fprintf(stderr, "[crash-report] the last run crashed while closing: not reported\n");
         }

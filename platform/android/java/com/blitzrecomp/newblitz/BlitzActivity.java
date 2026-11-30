@@ -485,6 +485,43 @@ public class BlitzActivity extends SDLActivity {
     }
 
     /**
+     * The hidden recorder's BLITZ_RECORD_GALLERY=1 (src/main/recorder_android.cpp): a finished clip copied into the
+     * gallery, Movies/New Blitz, through MediaStore (no permission needed for the app's own new entries). The clip in
+     * <app folder>/recordings stays. False if MediaStore wouldn't take it.
+     */
+    public static boolean addVideoToGallery(String path, String mime) {
+        final BlitzActivity a = current;
+        if (a == null) return false;
+        File src = new File(path);
+        android.content.ContentResolver resolver = a.getContentResolver();
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, src.getName());
+        values.put(android.provider.MediaStore.Video.Media.MIME_TYPE, mime);
+        values.put(android.provider.MediaStore.Video.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_MOVIES + "/New Blitz");
+        values.put(android.provider.MediaStore.Video.Media.IS_PENDING, 1);
+        Uri uri = null;
+        try {
+            uri = resolver.insert(android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+            if (uri == null) return false;
+            try (InputStream in = new FileInputStream(src); OutputStream out = resolver.openOutputStream(uri)) {
+                if (out == null) throw new java.io.IOException("no stream");
+                byte[] buf = new byte[1 << 16];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+            values.clear();
+            values.put(android.provider.MediaStore.Video.Media.IS_PENDING, 0);
+            resolver.update(uri, values, null, null);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "addVideoToGallery " + path + ": " + e);
+            if (uri != null) {
+                try { resolver.delete(uri, null, null); } catch (Exception ignored) { /* as it is */ }
+            }
+            return false;
+        }
+    }
+
+    /**
      * Add-Ons' Open Folder: the system's Files app at New Blitz's folder, through the app's own documents provider
      * (BlitzFolder), which also lists it in the Files app's sidebar and every picker. False when no app takes it: the game
      * then says where the folder is.
@@ -1339,22 +1376,31 @@ public class BlitzActivity extends SDLActivity {
 
     // SDL's onDestroy sends a quit and waits for the game's thread with no time limit. With a game up, native code answers that
     // quit by opening a prompt nobody can see (input_events.cpp), so this thread would never come back, and the next launch needs
-    // this same thread. After a Quit the thread has ended, but main() can't run a second time in one process (config::finalize
-    // throws), and the remote service would keep this process for it. So Potato Mode's process ends here, in both cases, and
-    // the next launch starts clean. Out of Potato Mode, SDL's way, unchanged: the Retroid has the same wait, a decision of its own.
+    // this same thread. After a Quit the thread has ended (main returned, its saves written), but main() can't run a second time
+    // in one process (config::finalize throws: 4 crash reports, 0.9.0 to 1.0.7, all phones out of Potato Mode), and the remote
+    // service would keep this process for it. So once the game has ended the process ends here, on every device, and the next
+    // launch starts clean. With the game still up, Potato Mode's process ends here too; out of it, SDL's way (the Retroid has the
+    // same wait, a decision of its own), and the process ends once that wait is over.
     @Override
     protected void onDestroy() {
-        final boolean endProcess = BlitzLauncher.lean(this);
+        final Thread game = mSDLThread;  // SDL clears it when main returns
+        final boolean gameEnded = game == null || !game.isAlive();
+        final boolean lean = BlitzLauncher.lean(this);
         hideSecondScreen();
         current = null;
         new File(getFilesDir(), "running").delete();
-        if (endProcess) {
-            report("[launch] the game's activity is closing: its process ends with it");
-            try { stopService(new android.content.Intent(this, BlitzRemoteLocal.class)); }
-            catch (Exception e) { Log.w(TAG, "remote testing didn't stop: " + e); }
-            android.os.Process.killProcess(android.os.Process.myPid());
+        if (gameEnded || lean) {
+            endProcess(gameEnded ? "the game has ended" : "Potato Mode");
         }
         super.onDestroy();
+        endProcess("SDL's wait for the game is over");
+    }
+
+    private void endProcess(String why) {
+        report("[launch] the game's activity is closing (" + why + "): its process ends with it");
+        try { stopService(new android.content.Intent(this, BlitzRemoteLocal.class)); }
+        catch (Exception e) { Log.w(TAG, "remote testing didn't stop: " + e); }
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private String uploadAddress() {
@@ -1687,6 +1733,35 @@ public class BlitzActivity extends SDLActivity {
             report("[capture] couldn't add " + f.getName() + " to the gallery: " + e);
         }
     }
+
+    // --- The recorder's pill (BlitzRecorderPill, docs/RECORDER.md) -----------------------------------------------------
+
+    private BlitzRecorderPill recorderPill;
+
+    /** From native code (recorder_ui_android.cpp, any thread): the recorder's shortcut held (☰ 3 s, hotkey + Select 3 s). The
+     *  pill comes up or goes, or a clip being recorded stops. False without a touch screen (a TV): the hold toggles a clip. */
+    public static boolean recorderHold() {
+        final BlitzActivity a = current;
+        if (a == null || !BlitzRecorderPill.touchScreen(a)) return false;
+        a.ui.post(() -> a.pill().hold());  // posted, never run in place: the caller may hold the recorder's lock
+        return true;
+    }
+
+    /** From native code (recorder_android.cpp, any thread): a clip started (the pill shows) or ended. */
+    public static void recorderClip(final boolean started) {
+        final BlitzActivity a = current;
+        if (a == null || !BlitzRecorderPill.touchScreen(a)) return;
+        a.ui.post(() -> a.pill().clip(started));  // posted: the pill's ● calls this from inside recorder::start, under its lock
+    }
+
+    private BlitzRecorderPill pill() {
+        if (recorderPill == null) recorderPill = new BlitzRecorderPill(this);
+        return recorderPill;
+    }
+
+    /** SDL's layout and the game's window (its surface) in it, where the touch controls are drawn. */
+    static ViewGroup gameLayout() { return mLayout; }
+    static View gameSurface() { return mSurface; }
 
     /** From native code: the hotkey + Select (controllers.cpp, capture.cpp). */
     public static void takeScreenshot() {
