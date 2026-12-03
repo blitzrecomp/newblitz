@@ -1,5 +1,64 @@
 # Changelog
 
+## 1.0.9 (2026-12-03)
+
+New Blitz goes two-screen: built for the Retroid Pocket Duo and other dual-screen handhelds, with Select as the
+hotkey, real screenshots on every device, a direct Android download and a fix for saving on Windows.
+
+### Controls
+
+- **Select is the hotkey now** (Settings -> Controls -> Hotkey: Select, R3 or L3). Hold it and press R1 to save, L1 to
+  load, □ / ○ for the slot, △ for Redo, R2 to step the two-screen modes, L2 for Screen Shape, × for a screenshot
+  (hold × 3 s for Creator Mode; it was Select held 3 s).
+- **A tap of Select opens Settings** (as you let go, if nothing else was pressed), and so does Select + Start or the
+  Home / PS button.
+- **L1 is a second turbo**, next to the left trigger.
+
+### Screenshots
+
+- **Real screenshots on every device.** Hotkey + × (or F12, or a controller's Share / Capture button) saves the game's
+  own picture as a PNG, at the size it's on screen, without menus, messages or touch controls over it, and works
+  while Creator Mode records. iPhone and iPad: into Photos and Files (New Blitz, Screenshots); Android: the Gallery
+  (Pictures/New Blitz; on two screens, just the game's); Mac, Windows and Linux: Pictures/New Blitz; PS5: the data
+  folder's Screenshots. Settings -> Media counts them and opens their folder.
+
+### Two screens
+
+- **Built for the Retroid Pocket Duo and other strong two-screen handhelds.** The game stays on the top screen and the
+  touch parts on the bottom, like a DS: play select, the drive board and Stylus's throwing wheel come to the bottom
+  screen, and cycling the modes (Hotkey + R2) no longer moves the game between screens.
+- **Stylus's wheel is always on the bottom screen**, where it was drawn on the top one on a Duo, and its flame fan
+  behind the receiver buttons is drawn now (only the buttons showed).
+- **Stylus has a pause button**: tap the ▶ at the top left of the wheel's screen for the game's pause, as Start does.
+- **Companion records the last play again**: its clip was always empty on a Duo, and now also shows beside the drive at
+  play select.
+- **Settings -> DS starts with Layout**: Screens (Both / One), Mode, Game Screen (Top / Bottom), Game Shape, Swap
+  Screens, Reset Screens and **Save & Restart**, which saves your game, restarts New Blitz and puts you straight back
+  where you were. The camera dials and Custom Layout follow.
+- **One screen means one screen**: with Screens: One the second screen isn't opened at all, so it costs nothing.
+- **"Use both screens?"** is asked once on a device with two screens.
+- **Screen Shape: Auto (match this screen)** is the new default: 4:3 on a 4:3 screen, and filling anything wider (16:9,
+  a 16:10 Mac, a 20:9 phone); on a computer it follows the window as you resize it, and on two screens the screen the
+  game's on. A shape you picked before stays picked.
+- **Recommended settings on a first install** of a strong two-screen device (a Retroid Pocket Duo, or a Snapdragon
+  with 6 GB or more): both screens sharper, with antialiasing, stepping down by itself if play can't keep up.
+
+### Android
+
+- **Download the app straight to the device**: the release now has `NewBlitz-Android.apk`, the same name every time,
+  so newblitz.com's Android button and Obtainium always get the newest. With no ROM yet, the app leads with **Pick a
+  File**; Blitz Builder over USB is still there.
+
+### Fixes
+
+- **Windows: saving no longer freezes the game.** A save wrote about a thousand small blocks to the Controller Pak file,
+  opening and closing it each time (up to ~10 s on a PC); now the file stays open while the game writes and is put on
+  the disk a second later.
+- **Crash reports** say which version crashed, the graphics card and driver, and keep the lines before a lost GPU.
+- **Settings' right panel follows the controller**: moving with the d-pad or stick shows the description of the
+  setting you're on (it stayed on "Move to a setting" on some Android handhelds).
+- **Two screens: the drive board's tip goes away** once it has faded, instead of staying (a team select tip at play select).
+
 ## 1.0.8 (2026-11-29)
 
 Creator Mode arrives in beta, onside kicks get easier, play starts are smoother on iPhone, and a batch of fixes for

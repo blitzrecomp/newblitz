@@ -1,0 +1,277 @@
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -47,6 +47,8 @@
+     volatile int blitz_ds_clip_hold = 0;         // don't record now
+     volatile int blitz_ds_clip_show = 0;         // show it now, on the left of the second screen
+     volatile int blitz_ds_clip_frames = 0;       // how many frames it has
++    volatile int blitz_ds_clip_first = 0;        // 1.0.9: the drive board is on the first window (Companion's play select on a
++                                                 // device whose first window is the upper screen): the clip goes there
+     volatile int blitz_ds_second_dirty = 1;      // the panel changed (recompui::ds_panel_set)
+     // BLITZ_PRESENT_SKIP, or live "RT64 skip N" (dev_input.cpp): -1 unset (two screens 2, one screen 1); see threadLoop.
+     static std::atomic<int> blitz_present_skip_rule{ []() { const char *v = getenv("BLITZ_PRESENT_SKIP"); return (v != nullptr) ? atoi(v) : -1; }() };
+@@ -607,10 +609,24 @@
+                     buildPicture(commandList, renderParams);
+                 }
+ 
++                // BLITZ DS mode 2, the picture on this window and the drive board on the other (Companion and Stylus in play
++                // where the first window is the upper screen, a Retroid Pocket Duo's): the clip is kept from here. It was
++                // only kept from the second window's pass, so a Duo's clips stayed empty ("clip 0 frames", 2026-12-02).
++                const auto passStart = std::chrono::steady_clock::now();
++                const bool secondUp = (secondChain != nullptr) && secondValid;
++                if (secondUp && (blitz_ds_mode == 2) && (blitz_ds_clip_right != 0) && (renderParams.texture != nullptr)) {
++                    clipEnsure();
++                    clipCapture(commandList, renderParams, secondChain.get(), passStart);
++                }
++
+                 commandList->setFramebuffer(swapChainFramebuffer);
+                 commandList->clearColor();
+ 
+                 const bool pictureOnSecond = (blitz_ds_mode == 3) && (secondChain != nullptr) && secondValid;  // BLITZ DS
++                // The board on this window at play select (blitz_ds_clip_first): the last play in its corner, under the UI.
++                if (pictureOnSecond && (blitz_ds_clip_first != 0) && (blitz_ds_clip_show != 0) && (blitz_ds_clip_enabled != 0) && (renderParams.vi != nullptr)) {
++                    clipDraw(commandList, renderParams, ext.swapChain, viRenderer.get(), passStart);
++                }
+                 if ((renderParams.texture != nullptr) && !pictureOnSecond) {
+                     commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(renderParams.texture, RenderTextureLayout::SHADER_READ));
+                     viRenderer->render(renderParams);
+@@ -849,98 +865,21 @@
+             preRecord(commandList);
+         }
+ 
+-        // The clip. A new play starts it over; 15 frames a second of the last 8 seconds, at 256x384.
+-        // Potato Mode (BLITZ_LEAN): 64 frames at 176x264, one every 125 ms, the same 8 s in 12 MB, not 47: on an RG DS the
+-        // full clip and Redo's snapshots together pushed the game out to swap (team, 2026-11-02).
+-        static const bool clipLean = getenv("BLITZ_LEAN") != nullptr;
+-        static const uint32_t ClipLength = clipLean ? 64 : 120, ClipWidth = clipLean ? 176 : 256, ClipHeight = clipLean ? 264 : 384;
+-        static const auto clipEvery = std::chrono::milliseconds(clipLean ? 125 : 62);
+-        if ((blitz_ds_clip_enabled == 0) && !clipTextures.empty()) {
+-            // Turned off because play's too slow: its memory goes too. Nothing's using it: the last submit has finished.
+-            clipFramebuffers.clear();
+-            clipTextures.clear();
+-            clipRenderer.reset();
+-            clipCount = 0;
+-            blitz_ds_clip_frames = 0;
+-            fprintf(stderr, "[ds] clip memory freed\n");
+-        }
+-
+-        if (blitz_ds_clip_restart != 0) {
+-            blitz_ds_clip_restart = 0;
+-            clipShown = 0;
+-            clipHead = 0;
+-            clipCount = 0;
+-            blitz_ds_clip_frames = 0;
+-        }
+-        if ((blitz_ds_clip_enabled != 0) && (clipTextures.empty())) {
+-#   if defined(__ANDROID__)
+-            const RenderFormat clipFormat = RenderFormat::R8G8B8A8_UNORM;
+-#   else
+-            const RenderFormat clipFormat = RenderFormat::B8G8R8A8_UNORM;
+-#   endif
+-            clipRenderer = std::make_unique<VIRenderer>();
+-            for (uint32_t i = 0; i < ClipLength; i++) {
+-                clipTextures.emplace_back(ext.device->createTexture(RenderTextureDesc::ColorTarget(ClipWidth, ClipHeight, clipFormat)));
+-                const RenderTexture *attachment = clipTextures.back().get();
+-                clipFramebuffers.emplace_back(ext.device->createFramebuffer(RenderFramebufferDesc(&attachment, 1)));
+-            }
+-            fprintf(stderr, "[ds] clip memory made: %u frames at %ux%u\n", ClipLength, ClipWidth, ClipHeight);
+-        }
+-        // Kept from the tall picture over both screens (mode 1), or with the corner clip (Game + Companion, Stylus) from the
+-        // picture on this screen alone (mode 3): squeezed into the clip's frames, and drawn back at 4:3.
++        // The clip (clipEnsure, clipCapture). Kept from the tall picture over both screens (mode 1), or with the corner clip
++        // (Game + Companion, Stylus) from the picture on this screen alone (mode 3). Mode 2's picture is on the first window:
++        // its pass keeps it (threadPresent), as this one isn't drawn every frame then.
++        clipEnsure();
+         const bool clipFrom = (mode == 1) || ((mode == 3) && (blitz_ds_clip_right != 0));
+-        if ((blitz_ds_clip_enabled != 0) && (blitz_ds_clip_hold == 0) && clipFrom && (first.texture != nullptr) && !first.stored && ((start - clipLastCapture) > clipEvery)) {
+-            clipLastCapture = start;
+-            RenderTexture *clipTexture = clipTextures[clipHead].get();
+-            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(clipTexture, RenderTextureLayout::COLOR_WRITE));
+-            commandList->setFramebuffer(clipFramebuffers[clipHead].get());
+-            VIRenderer::RenderParams p = first;
+-            p.commandList = commandList;
+-            p.swapChain = secondChain.get();
+-            p.part = true;
+-            p.partTop = 0.0f;
+-            p.partBottom = 1.0f;
+-            p.targetWidth = ClipWidth;
+-            p.targetHeight = ClipHeight;
+-            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(p.texture, RenderTextureLayout::SHADER_READ));
+-            clipRenderer->render(p);
+-            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(clipTexture, RenderTextureLayout::SHADER_READ));
+-            clipHead = (clipHead + 1) % ClipLength;
+-            clipCount = std::min(clipCount + 1, ClipLength);
+-            blitz_ds_clip_frames = int(clipCount);
++        if (clipFrom) {
++            clipCapture(commandList, first, secondChain.get(), start);
+         }
+ 
+         commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(texture, RenderTextureLayout::COLOR_WRITE));
+         commandList->setFramebuffer(framebuffer);
+         commandList->clearColor();
+ 
+-        if ((mode == 2) && (blitz_ds_clip_show != 0) && (blitz_ds_clip_enabled != 0) && (clipCount > 0) && (first.vi != nullptr)) {
+-            if ((start - clipLastShown) > clipEvery + std::chrono::milliseconds(4)) {
+-                clipLastShown = start;
+-                clipShown = (clipShown + 1) % clipCount;
+-            }
+-            const uint32_t oldest = (clipCount == ClipLength) ? clipHead : 0;
+-            VIRenderer::RenderParams p = first;
+-            p.commandList = commandList;
+-            p.swapChain = secondChain.get();
+-            p.texture = clipTextures[(oldest + std::min(clipShown, clipCount - 1)) % ClipLength].get();
+-            p.textureWidth = ClipWidth;
+-            p.textureHeight = ClipHeight;
+-            p.downsamplingScale = 1;
+-            p.part = false;
+-            p.stored = true;
+-            const int32_t height = int32_t(secondChain->getHeight()), width = int32_t(secondChain->getWidth());
+-            if (blitz_ds_clip_right != 0) {
+-                // Game + Companion, Stylus: a 4:3 clip in the top right corner, down to the board's field strip (436 of 1080).
+-                const int32_t clipH = (height * 436) / 1080, clipW = (clipH * 4) / 3;
+-                p.storedRect = RenderRect(width - clipW, 0, width, clipH);
+-            }
+-            else {
+-                // The left third, the tall clip at its own 2:3 shape, in the middle of the height (team: "the left 33%").
+-                const int32_t clipW = width / 3, clipH = std::min(height, (clipW * 3) / 2), top = (height - clipH) / 2;
+-                p.storedRect = RenderRect(0, top, clipW, top + clipH);
+-            }
+-            viRenderer->render(p);
++        if ((mode == 2) && (blitz_ds_clip_show != 0) && (blitz_ds_clip_first == 0) && (blitz_ds_clip_enabled != 0) && (clipCount > 0) && (first.vi != nullptr)) {
++            clipDraw(commandList, first, secondChain.get(), viRenderer.get(), start);
+         }
+         else if ((mode == 3) && (first.texture != nullptr)) {
+             VIRenderer::RenderParams p = first;
+@@ -983,8 +922,119 @@
+         statSecondPassUs.fetch_add(blitzUsSince(start), std::memory_order_relaxed);
+         blitz_ds_second_frames = blitz_ds_second_frames + 1;
+         return true;
++    }
++
++    // The clip's memory, made when it's on and let go when it's turned off. A new play starts it over. 15 frames a second of
++    // the last 8 seconds, at 256x384. Potato Mode (BLITZ_LEAN): 64 frames at 176x264, one every 125 ms, the same 8 s in 12 MB,
++    // not 47: on an RG DS the full clip and Redo's snapshots together pushed the game out to swap (team, 2026-11-02).
++    // Read at first use, as before: the environment is the launch's by then.
++    static bool clipLean() { static const bool lean = getenv("BLITZ_LEAN") != nullptr; return lean; }
++#   define ClipLength (clipLean() ? 64u : 120u)
++#   define ClipWidth (clipLean() ? 176u : 256u)
++#   define ClipHeight (clipLean() ? 264u : 384u)
++#   define clipEvery std::chrono::milliseconds(clipLean() ? 125 : 62)
++
++    void PresentQueue::clipEnsure() {
++        if ((blitz_ds_clip_enabled == 0) && !clipTextures.empty()) {
++            // Turned off because play's too slow: its memory goes too. Nothing's using it: the last submit has finished.
++            clipFramebuffers.clear();
++            clipTextures.clear();
++            clipRenderer.reset();
++            clipCount = 0;
++            blitz_ds_clip_frames = 0;
++            fprintf(stderr, "[ds] clip memory freed\n");
++        }
++
++        if (blitz_ds_clip_restart != 0) {
++            blitz_ds_clip_restart = 0;
++            clipShown = 0;
++            clipHead = 0;
++            clipCount = 0;
++            blitz_ds_clip_frames = 0;
++        }
++
++        if ((blitz_ds_clip_enabled != 0) && (clipTextures.empty())) {
++#   if defined(__ANDROID__)
++            const RenderFormat clipFormat = RenderFormat::R8G8B8A8_UNORM;
++#   else
++            const RenderFormat clipFormat = RenderFormat::B8G8R8A8_UNORM;
++#   endif
++            clipRenderer = std::make_unique<VIRenderer>();
++            for (uint32_t i = 0; i < ClipLength; i++) {
++                clipTextures.emplace_back(ext.device->createTexture(RenderTextureDesc::ColorTarget(ClipWidth, ClipHeight, clipFormat)));
++                const RenderTexture *attachment = clipTextures.back().get();
++                clipFramebuffers.emplace_back(ext.device->createFramebuffer(RenderFramebufferDesc(&attachment, 1)));
++            }
++            fprintf(stderr, "[ds] clip memory made: %u frames at %ux%u\n", ClipLength, ClipWidth, ClipHeight);
++        }
+     }
+ 
++    // One frame of the picture into the clip, at most every clipEvery and not while held (the pause menu, play select). The
++    // caller sets its own framebuffer again afterwards. chain: the second screen's, whose format the clip shares.
++    void PresentQueue::clipCapture(RenderCommandList *commandList, const VIRenderer::RenderParams &picture, RenderSwapChain *chain, std::chrono::steady_clock::time_point now) {
++        if ((blitz_ds_clip_enabled == 0) || (blitz_ds_clip_hold != 0) || clipTextures.empty() || (picture.texture == nullptr) || picture.stored || ((now - clipLastCapture) <= clipEvery)) {
++            return;
++        }
++
++        clipLastCapture = now;
++        RenderTexture *clipTexture = clipTextures[clipHead].get();
++        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(clipTexture, RenderTextureLayout::COLOR_WRITE));
++        commandList->setFramebuffer(clipFramebuffers[clipHead].get());
++        VIRenderer::RenderParams p = picture;
++        p.commandList = commandList;
++        p.swapChain = chain;
++        p.part = true;
++        p.partTop = 0.0f;
++        p.partBottom = 1.0f;
++        p.targetWidth = ClipWidth;
++        p.targetHeight = ClipHeight;
++        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(p.texture, RenderTextureLayout::SHADER_READ));
++        clipRenderer->render(p);
++        commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(clipTexture, RenderTextureLayout::SHADER_READ));
++        clipHead = (clipHead + 1) % ClipLength;
++        clipCount = std::min(clipCount + 1, ClipLength);
++        blitz_ds_clip_frames = int(clipCount);
++    }
++
++    // The clip as it plays back, into the framebuffer set now on chain (the second screen's, or the first's with the board there).
++    void PresentQueue::clipDraw(RenderCommandList *commandList, const VIRenderer::RenderParams &first, RenderSwapChain *chain, VIRenderer *renderer, std::chrono::steady_clock::time_point now) {
++        if ((clipCount == 0) || clipTextures.empty() || (first.vi == nullptr)) {
++            return;
++        }
++
++        if ((now - clipLastShown) > clipEvery + std::chrono::milliseconds(4)) {
++            clipLastShown = now;
++            clipShown = (clipShown + 1) % clipCount;
++        }
++        const uint32_t oldest = (clipCount == ClipLength) ? clipHead : 0;
++        VIRenderer::RenderParams p = first;
++        p.commandList = commandList;
++        p.swapChain = chain;
++        p.texture = clipTextures[(oldest + std::min(clipShown, clipCount - 1)) % ClipLength].get();
++        p.textureWidth = ClipWidth;
++        p.textureHeight = ClipHeight;
++        p.downsamplingScale = 1;
++        p.part = false;
++        p.stored = true;
++        const int32_t height = int32_t(chain->getHeight()), width = int32_t(chain->getWidth());
++        if (blitz_ds_clip_right != 0) {
++            // Game + Companion, Stylus: a 4:3 clip in the top right corner, down to the board's field strip (436 of 1080).
++            const int32_t clipH = (height * 436) / 1080, clipW = (clipH * 4) / 3;
++            p.storedRect = RenderRect(width - clipW, 0, width, clipH);
++        }
++        else {
++            // The left third, the tall clip at its own 2:3 shape, in the middle of the height (team: "the left 33%").
++            const int32_t clipW = width / 3, clipH = std::min(height, (clipW * 3) / 2), top = (height - clipH) / 2;
++            p.storedRect = RenderRect(0, top, clipW, top + clipH);
++        }
++        renderer->render(p);
++    }
++
++#   undef ClipLength
++#   undef ClipWidth
++#   undef ClipHeight
++#   undef clipEvery
++
+     void PresentQueue::skipInterpolation() {
+         {
+             std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
+--- a/src/hle/rt64_present_queue.h
++++ b/src/hle/rt64_present_queue.h
+@@ -100,6 +100,11 @@
+         void secondUpdate();
+         // preRecord, if given, records into the open command list before anything else of it, and may fill first (picture-first).
+         bool secondDraw(const VIRenderer::RenderParams &first, uint32_t &index, const std::function<void(RenderCommandList *)> &preRecord = nullptr);
++        // BLITZ DS's last-play clip (1.0.9): made when it's on, a frame kept from a picture, and drawn back in a corner, on
++        // whichever window has the drive board.
++        void clipEnsure();
++        void clipCapture(RenderCommandList *commandList, const VIRenderer::RenderParams &picture, RenderSwapChain *chain, std::chrono::steady_clock::time_point now);
++        void clipDraw(RenderCommandList *commandList, const VIRenderer::RenderParams &first, RenderSwapChain *chain, VIRenderer *renderer, std::chrono::steady_clock::time_point now);
+         bool uiSkip(bool firstChainNew);
+         void skipInterpolation();
+         void notifyPresentId(const Present &present);

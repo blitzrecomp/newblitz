@@ -79,13 +79,19 @@
         <a class="btn btn-hot" data-link="repo:/releases/latest" href="https://github.com/blitzrecomp/newblitz/releases/latest"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-download"/></svg>Linux</a>
       </div>
       <div class="os-card panel chrome">
-        <div class="os-head"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-handheld"/></svg><h3>Phones, handhelds, PS5 and N64</h3></div>
-        <p class="req">Android phones and handhelds, iPhone and iPad, a PS5 with etaHEN, an N64 with a flash cart, or an emulator.</p>
-        <p>Set up from the computer app: open <strong>Blitz Builder</strong> and pick the device. Your ROM and setup go with it.</p>
+        <div class="os-head"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-handheld"/></svg><h3>Android</h3><span class="tag ok">Tested</span></div>
+        <p class="req">Android 10 or later on a 64-bit ARM chip with Vulkan graphics: phones, handhelds and two-screen handhelds.</p>
+        <p>Download it on the device, open <code>NewBlitz-Android.apk</code> to install it, then open New Blitz and <strong>Pick a File</strong>: your ROM. Want updates by themselves? <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/blitzrecomp/newblitz" rel="noopener">Add it to Obtainium</a> (pick <code>NewBlitz-Android.apk</code> if it asks).</p>
+        <a class="btn btn-hot" data-link="repo:/releases/latest/download/NewBlitz-Android.apk" href="https://github.com/blitzrecomp/newblitz/releases/latest/download/NewBlitz-Android.apk"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-download"/></svg>Android</a>
+      </div>
+      <div class="os-card panel chrome">
+        <div class="os-head"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-console"/></svg><h3>iPhone, PS5 and N64</h3></div>
+        <p class="req">iPhone and iPad, a PS5 with etaHEN, an N64 with a flash cart, or an emulator.</p>
+        <p>Set up from the computer app: open <strong>Blitz Builder</strong> and pick the device. Your ROM and setup go with it. It can send Android devices their app over USB too.</p>
         <a class="btn btn-ghost" href="#devices">How the Builder does it</a>
       </div>
     </div>
-    <p class="small muted center-link">Every download is on the <a data-link="repo:/releases/latest" href="https://github.com/blitzrecomp/newblitz/releases/latest">latest release page</a> on GitHub, with its SHA-256 checksum. No computer? <a href="#by-hand">Install on a phone by hand</a>. Rather unzip than install? The same page has a <code>.zip</code> for Mac and Windows and a <code>.tar.gz</code> for Linux. Older versions: <a data-link="repo:/releases/latest" href="https://github.com/blitzrecomp/newblitz/releases/latest">all releases</a>.</p>
+    <p class="small muted center-link">Every download is on the <a data-link="repo:/releases/latest" href="https://github.com/blitzrecomp/newblitz/releases/latest">latest release page</a> on GitHub, with its SHA-256 checksum. No computer? <a href="#by-hand">Install on an iPhone by hand</a>. Rather unzip than install? The same page has a <code>.zip</code> for Mac and Windows and a <code>.tar.gz</code> for Linux. Older versions: <a data-link="repo:/releases/latest" href="https://github.com/blitzrecomp/newblitz/releases/latest">all releases</a>.</p>
   </div>
 </section>
 
@@ -159,7 +165,7 @@
       <p class="lead">The computer is the hub. Its Blitz Builder sends each device the game with your ROM and your setup already in, so it skips the ROM and setup questions and starts ready to play.</p>
     </div>
     <ul class="device-list">
-      <li><a href="/start.html#android"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-handheld"/></svg><span><b>Android <span class="tag ok">Tested</span></b>Sent over USB with adb, ROM and all.</span></a></li>
+      <li><a href="/start.html#android"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-handheld"/></svg><span><b>Android <span class="tag ok">Tested</span></b>Download the app on the device, or send it over USB with adb, ROM and all.</span></a></li>
       <li><a href="/start.html#dual-screen"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-dual"/></svg><span><b>Dual-screen <span class="tag beta">Beta</span></b>The same Android app, on two-screen handhelds.</span></a></li>
       <li><a href="/start.html#iphone"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-tablet"/></svg><span><b>iPhone / iPad <span class="tag pre">Preview</span></b>Saved as an <code>.ipa</code> with your ROM inside, for you to sign with your own Apple account.</span></a></li>
       <li><a href="/start.html#ps5"><svg aria-hidden="true"><use href="/assets/img/icons.svg#i-console"/></svg><span><b>PS5 <span class="tag pre">Preview</span></b>A jailbroken console with etaHEN, over your network.</span></a></li>
@@ -173,12 +179,13 @@
     <div class="layout-side">
       <div><h2 id="by-hand">Advanced: install by hand</h2></div>
       <div class="prose">
-        <p>No computer to set it up from? The release page also has the Android app (<code>.apk</code>) and the iPhone app (<code>.ipa</code>). Install it yourself, then pick your ROM on the device: its first screen says how to set it up from a computer, with <strong>Pick a File Instead</strong> below.</p>
+        <p>No computer to set it up from? Install the app on the device yourself, then pick your ROM there.</p>
         <h3>Android</h3>
         <p class="small muted">Android 10 or later on a 64-bit ARM chip with Vulkan graphics. Two-screen handhelds too.</p>
         <ol class="howto">
-          <li>Open the <code>.apk</code> on the device. Android asks to allow installs from your browser or file manager: allow it, then install.</li>
-          <li>Open New Blitz and choose <strong>Pick a File Instead</strong> to pick your ROM.</li>
+          <li>On the device, download <a data-link="repo:/releases/latest/download/NewBlitz-Android.apk" href="https://github.com/blitzrecomp/newblitz/releases/latest/download/NewBlitz-Android.apk"><code>NewBlitz-Android.apk</code></a> and open it. Android asks to allow installs from your browser or file manager: allow it, then install.</li>
+          <li>Open New Blitz and choose <strong>Pick a File</strong> to pick your ROM.</li>
+          <li>Updates: install the new <code>.apk</code> over the old one (your saves stay), or <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/blitzrecomp/newblitz" rel="noopener">add New Blitz to Obtainium</a> and it updates by itself.</li>
         </ol>
         <h3>iPhone and iPad</h3>
         <p class="small muted">iOS 17 or later, signed with your own Apple account.</p>

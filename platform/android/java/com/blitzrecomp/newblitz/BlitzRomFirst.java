@@ -138,21 +138,23 @@ public class BlitzRomFirst extends Activity {
     }
 
     /**
-     * No ROM here yet. The computer's New Blitz sets a device up (Blitz Builder sends the app, the ROM and the setup over USB:
-     * The team, 2026-11-15, the computer is the hub), so that's what this asks for; picking the file here is the small way round.
-     * New Blitz starts by itself once the Builder's files arrive (watch).
+     * No ROM here yet. The APK from the site is the main way in (team, 2026-12-02), so picking the ROM here leads; Blitz Builder
+     * on the computer (the app, the ROM and the setup over USB) is the other way. New Blitz starts by itself once the Builder's
+     * files arrive (watch).
      */
     private void showSend() {
-        // The same words as firstrun.cpp's screen for a phone with no ROM (the hub model).
-        head("Set up New Blitz from your computer");
-        add(look.para("Open New Blitz on your Mac, Windows or Linux computer → Blitz Builder → Phone or Handheld. It sends the "
-                + "game, your ROM and your setup here over USB, and New Blitz starts here when they arrive.", 15, BlitzLook.TEXT), 8);
-        add(look.para("No computer? Pick a File Instead: your NFL Blitz 2000 ROM, the USA cartridge, v1.1 or v1.0 (.z64, .n64, .v64 or a "
-                + ".zip). No touch screen? Press L1 in the file picker for its sidebar.", 13, BlitzLook.GOLD), 12);
+        // The same words as firstrun.cpp's screen for an Android device with no ROM.
+        head("Add your NFL Blitz 2000 ROM");
+        add(look.para("Pick a File: your NFL Blitz 2000 ROM, the USA cartridge, v1.1 or v1.0 (.z64, .n64, .v64 or a .zip). New "
+                + "Blitz keeps its own copy. It never leaves this device. No touch screen? Press L1 in the file picker for its "
+                + "sidebar.", 15, BlitzLook.TEXT), 8);
+        add(look.para("Or set it up from your computer: New Blitz on your Mac, Windows or Linux computer \u2192 Blitz Builder "
+                + "\u2192 Phone or Handheld sends the game, your ROM and your setup here over USB.", 13, BlitzLook.GOLD), 12);
         twoScreensNote();
-        primary = look.button("Pick a File Instead", false, 38);
+        primary = look.button("Pick a File", true, 46);
         primary.setOnClickListener(v -> openPicker());
-        bar(primary);
+        add(primary, 12);
+        bar(null);
         primary.requestFocus();  // a controller's A presses it
     }
 

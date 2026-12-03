@@ -693,7 +693,7 @@ namespace blitz {
     void touch_controls_update(SDL_Window* window) {
         ui_window = window;
         // The hidden recorder (recorder.cpp, docs/RECORDER.md; on no menu): ☰ held 3 s is its shortcut (recorder::hold: on
-        // an iPhone the recorder's pill, elsewhere a clip started or stopped), and letting go after that doesn't open Settings. 3 s like a controller's hotkey + Select (team, 2026-11-29).
+        // an iPhone the recorder's pill, elsewhere a clip started or stopped), and letting go after that doesn't open Settings. 3 s like a controller's hotkey + × (team, 2026-11-29).
         {
             bool fire = false;
             {

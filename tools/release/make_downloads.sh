@@ -8,6 +8,9 @@
 #   NewBlitz-v<v>-x86_64.AppImage     the Linux folder with SDL2 and FreeType inside; Vulkan from the system. Needs the
 #                                     AppImage runtime (below); without it the AppImage is skipped, loudly.
 #   NewBlitz-v<v>-Android.apk         the Android device kit, as signed by the build (BLITZ_ANDROID_KEYSTORE)
+#   NewBlitz-Android.apk              the same file under a name that never changes, so
+#                                     github.com/blitzrecomp/newblitz/releases/latest/download/NewBlitz-Android.apk is
+#                                     always the newest (the site's Android button, Obtainium)
 #   NewBlitz-v<v>-iPhone.ipa          the iPhone device kit: unsigned, for Sideloadly (or AltStore, SideStore)
 #
 #   tools/release/make_downloads.sh <version> <stage> <out>
@@ -67,6 +70,7 @@ if [ -z "${RELEASE_NO_ANDROID:-}" ]; then
         echo "NewBlitz-v$V-Android.apk: WARNING, BLITZ_ANDROID_KEYSTORE isn't set, so this is whatever key built it (this Mac's debug key?)"
     fi
     cp "$APK" "$OUT/NewBlitz-v$V-Android.apk"
+    cp "$APK" "$OUT/NewBlitz-Android.apk"
 fi
 
 # --- Mac: the disk image ---------------------------------------------------------------------------------------------

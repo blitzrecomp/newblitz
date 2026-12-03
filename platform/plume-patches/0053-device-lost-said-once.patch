@@ -1,0 +1,47 @@
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index 22b02f8..ad7afe5 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -4236,6 +4236,24 @@ namespace plume {
+         return std::make_unique<VulkanSwapChain>(this, desc);
+     }
+ 
++    // BlitzRecomp (2026-12-02): once the device is lost (VK_ERROR_DEVICE_LOST) every submit and wait fails, and a line for
++    // each filled a player's whole crash report (RX 9070 XT, AMD's Windows driver, 1.0.8: 200 lines of them), pushing out
++    // the lines from before the loss that could say what led to it. The loss is said once, then counted at 2, 4, 8, ...
++    static void logSubmitFailure(const char *call, VkResult res) {
++        static std::atomic<uint32_t> lostCalls{0};
++        if (res == VK_ERROR_DEVICE_LOST) {
++            const uint32_t n = ++lostCalls;
++            if (n == 1) {
++                fprintf(stderr, "[vulkan] device lost at %s (VK_ERROR_DEVICE_LOST): the GPU driver gave up this device; every later submit fails\n", call);
++            }
++            else if ((n & (n - 1)) == 0) {
++                fprintf(stderr, "[vulkan] device lost: %u failed submits and waits so far (%s)\n", n, call);
++            }
++            return;
++        }
++        fprintf(stderr, "%s failed with error code 0x%X.\n", call, res);
++    }
++
+     void VulkanCommandQueue::executeCommandLists(const RenderCommandList **commandLists, uint32_t commandListCount, RenderCommandSemaphore **waitSemaphores, uint32_t waitSemaphoreCount, RenderCommandSemaphore **signalSemaphores, uint32_t signalSemaphoreCount, RenderCommandFence *signalFence) {
+         assert(commandLists != nullptr);
+         assert(commandListCount > 0);
+@@ -4300,7 +4318,7 @@ namespace plume {
+         }
+ 
+         if (res != VK_SUCCESS) {
+-            fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
++            logSubmitFailure("vkQueueSubmit", res);
+             return;
+         }
+     }
+@@ -4311,7 +4329,7 @@ namespace plume {
+         VulkanCommandFence *interfaceFence = static_cast<VulkanCommandFence *>(fence);
+         VkResult res = vkWaitForFences(device->vk, 1, &interfaceFence->vk, VK_TRUE, UINT64_MAX);
+         if (res != VK_SUCCESS) {
+-            fprintf(stderr, "vkWaitForFences failed with error code 0x%X.\n", res);
++            logSubmitFailure("vkWaitForFences", res);
+             return;
+         }
+ 

@@ -23,7 +23,7 @@ import java.util.Locale;
  * the mic, the camera and the camera's bubble, which Android's recorder hasn't got. Native views over SDL's surface, so never
  * in the clip (the recorder takes RT64's frames, not the screen).
  *
- * - Brought up by the recorder's shortcut held (☰ 3 s, hotkey + Select 3 s, live RECORD hold: recorder::hold →
+ * - Brought up by the recorder's shortcut held (☰ 3 s, hotkey + × 3 s, live RECORD hold: recorder::hold →
  *   recorder_ui_android.cpp → BlitzActivity.recorderHold), not recording yet: ● Record, the gear (Settings → Media), ✕.
  *   While recording: ⏸ Pause / ▶ Resume, ■ Stop (saved; the pill stays), the trash (asks "Throw this clip away?", then the
  *   clip's thrown away, nothing to the gallery), the gear (the clip paused, Settings → Media; the pill a Back button that

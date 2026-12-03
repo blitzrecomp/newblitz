@@ -6,7 +6,9 @@
 // A crash is a [crash] block in the last run's log (app_log.cpp writes it on every platform: a signal's call stack, or
 // Windows' exception and module+offset frames). The report holds:
 //   - the app's version, build and commit; the platform, its OS version and model where the system says (Apple);
-//   - the graphics line the renderer printed;
+//   - the graphics line the renderer printed, and Vulkan's device line (its API and driver versions);
+//   - the version of the run that crashed (its [firstrun] "app up" line): the app line is the version sending the report,
+//     which an update between the crash and the next start makes different (2026-12-02: a "1.0.8" report of a 1.0.2 crash);
 //   - the [crash] block and its call stack (offsets and the app's own file names only);
 //   - the [firstrun] lines;
 //   - the last 200 lines of the log.
@@ -33,6 +35,14 @@
 #include <vector>
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 #include "blitz_config.h"
@@ -121,6 +131,16 @@ namespace {
             return sysctlbyname(name, buf, &len, nullptr, 0) == 0 ? std::string(buf) : std::string("?");
         };
         out += " " + sys("kern.osproductversion") + " (" + sys("kern.osversion") + "), " + sys("hw.model");
+#elif defined(_WIN32)
+        // Windows' own version (GetVersionEx answers by the manifest, not the system): "Windows 10.0 build 26300".
+        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        auto get = ntdll != nullptr ? reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion"))) : nullptr;
+        OSVERSIONINFOW v = {};
+        v.dwOSVersionInfoSize = sizeof(v);
+        if (get != nullptr && get(&v) == 0) {
+            out += " " + std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + " build " + std::to_string(v.dwBuildNumber);
+        }
 #endif
         return out;
     }
@@ -136,9 +156,16 @@ namespace {
             }
         }
         crash = crash_at < lines.size();
-        std::string graphics;
+        std::string graphics, vulkan, crashed_build;
         std::vector<std::string> firstrun;
         for (const std::string& l : lines) {
+            // plume's "[vulkan] <GPU>, api 1.3.280, driver 0x...: <features>", up to the features.
+            if (vulkan.empty() && l.rfind("[vulkan] ", 0) == 0 && l.find(", driver 0x") != std::string::npos)
+                vulkan = l.substr(9, l.find(':', l.find(", driver 0x")) - 9);
+            if (size_t up = l.find("[firstrun] app up "); up != std::string::npos && crashed_build.empty()) {
+                size_t b = l.find("build=", up);
+                if (b != std::string::npos) crashed_build = l.substr(b + 6, l.find(' ', b) - (b + 6));
+            }
             // RT64 prints "Device Name: Apple M3 Pro" (and its Vulkan devices' names on Windows, Linux and Android).
             if (graphics.empty() && (l.rfind("Device Name:", 0) == 0 || l.find("GPU:") != std::string::npos))
                 graphics = l;
@@ -148,7 +175,9 @@ namespace {
         std::string head = std::string("New Blitz crash report\n") +
                            "app: " BLITZ_VERSION " build " BLITZ_BUILD " (" BLITZ_COMMIT ")\n" +
                            "system: " + system_line() + "\n" +
-                           "graphics: " + scrub(graphics) + "\n";
+                           "graphics: " + scrub(graphics) + "\n" +
+                           (vulkan.empty() ? std::string() : "vulkan: " + scrub(vulkan) + "\n") +
+                           (crashed_build.empty() ? std::string() : "log from: " + scrub(crashed_build) + "\n");
         std::string body = "--- crash ---\n";
         if (!crash) body += "(no crash in this log: an example of what a report holds)\n";
         else for (size_t i = crash_at; i < lines.size() && i < crash_at + 120; i++) body += scrub(lines[i]) + "\n";

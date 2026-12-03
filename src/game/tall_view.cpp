@@ -58,6 +58,7 @@
 #include <initializer_list>
 #include <string>
 
+#include "ds_layout.h"
 #include "recomp.h"
 #include "recompui/recompui.h"
 #include "SDL2/SDL.h"
@@ -76,6 +77,10 @@ extern "C" volatile int blitz_ds_second_on_top;
 extern "C" int blitz_ds_first_part(float* top, float* bottom);
 extern "C" float blitz_ds_width_share(int first_window);  // ds_view.cpp
 extern "C" volatile int blitz_ds_mode;  // rt64_present_queue.cpp
+extern "C" volatile int blitz_ds_clip_first;  // rt64_present_queue.cpp: the board, and so the clip, on the first window
+extern "C" { volatile int blitz_ds_game_bottom = 0; }    // Settings → DS → Game Screen: 1 Bottom (config.cpp)
+extern "C" { volatile int blitz_ds_stylus_second = 0; }  // Stylus's wheel on the second window (ds_layout.h): ds_stylus.cpp
+namespace blitz { void ds_log_layout(const char* mode, const char* moment, const ds_layout::Out& out); }  // ds_view.cpp
 
 namespace {
     constexpr uint32_t gameplay_camera = 0x80318CB0;  // ovl_a camera callback while a game is on
@@ -291,7 +296,8 @@ extern "C" void blitz_tall_frame_begin(uint8_t* rdram) {
     if (full_art_run >= 4) full_art_frames = 3;
     if (full_art_frames > 0) full_art_frames--;
     blitz_field_up = gameplay && !blitz_play_select_on_screen() && full_art_frames == 0 ? 1 : 0;
-    blitz_ds_clip_hold = MEM_W(0, (gpr)(int32_t)0x8028BFC0) != 0 ? 1 : 0;  // the pause menu's up: not part of the last play
+    // The pause menu's up, or play select (the board's own screen, which could be the clip's since 1.0.9): not the last play.
+    blitz_ds_clip_hold = MEM_W(0, (gpr)(int32_t)0x8028BFC0) != 0 || blitz_play_select_on_screen() ? 1 : 0;
     msg_shift = msg_high >= msg_low ? (msg_low + msg_high) * 0.5f - 192.0f : 0.0f;
     msg_low = 1e9f;
     msg_high = -1e9f;
@@ -308,18 +314,26 @@ extern "C" void blitz_tall_frame_begin(uint8_t* rdram) {
         // screens of one width do), and the upper adds field at its sides. Same widths: 1, as before.
         const float narrow = std::min(blitz_ds_width_share(1), blitz_ds_width_share(0));
         widen = (narrow > 0.05f && narrow < 0.999f) ? 1.0f + std::max(across, 0.0f) * (1.0f / narrow - 1.0f) : 1.0f;
-        // Over both in play. Otherwise the game on the upper screen, but play select on the lower, where a thumb picks.
-        bool want_upper = !blitz_play_select_on_screen();
-        blitz_ds_mode = blitz_tall_aspect_on != 0.0f ? 1 : (want_upper == (blitz_ds_second_on_top != 0)) ? 3 : 2;
-        // Stylus with the first window on top: the wheel only draws on the first window, so the game takes the other.
-        if (screens == 2 && blitz_ds_second_on_top == 0) blitz_ds_mode = 3;
-        // Game + companion: with the game on the second window, the first has the drive board. So does play select there,
-        // which is only with the first window on top.
-        blitz_ds_panel_first = blitz_ds_mode == 3 && (screens == 1 || blitz_play_select_on_screen()) ? 1 : 0;
-        // Controller (team, 2026-11-26): the game always on the upper screen, the lower one the touch controller alone.
-        if (screens == 3) {
-            blitz_ds_mode = blitz_ds_second_on_top != 0 ? 3 : 2;
-            blitz_ds_panel_first = 0;
+        // Which window gets the picture: one rule, ds_layout.h, and a [ds] line at each change.
+        blitz::ds_layout::In in;
+        in.mode = screens;
+        in.first_upper = blitz_ds_second_on_top == 0;
+        in.game_bottom = blitz_ds_game_bottom != 0;
+        in.play_select = blitz_play_select_on_screen() != 0;
+        in.tall = blitz_tall_aspect_on != 0.0f;
+        const blitz::ds_layout::Out out = blitz::ds_layout::decide(in);
+        blitz_ds_mode = out.rt64;
+        blitz_ds_panel_first = out.panel_first ? 1 : 0;
+        blitz_ds_clip_first = out.panel_first ? 1 : 0;
+        blitz_ds_stylus_second = out.stylus_second ? 1 : 0;
+        static blitz::ds_layout::Out logged{};
+        static int logged_mode = -1, logged_moment = -1;
+        const int moment = in.tall ? 2 : in.play_select ? 1 : 0;
+        if (out != logged || screens != logged_mode || moment != logged_moment) {
+            logged = out;
+            logged_mode = screens;
+            logged_moment = moment;
+            blitz::ds_log_layout(blitz::ds_layout::mode_name(screens), moment == 2 ? "play (tall)" : moment == 1 ? "play select" : "game", out);
         }
     }
     paused_last_frame = paused_this_frame;

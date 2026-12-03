@@ -115,7 +115,7 @@
 	     Documents/Recordings, which Files shows (UIFileSharingEnabled above). -->
 	<key>NSMicrophoneUsageDescription</key><string>Creator Mode records your voice on a game clip, when you record with the microphone on.</string>
 	<key>NSCameraUsageDescription</key><string>Creator Mode records you beside a game clip, when you record with the camera on.</string>
-	<key>NSPhotoLibraryAddUsageDescription</key><string>Creator Mode puts the game clips you record in your photo library, when you've asked it to.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>New Blitz puts the screenshots you take, and the Creator Mode clips you record when you've asked it to, in your photo library.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key><false/>

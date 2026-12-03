@@ -1,20 +1,35 @@
-// Creator tools: screenshots and clips of the game window, saved to ~/Pictures/New Blitz (Windows: Pictures\\
-// New Blitz, screenshots only; clips are the Xbox Game Bar's. The PS5: the controller's Create button).
-//   F12 (or a controller's capture button: Xbox Share, Switch Capture, DualSense mic)  screenshot
-//   Shift+F12                                      start or stop a clip (a .mov of the window's area)
+// Creator tools: screenshots and clips.
+//   F12 (or a controller's capture button: Xbox Share, Switch Capture, DualSense mic; hotkey + × in controllers.cpp)  screenshot
+//   Shift+F12                                      start or stop a clip (Mac: a .mov of the window's area; Windows: the Xbox Game Bar's)
 //   F5 / F7 / F6 / F8                              save / load a state, next slot, Redo Play (savestate.cpp)
-// macOS's screencapture does the capturing. The first time, macOS asks to allow screen recording
-// for the app (System Settings → Privacy & Security → Screen & System Audio Recording).
+//
+// Screenshots, the same on every platform: the next frame's game picture alone (no menus, toasts or touch controls over it),
+// at the size the window shows it, drawn again by RT64 on the present thread and read back (rt64 patch 0055,
+// rt64_blitz_record.cpp's blitz_rt64_shot_request; a clip being recorded isn't touched), then made a PNG on a thread of its
+// own and saved:
+//   Mac, Linux   ~/Pictures/New Blitz                Windows   Pictures\New Blitz
+//   iPhone       Documents/Screenshots (Files → New Blitz) and Photos (add-only, asked the first time)
+//   Android      <app folder>/Screenshots and the gallery (Pictures/New Blitz)
+//   PS5          /data/blitzrecomp/Screenshots (FTP)
+// BLITZ_SHOTS_DIR=<dir> puts them somewhere else (tests). With no game picture in 2 s (the launcher, before the game draws)
+// a computer takes the window instead (macOS's screencapture, Windows' screen copy), Android its own screen copy, the rest
+// say so. Settings → Media counts them (media.cpp).
 #include "librecomp/game.hpp"
 #include "blitz_host.h"
 #include "blitz_platform.h"
+#include "blitz_media.h"
 #include "recorder.h"
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
+#include <cstdlib>
+#include <cstring>
 #include <thread>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -65,31 +80,83 @@ namespace blitz {
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shlobj.h>
+#endif
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb/stb_image_write.h"
 
+namespace blitz {
+    void host_screenshot();  // platform_android.cpp: the activity's own copy of the screens (the fallback)
+    void host_add_to_gallery(const std::filesystem::path& file, const char* mime);  // platform_android.cpp
+}
+
+// The game's picture from RT64 (rt64 patch 0055).
+extern "C" {
+    typedef void (*BlitzShotDone)(void* user, const uint8_t* bgra, uint32_t width, uint32_t height, uint32_t stride);
+    void blitz_rt64_shot_request(uint32_t max_edge, BlitzShotDone done, void* user);
+}
+
 namespace {
-    int window_id() { return 0; }
-
-    std::filesystem::path folder() {
-        std::filesystem::path p;
-        PWSTR pictures = nullptr;
-        // BRANDING: screenshot folder name (Pictures\New Blitz)
-        if (SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures) == S_OK) p = std::filesystem::path(pictures) / "New Blitz";
-        CoTaskMemFree(pictures);
-        if (p.empty()) p = recomp::get_config_path() / "screenshots";
-        std::error_code ec;
-        std::filesystem::create_directories(p, ec);
-        return p;
-    }
-
     std::string stamp() {
         time_t now = time(nullptr);
         char buf[32];
         strftime(buf, sizeof(buf), "%Y-%m-%d at %H.%M.%S", localtime(&now));
         return buf;
     }
+
+    // "Blitz 2026-12-02 at 14.30.05.png", or "... (2).png" when two land in the same second.
+    std::filesystem::path unique_name(const std::filesystem::path& dir, const std::string& base, const char* ext) {
+        std::filesystem::path p = dir / (base + ext);
+        std::error_code ec;
+        for (int n = 2; std::filesystem::exists(p, ec) && n < 100; n++) p = dir / (base + " (" + std::to_string(n) + ")" + ext);
+        return p;
+    }
+}
+
+namespace blitz {
+    std::filesystem::path screenshots_folder() {
+        if (const char* v = getenv("BLITZ_SHOTS_DIR"); v != nullptr && *v != 0) return v;
+        std::filesystem::path p;
+#if defined(_WIN32)
+        PWSTR pictures = nullptr;
+        // BRANDING: screenshot folder name (Pictures\New Blitz)
+        if (SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures) == S_OK) p = std::filesystem::path(pictures) / "New Blitz";
+        CoTaskMemFree(pictures);
+#elif defined(BLITZ_IOS) || defined(__ANDROID__) || defined(BLITZ_PLATFORM_PS5)
+        // Where the player reaches the app's files: iOS's Documents (Files → On My iPhone → New Blitz), Android's app files
+        // folder (the Files app through BlitzFolder), the PS5's /data/blitzrecomp (FTP).
+        const std::filesystem::path drop = rom_drop_folder();
+        if (!drop.empty()) p = drop / "Screenshots";
+#else
+        const char* home = getenv("HOME");
+        // BRANDING: screenshot folder name (~/Pictures/New Blitz)
+        if (home != nullptr && *home != 0) p = std::filesystem::path(home) / "Pictures" / "New Blitz";
+#endif
+        if (p.empty()) p = recomp::get_config_path() / "screenshots";
+        return p;
+    }
+
+    // For a toast and Settings → Media: where they are, as the player finds them.
+    std::string screenshots_where() {
+        if (getenv("BLITZ_SHOTS_DIR") != nullptr) return screenshots_folder().string();
+        // BRANDING: screenshot folder names as shown
+#if defined(_WIN32)
+        return "Pictures\\New Blitz";
+#elif defined(BLITZ_IOS)
+        return "Photos and Files (New Blitz, Screenshots)";
+#elif defined(__ANDROID__)
+        return "the Gallery (Pictures/New Blitz)";
+#elif defined(BLITZ_PLATFORM_PS5)
+        return screenshots_folder().string();
+#else
+        return "Pictures/New Blitz";
+#endif
+    }
+}
+
+#if defined(_WIN32)
+namespace {
+    int window_id() { return 0; }
 
     // The window's client area as RGB rows; false when there's no window to copy.
     bool grab(std::vector<unsigned char>& rgb, int& w, int& h) {
@@ -148,37 +215,37 @@ namespace {
     }
 }
 
+namespace {
+    // No game picture: the window as it is on screen.
+    bool window_shot(const std::filesystem::path& path) { return save_png(path); }
+}
+
 namespace blitz {
-    void capture_screenshot() {
-        std::filesystem::path path = folder() / ("Blitz " + stamp() + ".png");
-        if (!save_png(path)) return;
-        // BRANDING: screenshot folder name in a toast
-        post_status("Screenshot saved to Pictures\\New Blitz");
-        fprintf(stderr, "[capture] screenshot %s\n", path.string().c_str());
-    }
     void capture_clip_toggle() { post_status("Clips: use the Xbox Game Bar (Windows key + Alt + R)"); }
     bool clip_recording() { return false; }
 }
 #elif !defined(BLITZ_MACOS)
-// Phones and the PS5 capture the screen themselves (the Create button, the side buttons); save states and Redo Play
-// below work. (Linux: not yet.)
+// Phones, Linux and the PS5: clips are the system's own (or Creator Mode's); save states and Redo Play below work.
 namespace {
     int window_id() { return 0; }
+    bool window_shot(const std::filesystem::path&) {
+#if defined(__ANDROID__)
+        blitz::host_screenshot();  // the activity copies the screens itself, to the gallery (its own toast)
+        return true;
+#else
+        return false;
+#endif
+    }
 }
 
 namespace blitz {
 #if defined(BLITZ_IOS)
-    void capture_screenshot() { post_status("Screenshots: press the side and volume-up buttons"); }
     void capture_clip_toggle() { post_status("Clips: Screen Recording in Control Center"); }
 #elif defined(__ANDROID__)
-    void host_screenshot();  // platform_android.cpp: to Pictures/New Blitz, the gallery's
-    void capture_screenshot() { host_screenshot(); }
     void capture_clip_toggle() { post_status("Clips: Screen record in Quick Settings"); }
 #elif defined(BLITZ_PLATFORM_LINUX)
-    void capture_screenshot() { post_status("Screenshots: use your desktop's screenshot key"); }
     void capture_clip_toggle() { post_status("Clips: use your desktop's screen recorder"); }
 #else
-    void capture_screenshot() { post_status("Screenshots: use the controller's Create button"); }
     void capture_clip_toggle() { post_status("Clips: use the controller's Create button"); }
 #endif
     bool clip_recording() { return false; }
@@ -188,19 +255,10 @@ namespace {
     pid_t clip_pid = 0;
 
     std::filesystem::path folder() {
-        const char* home = getenv("HOME");
-        // BRANDING: screenshot folder name (~/Pictures/New Blitz)
-        std::filesystem::path p = std::filesystem::path(home ? home : "/tmp") / "Pictures" / "New Blitz";
+        std::filesystem::path p = blitz::screenshots_folder();
         std::error_code ec;
         std::filesystem::create_directories(p, ec);
         return p;
-    }
-
-    std::string stamp() {
-        time_t now = time(nullptr);
-        char buf[32];
-        strftime(buf, sizeof(buf), "%Y-%m-%d at %H.%M.%S", localtime(&now));
-        return buf;
     }
 
     pid_t run(const std::vector<std::string>& args) {
@@ -220,17 +278,22 @@ namespace {
     }
 }
 
-namespace blitz {
-    void capture_screenshot() {
+namespace {
+    // No game picture: the window as it is on screen (macOS asks to allow screen recording the first time). Called off the
+    // main thread; waits for it.
+    bool window_shot(const std::filesystem::path& path) {
         int id = window_id();
-        if (id == 0) return;
-        std::string path = (folder() / ("Blitz " + stamp() + ".png")).string();
-        pid_t pid = run({"screencapture", "-o", "-l" + std::to_string(id), path});
-        if (pid) std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();
-        fprintf(stderr, "[capture] screenshot %s\n", path.c_str());
-        blitz_capture_event("\"kind\": \"mark\"");
+        if (id == 0) return false;
+        pid_t pid = run({"screencapture", "-o", "-x", "-l" + std::to_string(id), path.string()});
+        if (pid == 0) return false;
+        int st = 0;
+        waitpid(pid, &st, 0);
+        std::error_code ec;
+        return WIFEXITED(st) && WEXITSTATUS(st) == 0 && std::filesystem::exists(path, ec);
     }
+}
 
+namespace blitz {
     void capture_clip_toggle() {
         if (clip_pid) {
             kill(clip_pid, SIGINT);  // screencapture saves the movie and exits
@@ -253,6 +316,131 @@ namespace blitz {
     bool clip_recording() { return clip_pid != 0; }
 }
 #endif
+
+// The screenshot itself (every platform).
+namespace {
+    // One at a time: the request to RT64 and what it handed back.
+    struct ShotJob {
+        std::mutex mutex;
+        std::condition_variable got_it;
+        bool got = false;
+        std::vector<uint8_t> bgra;  // rows of width * 4
+        uint32_t width = 0, height = 0;
+    };
+    ShotJob job;
+    std::atomic<bool> shot_busy{false};
+
+    // RT64's present thread, the frame's wait just over: copied out and handed to the worker (nothing else done here).
+    void shot_done(void*, const uint8_t* bgra, uint32_t width, uint32_t height, uint32_t stride) {
+        std::lock_guard lock(job.mutex);
+        job.bgra.resize(size_t(width) * height * 4);
+        for (uint32_t y = 0; y < height; y++) memcpy(job.bgra.data() + size_t(y) * width * 4, bgra + size_t(y) * stride, size_t(width) * 4);
+        job.width = width;
+        job.height = height;
+        job.got = true;
+        job.got_it.notify_all();
+    }
+
+    void png_out(void* context, void* data, int size) { static_cast<std::ofstream*>(context)->write(static_cast<const char*>(data), size); }
+
+    // On the worker: BGRA to RGB, a PNG, written (an ofstream: a Windows path with any letters in it).
+    bool write_png(const std::filesystem::path& path, const std::vector<uint8_t>& bgra, uint32_t width, uint32_t height) {
+        std::vector<uint8_t> rgb(size_t(width) * height * 3);
+        for (size_t i = 0, n = size_t(width) * height; i < n; i++) {
+            rgb[i * 3 + 0] = bgra[i * 4 + 2];
+            rgb[i * 3 + 1] = bgra[i * 4 + 1];
+            rgb[i * 3 + 2] = bgra[i * 4 + 0];
+        }
+        std::ofstream out(path, std::ios::binary);
+        if (!out) return false;
+        const int ok = stbi_write_png_to_func(png_out, &out, (int)width, (int)height, 3, rgb.data(), (int)width * 3);
+        out.close();
+        return ok != 0 && out.good();
+    }
+
+    // The worker: waits for the picture, saves it where this platform keeps them, says where.
+    void shot_worker(std::filesystem::path path, std::chrono::steady_clock::time_point asked) {
+        bool got = false;
+        {
+            std::unique_lock lock(job.mutex);
+            got = job.got_it.wait_for(lock, std::chrono::seconds(2), [] { return job.got; });
+        }
+        if (!got) {
+            blitz_rt64_shot_request(0, nullptr, nullptr);  // returns once a delivery in progress (holding RT64's lock) is done
+            std::lock_guard lock(job.mutex);
+            got = job.got;
+        }
+        std::vector<uint8_t> bgra;
+        uint32_t width = 0, height = 0;
+        {
+            std::lock_guard lock(job.mutex);
+            bgra.swap(job.bgra);
+            width = job.width;
+            height = job.height;
+            job.got = false;
+        }
+        const double wait_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - asked).count();
+        if (!got) {
+            // Nothing drawn by the game (the launcher, a game still starting): the window as it is, where that can be had.
+            const bool ok = window_shot(path);
+            fprintf(stderr, "[capture] screenshot: no game picture in %.0f ms; the window instead: %s\n", wait_ms, ok ? path.string().c_str() : "not here");
+#if !defined(__ANDROID__)  // Android's copy says how it went itself
+            blitz::post_status(ok ? "Screenshot saved to " + blitz::screenshots_where() : std::string("Screenshot: nothing to take yet"));
+#endif
+            if (ok) blitz::media_changed();
+            shot_busy = false;
+            return;
+        }
+        const auto encode_start = std::chrono::steady_clock::now();
+        const bool ok = write_png(path, bgra, width, height);
+        const double encode_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - encode_start).count();
+        std::error_code ec;
+        const double kb = ok ? double(std::filesystem::file_size(path, ec)) / 1024.0 : 0.0;
+        fprintf(stderr, "[capture] screenshot %s: %ux%u, the frame in %.0f ms, PNG in %.0f ms (%.0f KB)%s\n", path.string().c_str(), width, height, wait_ms,
+                encode_ms, kb, ok ? "" : ", NOT written");
+        if (!ok) {
+            blitz::post_status("Screenshot: couldn't save it");
+            shot_busy = false;
+            return;
+        }
+        blitz::media_changed();
+#if defined(BLITZ_IOS)
+        blitz::ios_save_image_to_photos(path.string(), [](bool in_photos, const std::string& why) {
+            fprintf(stderr, "[capture] screenshot to Photos: %s%s\n", in_photos ? "ok" : "failed: ", why.c_str());
+            blitz::post_status(in_photos ? std::string("Screenshot saved to Photos") : "Screenshot saved to Files (New Blitz, Screenshots)" + (why.empty() ? std::string() : "; not Photos: " + why));
+        });
+#elif defined(__ANDROID__)
+        blitz::host_add_to_gallery(path, "image/png");  // [capture] in the gallery: Pictures/New Blitz/...
+        blitz::post_status("Screenshot saved to " + blitz::screenshots_where());
+#else
+        blitz::post_status("Screenshot saved to " + blitz::screenshots_where());
+#endif
+        shot_busy = false;
+    }
+}
+
+namespace blitz {
+    // F12, a controller's capture button, hotkey + × (controllers.cpp), the live SHOT: any thread; returns at once.
+    void capture_screenshot() {
+        if (shot_busy.exchange(true)) {
+            fprintf(stderr, "[capture] screenshot: one's still being taken\n");
+            return;
+        }
+        const std::filesystem::path dir = screenshots_folder();
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        const std::filesystem::path path = unique_name(dir, "Blitz " + stamp(), ".png");
+        {
+            std::lock_guard lock(job.mutex);
+            job.got = false;
+            job.bgra.clear();
+        }
+        // The picture at the size it's shown, its longer side at most 4096 (Potato Mode: 1280, a few MB less for the moment).
+        blitz_rt64_shot_request(getenv("BLITZ_LEAN") != nullptr ? 1280u : 4096u, shot_done, nullptr);
+        blitz_capture_event("\"kind\": \"mark\"");
+        std::thread(shot_worker, path, std::chrono::steady_clock::now()).detach();
+    }
+}
 
 namespace blitz {
 

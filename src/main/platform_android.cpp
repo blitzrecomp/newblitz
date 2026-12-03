@@ -398,7 +398,19 @@ namespace blitz {
     void ds_second_screen(void* a, void* b, int w, int h);  // ds_view.cpp
     void ds_set_swapped(bool on);
     void ds_tap(int screen, float x, float y);
+    void ds_set_display_ids(int first, int second);  // ds_view.cpp
+    void stylus_second_touch(int action, int64_t id, float x, float y);  // ds_stylus.cpp
     bool log_is_up();  // app_log.cpp
+
+    // Settings → DS → Screens (config.cpp): One remembered for the next launch; now, the second screen closed (or opened) too.
+    void host_set_one_screen(bool one, bool now) {
+        Activity a;
+        if (!a) return;
+        jmethodID m = a.method("setOneScreen", "(ZZ)V");
+        if (!m) return;
+        a.env->CallStaticVoidMethod(a.cls, m, (jboolean)one, (jboolean)now);
+        a.failed("setOneScreen");
+    }
 
     void host_first_frame() {
         Activity a;
@@ -445,7 +457,7 @@ namespace blitz {
         a.failed("setSwapScreens");
     }
 
-    // The hotkey + Select (capture.cpp): both screens' pictures, saved to the gallery by the activity.
+    // The hotkey + × (capture.cpp): both screens' pictures, saved to the gallery by the activity.
     void host_screenshot() {
         Activity a;
         if (!a) return;
@@ -509,6 +521,15 @@ extern "C" JNIEXPORT void JNICALL Java_com_blitzrecomp_newblitz_BlitzActivity_na
 
 extern "C" JNIEXPORT void JNICALL Java_com_blitzrecomp_newblitz_BlitzActivity_nativeDsFirstIsUpper(JNIEnv*, jclass, jboolean upper) {
     blitz::ds_set_swapped(upper != JNI_FALSE);
+}
+
+// The second window's fingers: 0 down, 1 moved, 2 up (Stylus's wheel there, ds_stylus.cpp).
+extern "C" JNIEXPORT void JNICALL Java_com_blitzrecomp_newblitz_BlitzActivity_nativeDsTouch(JNIEnv*, jclass, jint action, jint id, jfloat x, jfloat y) {
+    blitz::stylus_second_touch(action, id, x, y);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_blitzrecomp_newblitz_BlitzActivity_nativeDsDisplays(JNIEnv*, jclass, jint first, jint second) {
+    blitz::ds_set_display_ids(first, second);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_blitzrecomp_newblitz_BlitzActivity_nativeLogUp(JNIEnv*, jclass) {

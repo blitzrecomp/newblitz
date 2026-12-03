@@ -1,0 +1,213 @@
+diff --git a/src/hle/rt64_blitz_record.cpp b/src/hle/rt64_blitz_record.cpp
+index fb67a79..4a3b26d 100644
+--- a/src/hle/rt64_blitz_record.cpp
++++ b/src/hle/rt64_blitz_record.cpp
+@@ -71,6 +71,13 @@ extern "C" {
+     void blitz_rt64_record_set(const BlitzRecordSink *sink);
+     void blitz_rt64_record_stats(uint64_t *frames, uint64_t *skipped, uint64_t *hook_us, uint64_t *hook_max_us);
+ 
++    // Screenshots (the game's src/main/capture.cpp): the next present's game picture, drawn again alone (no UI over it) at
++    // the size the window shows it (its longer side at most max_edge), read back, and handed to done(user, bgra, ...) on
++    // the present thread once that frame's wait is over (BGRA, top row first; copy it, it's only valid during the call).
++    // A new request replaces one not yet served; done == nullptr cancels.
++    typedef void (*BlitzShotDone)(void *user, const uint8_t *bgra, uint32_t width, uint32_t height, uint32_t stride);
++    void blitz_rt64_shot_request(uint32_t max_edge, BlitzShotDone done, void *user);
++
+     extern volatile int blitz_ds_mode;           // rt64_present_queue.cpp: 0 one screen, 1 the picture over both, 2 Companion, 3 Stylus
+     extern volatile int blitz_ds_second_on_top;  // the second window is the upper screen
+     extern volatile float blitz_ds_split;        // the upper screen's share of the picture's height
+@@ -248,6 +255,159 @@ namespace RT64 {
+ #   endif
+     }
+ 
++    // Screenshots: one frame, on its own resources (a clip being recorded is left alone), freed once it's delivered.
++    namespace {
++        struct Shot {
++            std::mutex mutex;
++            bool requested = false;
++            uint32_t maxEdge = 0;
++            BlitzShotDone done = nullptr;
++            void *user = nullptr;
++
++            RenderDevice *device = nullptr;
++            std::unique_ptr<VIRenderer> renderer;
++            std::unique_ptr<RenderTexture> texture;
++            std::unique_ptr<RenderFramebuffer> framebuffer;
++            std::unique_ptr<RenderBuffer> readBuffer;
++            uint32_t width = 0, height = 0, rowBytes = 0;
++            bool pending = false;  // drawn into this present's command list, delivered after its wait
++
++            void release() {
++                readBuffer.reset();
++                framebuffer.reset();
++                texture.reset();
++                renderer.reset();
++                width = height = rowBytes = 0;
++                pending = false;
++            }
++        };
++
++        Shot &shot() {
++            static Shot *s = new Shot();  // as the recorder's: lives as long as the process
++            return *s;
++        }
++
++        void shotFrame(RenderDevice *device, RenderCommandList *commandList, const VIRenderer::RenderParams &p) {
++            Shot &s = shot();
++            std::unique_lock<std::mutex> lock(s.mutex);
++            if (s.device != device) {
++                if (s.texture != nullptr) {
++                    s.release();  // the old device's; not in use (that device's last present was waited for)
++                }
++
++                s.device = device;
++            }
++
++            s.pending = false;  // one drawn but never submitted: drawn again below
++            if (!s.requested || (s.done == nullptr) || (p.texture == nullptr) || (p.vi == nullptr) || (p.swapChain == nullptr)) {
++                return;
++            }
++
++            // The size the window shows the picture at: the VI's scissor in the window (an Instant Replay frame: its shape
++            // at the window's height).
++            uint32_t width = 0, height = 0;
++            if (p.stored) {
++                height = p.swapChain->getHeight();
++                width = (p.storedAspect > 0.0f) ? uint32_t(lroundf(float(height) * p.storedAspect)) : p.swapChain->getWidth();
++            }
++            else {
++                RenderViewport viewport;
++                RenderRect scissor;
++                VIRenderer::getViewportAndScissor(p.swapChain, *p.vi, p.resolutionScale, p.downsamplingScale, p.removeBlackBorders, viewport, scissor);
++                width = uint32_t(std::max<int32_t>(scissor.right - scissor.left, 0));
++                height = uint32_t(std::max<int32_t>(scissor.bottom - scissor.top, 0));
++                // Not smaller than the game draws it (a window smaller than the picture it's given, a Mac window in points
++                // while the game renders more lines): the viewport spans the whole drawn buffer, so its texels per window
++                // pixel scale the picture up to its own size, nothing thrown away.
++                const float texelsPerPixel = (viewport.height > 1.0f) ? (float(p.textureHeight) / viewport.height) : 1.0f;
++                if (texelsPerPixel > 1.01f) {
++                    width = uint32_t(lroundf(float(width) * texelsPerPixel));
++                    height = uint32_t(lroundf(float(height) * texelsPerPixel));
++                }
++            }
++
++            const uint32_t longer = std::max(width, height);
++            if ((s.maxEdge > 0) && (longer > s.maxEdge)) {
++                width = uint32_t(uint64_t(width) * s.maxEdge / longer);
++                height = uint32_t(uint64_t(height) * s.maxEdge / longer);
++            }
++
++            if ((width < 16) || (height < 16)) {
++                return;
++            }
++
++            if ((width != s.width) || (height != s.height) || (s.texture == nullptr)) {
++                s.release();
++                s.width = width;
++                s.height = height;
++                s.texture = device->createTexture(RenderTextureDesc::ColorTarget(width, height, recordFormat));
++                const RenderTexture *attachment = s.texture.get();
++                s.framebuffer = device->createFramebuffer(RenderFramebufferDesc(&attachment, 1));
++                s.rowBytes = ((width * 4) + 255) & ~255u;  // D3D12 wants rows on 256 bytes
++                s.readBuffer = device->createBuffer(RenderBufferDesc::ReadbackBuffer(uint64_t(s.rowBytes) * height));
++            }
++
++            if (s.renderer == nullptr) {
++                s.renderer = std::make_unique<VIRenderer>();
++            }
++
++            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(s.texture.get(), RenderTextureLayout::COLOR_WRITE));
++            commandList->setFramebuffer(s.framebuffer.get());
++            commandList->clearColor();
++
++            // The whole picture (a two-screen device: the game's, not just the part on one screen), fitted to the target,
++            // which has its shape: drawn 1:1 as the window shows it, or scaled down to max_edge.
++            VIRenderer::RenderParams c = p;
++            c.commandList = commandList;
++            c.part = false;
++            c.partTop = 0.0f;
++            c.partBottom = 1.0f;
++            c.partLeft = 0.0f;
++            c.partRight = 1.0f;
++            c.targetWidth = width;
++            c.targetHeight = height;
++            c.fitX = 0;
++            c.fitY = 0;
++            c.fit = !p.stored;
++            c.fill = false;
++            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(c.texture, RenderTextureLayout::SHADER_READ));
++            s.renderer->render(c);
++
++            commandList->barriers(RenderBarrierStage::COPY, RenderBufferBarrier(s.readBuffer.get(), RenderBufferAccess::WRITE), RenderTextureBarrier(s.texture.get(), RenderTextureLayout::COPY_SOURCE));
++            commandList->copyTextureRegion(
++                RenderTextureCopyLocation::PlacedFootprint(s.readBuffer.get(), recordFormat, width, height, 1, s.rowBytes / 4),
++                RenderTextureCopyLocation::Subresource(s.texture.get()));
++            commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(s.texture.get(), RenderTextureLayout::SHADER_READ));
++            s.pending = true;
++        }
++
++        void shotAfterWait() {
++            Shot &s = shot();
++            std::unique_lock<std::mutex> lock(s.mutex);
++            if (!s.pending) {
++                return;
++            }
++
++            s.pending = false;
++            if (s.requested && (s.done != nullptr) && (s.readBuffer != nullptr)) {
++                const RenderRange range(0, uint64_t(s.rowBytes) * s.height);
++                const uint8_t *mapped = reinterpret_cast<const uint8_t *>(s.readBuffer->map(0, &range));
++                if (mapped != nullptr) {
++                    s.done(s.user, mapped, s.width, s.height, s.rowBytes);
++                    const RenderRange nothingWritten(0, 0);
++                    s.readBuffer->unmap(0, &nothingWritten);
++                    s.requested = false;
++                    s.done = nullptr;
++                    s.user = nullptr;
++                }
++            }
++
++            if (!s.requested) {
++                s.release();  // the GPU's done with them (this present was waited for); a few MB not kept for the next shot
++            }
++        }
++    }
++
+     std::atomic<bool> blitzRecordOn{false};
+ 
+     bool blitzRecordActive() {
+@@ -267,6 +427,8 @@ namespace RT64 {
+     void blitzRecordFrame(RenderDevice *device, const char *api, RenderCommandList *commandList, const VIRenderer::RenderParams &p,
+         uint32_t origin, uint64_t workloadId)
+     {
++        shotFrame(device, commandList, p);
++
+         Recorder &r = recorder();
+         std::unique_lock<std::mutex> lock(r.mutex);
+         if (r.pending) {
+@@ -563,6 +725,8 @@ namespace RT64 {
+     }
+ 
+     void blitzRecordAfterWait(RenderWorker *worker) {
++        shotAfterWait();
++
+         Recorder &r = recorder();
+         std::unique_lock<std::mutex> lock(r.mutex);
+         if (!r.pending) {
+@@ -680,6 +844,16 @@ extern "C" {
+         // Our textures go on the present thread's next frame (blitzRecordFrame), where the GPU's known to be done with them.
+     }
+ 
++    void blitz_rt64_shot_request(uint32_t max_edge, BlitzShotDone done, void *user) {
++        RT64::Shot &s = RT64::shot();
++        std::scoped_lock lock(s.mutex);
++        s.requested = (done != nullptr);
++        s.maxEdge = max_edge;
++        s.done = done;
++        s.user = user;
++        // Our textures go after the present thread's next wait (shotAfterWait), where the GPU's known to be done with them.
++    }
++
+     void blitz_rt64_record_stats(uint64_t *frames, uint64_t *skipped, uint64_t *hook_us, uint64_t *hook_max_us) {
+         RT64::Recorder &r = RT64::recorder();
+         *frames = r.frames.load(std::memory_order_relaxed);

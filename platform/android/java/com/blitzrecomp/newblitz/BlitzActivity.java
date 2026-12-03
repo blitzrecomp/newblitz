@@ -139,6 +139,16 @@ public class BlitzActivity extends SDLActivity {
             if (duo) Os.setenv("BLITZ_DUO", "1", true);
             int panels = touchPanels();
             if (BlitzLauncher.lean(this) || (panels < 2 && !stacked() && !duo)) Os.setenv("BLITZ_ONE_TOUCH", String.valueOf(panels), true);
+            // 1.0.9: a second screen on this device at all, opened or not (Settings → DS → Screens: One opens none): the DS tab,
+            // the first-run "Use both screens?" and the recommended settings (config.cpp) go by it. "<id> <w>x<h>".
+            for (Display d : BlitzLauncher.allDisplays(this)) {
+                if (d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+                android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+                d.getRealMetrics(m);
+                Os.setenv("BLITZ_SECOND_DISPLAY", d.getDisplayId() + " " + m.widthPixels + "x" + m.heightPixels, true);
+                break;
+            }
+            Os.setenv("BLITZ_DEVICE_MODEL", Build.MODEL != null ? Build.MODEL : "", true);
         } catch (Exception e) {
             Log.e(TAG, "setup failed", e);
         }
@@ -728,6 +738,8 @@ public class BlitzActivity extends SDLActivity {
     static native void nativeDsSurface(android.view.Surface surface, int width, int height);
     static native void nativeDsTap(float x, float y);
     static native void nativeDsFirstIsUpper(boolean upper);
+    static native void nativeDsTouch(int action, int id, float x, float y);
+    static native void nativeDsDisplays(int first, int second);
     static native void nativeDigitalTrigger(int side, boolean down);
     static native void nativeLog(String line);
     static native void nativeStatus(String message);
@@ -988,13 +1000,21 @@ public class BlitzActivity extends SDLActivity {
     }
 
     private Display findSecond() {
-        if (safeStart || !BlitzLauncher.twoScreens(this)) return null;
+        if (safeStart || !BlitzLauncher.twoScreens(this)) {
+            if (!BlitzLauncher.lean(this) && !safeStart && !oneScreenSaid) {
+                oneScreenSaid = true;
+                report("[ds] Settings → DS → Screens is One: no second screen opened");
+            }
+            return null;
+        }
         Display here = getWindowManager().getDefaultDisplay();
         for (Display d : BlitzLauncher.allDisplays(this)) {
             if (d.getDisplayId() != here.getDisplayId() && d.getState() != Display.STATE_OFF) return d;
         }
         return null;
     }
+
+    private boolean oneScreenSaid;
 
     /** The second screen's picture: a surface whose life the renderer follows, and taps. A Presentation or BlitzSecondScreen holds it. */
     static SurfaceView makeSecondView(Context context) {
@@ -1020,9 +1040,33 @@ public class BlitzActivity extends SDLActivity {
             }
         });
         view.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN && v.getWidth() > 0 && v.getHeight() > 0) {
-                nativeDsTap(e.getX() / v.getWidth(), e.getY() / v.getHeight());
-            }
+            if (v.getWidth() <= 0 || v.getHeight() <= 0) return true;
+            final float w = v.getWidth(), h = v.getHeight();
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) nativeDsTap(e.getX() / w, e.getY() / h);
+            // Every finger, held and moved too (1.0.9): Stylus's wheel can be here, on the bottom screen (ds_stylus.cpp).
+            try {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                    case MotionEvent.ACTION_POINTER_DOWN: {
+                        int i = e.getActionIndex();
+                        nativeDsTouch(0, e.getPointerId(i), e.getX(i) / w, e.getY(i) / h);
+                        break;
+                    }
+                    case MotionEvent.ACTION_MOVE:
+                        for (int i = 0; i < e.getPointerCount(); i++) nativeDsTouch(1, e.getPointerId(i), e.getX(i) / w, e.getY(i) / h);
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_POINTER_UP: {
+                        int i = e.getActionIndex();
+                        nativeDsTouch(2, e.getPointerId(i), e.getX(i) / w, e.getY(i) / h);
+                        break;
+                    }
+                    case MotionEvent.ACTION_CANCEL:
+                        for (int i = 0; i < e.getPointerCount(); i++) nativeDsTouch(2, e.getPointerId(i), e.getX(i) / w, e.getY(i) / h);
+                        break;
+                    default: break;
+                }
+            } catch (UnsatisfiedLinkError err) { /* the game's library isn't up yet */ }
             return true;
         });
         return view;
@@ -1134,8 +1178,9 @@ public class BlitzActivity extends SDLActivity {
         Display here = getWindowManager().getDefaultDisplay();
         boolean upper = BlitzLauncher.firstIsUpper(this, here, second);
         firstUpper = upper;
-        report("[ds] upper screen: display " + (upper ? here : second).getDisplayId() + " (model " + Build.MODEL + ")");
-        try { nativeDsFirstIsUpper(upper); }
+        report("[ds] upper screen: display " + (upper ? here : second).getDisplayId() + " (model " + Build.MODEL + ", by " + BlitzLauncher.upperReason + ")");
+        report("[ds] the game's window: display " + here.getDisplayId() + " (" + (upper ? "top" : "bottom") + "); the second window: display " + second.getDisplayId() + " (" + (upper ? "bottom" : "top") + ")");
+        try { nativeDsFirstIsUpper(upper); nativeDsDisplays(here.getDisplayId(), second.getDisplayId()); }
         catch (UnsatisfiedLinkError e) { report("[ds] which screen is on top: " + e); }
     }
 
@@ -1738,7 +1783,7 @@ public class BlitzActivity extends SDLActivity {
 
     private BlitzRecorderPill recorderPill;
 
-    /** From native code (recorder_ui_android.cpp, any thread): the recorder's shortcut held (☰ 3 s, hotkey + Select 3 s). The
+    /** From native code (recorder_ui_android.cpp, any thread): the recorder's shortcut held (☰ 3 s, hotkey + × 3 s). The
      *  pill comes up or goes, or a clip being recorded stops. False without a touch screen (a TV): the hold toggles a clip. */
     public static boolean recorderHold() {
         final BlitzActivity a = current;
@@ -1763,7 +1808,7 @@ public class BlitzActivity extends SDLActivity {
     static ViewGroup gameLayout() { return mLayout; }
     static View gameSurface() { return mSurface; }
 
-    /** From native code: the hotkey + Select (controllers.cpp, capture.cpp). */
+    /** From native code: the hotkey + × (controllers.cpp, capture.cpp). */
     public static void takeScreenshot() {
         final BlitzActivity a = current;
         if (a != null) a.runOnUiThread(a::saveScreenshot);
@@ -2267,6 +2312,19 @@ public class BlitzActivity extends SDLActivity {
         if (a == null) return;
         a.getSharedPreferences(BlitzLauncher.PREFS, Context.MODE_PRIVATE).edit().putBoolean(BlitzLauncher.POTATO, on).apply();
         report("[device] potato mode: " + on + ", from the next launch");
+    }
+
+    /**
+     * Settings → DS → Screens (1.0.9): One remembered for the next launch (BlitzLauncher.twoScreens), so no second screen is
+     * opened. now: the first-run question's One, which also closes the one that's open (as a lid closing does).
+     */
+    public static void setOneScreen(final boolean one, final boolean now) {
+        final BlitzActivity a = current;
+        if (a == null) return;
+        boolean was = a.getSharedPreferences(BlitzLauncher.PREFS, Context.MODE_PRIVATE).getBoolean(BlitzLauncher.ONE_SCREEN, false);
+        a.getSharedPreferences(BlitzLauncher.PREFS, Context.MODE_PRIVATE).edit().putBoolean(BlitzLauncher.ONE_SCREEN, one).apply();
+        if (was != one || now) report("[ds] screens: " + (one ? "One" : "Both") + (now ? ", now" : ", from the next launch"));
+        if (now) a.runOnUiThread(() -> { if (one) a.hideSecondScreen(); else a.showSecondScreen(); });
     }
 
     /** Settings → Swap Screens: remembered for BlitzLauncher, which flips which screen is the upper one at the next launch. */

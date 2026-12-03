@@ -1,0 +1,97 @@
+diff --git a/recompui/src/config/ui_config_page_options_menu.cpp b/recompui/src/config/ui_config_page_options_menu.cpp
+index c79c0bf..739ae99 100644
+--- a/recompui/src/config/ui_config_page_options_menu.cpp
++++ b/recompui/src/config/ui_config_page_options_menu.cpp
+@@ -199,6 +199,17 @@ size_t PlacedOptionRows::render(ContextId context, Element *parent, const std::s
+     return drawn;
+ }
+ 
++bool PlacedOptionRows::owner_of(const Element *e, recomp::config::Config *&config, std::string &option_id) const {
++    for (const Row &row : rows) {
++        if (static_cast<const Element *>(row.element) == e) {
++            config = row.config;
++            option_id = row.element->get_option_id();
++            return true;
++        }
++    }
++    return false;
++}
++
+ void PlacedOptionRows::poll() {
+     for (Row &row : rows) {
+         const bool hidden = row.config->is_config_option_hidden(row.index);
+@@ -433,10 +444,12 @@ void ConfigPageOptionsMenu::process_event(const Event &e) {
+         bool active = std::get<EventHover>(e.variant).active;
+         if (!active) {
+             set_description_text("");
++            followed = nullptr;  // the focused row's description again at the next update, if one is focused
+         }
+         break;
+     }
+     case EventType::Update: {
++        follow_focus();
+         if (apply_button != nullptr) {
+             bool apply_enabled = this->apply_button->is_enabled();
+             bool is_dirty = config->is_dirty();
+@@ -534,6 +547,33 @@ void ConfigPageOptionsMenu::render_config_options() {
+     }
+ }
+ 
++void ConfigPageOptionsMenu::follow_focus() {
++    if (!description_container) {
++        return;
++    }
++    Element *focused = recompui::get_current_context().get_focused_element();
++    if (focused == followed) {
++        return;
++    }
++    followed = focused;
++    for (Element *e = focused; e != nullptr; e = e->get_parent()) {
++        for (ConfigOptionElement *row : config_option_elements) {
++            if (static_cast<Element *>(row) == e) {
++                on_option_hover(row->get_option_id());
++                return;
++            }
++        }
++        recomp::config::Config *cfg = nullptr;
++        std::string id;
++        if (placed.owner_of(e, cfg, id)) {
++            description_option_id = id;
++            description_config = cfg;
++            set_description_text(cfg->get_option(id).description);
++            return;
++        }
++    }
++}
++
+ void ConfigPageOptionsMenu::on_option_hover(const std::string &option_id) {
+     if (description_container) {
+         description_option_id = option_id;
+diff --git a/recompui/src/config/ui_config_page_options_menu.h b/recompui/src/config/ui_config_page_options_menu.h
+index 0fd5f91..9757044 100644
+--- a/recompui/src/config/ui_config_page_options_menu.h
++++ b/recompui/src/config/ui_config_page_options_menu.h
+@@ -30,6 +30,10 @@ namespace recompui {
+         void render_config_options();
+         void render_confirmation_footer();
+         void on_option_hover(const std::string &option_id);
++        // Each update: the description follows the focused row, whether or not its focus event came (a Retroid Pocket Duo's
++        // controller never changed it, 2026-12-03), and comes back after a hover-out blanked it.
++        void follow_focus();
++        Element *followed = nullptr;
+         void on_set_option_value(const std::string &option_id, recomp::config::ConfigValueVariant value);
+         ConfigOptionElement* get_element_from_option_id(const std::string &option_id);
+         void perform_option_render_updates();
+diff --git a/recompui/src/config/ui_config_placed_rows.h b/recompui/src/config/ui_config_placed_rows.h
+index f782411..89facb1 100644
+--- a/recompui/src/config/ui_config_placed_rows.h
++++ b/recompui/src/config/ui_config_placed_rows.h
+@@ -32,6 +32,8 @@ namespace recompui {
+         size_t render(ContextId context, Element *parent, const std::string &tab_id, bool first, hover_t on_hover);
+         // Each update: a row whose value, hidden or disabled state changed is redrawn.
+         void poll();
++        // The placed row e is (or is inside the row's own element, walked by the caller): its config and option id.
++        bool owner_of(const Element *e, recomp::config::Config *&config, std::string &option_id) const;
+     private:
+         struct Row {
+             ConfigOptionElement *element;

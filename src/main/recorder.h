@@ -1,7 +1,7 @@
 #pragma once
 // The in-game recorder (docs/RECORDER.md), public as Creator Mode in 1.0.8: creators' clips. The game's own frames (30 a second, not the
 // display's interpolated ones) without the UI over them, and the game's own audio, encoded on the hardware encoder.
-// Started and stopped with the live command RECORD, BLITZ_RECORD=1 at launch, Ctrl+Option+F12 on a Mac, L3 + R3 held 1 s
+// Started and stopped with the live command RECORD, BLITZ_RECORD=1 at launch, Ctrl+Option+F12 on a Mac, the hotkey + × held 3 s
 // on a controller, or ☰ held 1.5 s on a phone's touch controls (docs/RECORDER.md; on no menu).
 #include <cstddef>
 #include <cstdint>
@@ -36,7 +36,7 @@ namespace blitz::recorder {
     void stop(const char* why);  // returns at once; the file's finished on a thread of its own
     void discard(const char* why);  // stop, and once finished delete the clip (and its -cam.mov); not into Photos
     void stop_clip(const char* why, bool throw_away);
-    // The recording shortcut held (☰ 3 s, hotkey + Select 3 s): on a touch screen (iOS) it opens or closes the pill, or
+    // The recording shortcut held (☰ 3 s, hotkey + × 3 s): on a touch screen (iOS) it opens or closes the pill, or
     // stops and saves a clip being recorded; elsewhere it starts or stops a clip (toggle). who: for the log.
     void hold(const char* who);
     void toggle();

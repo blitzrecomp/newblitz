@@ -6,6 +6,9 @@
 // an actions page: Play, Save to Photos / Gallery, Share and Delete, each only where the platform has it. Every step
 // prints a [media] line.
 //
+// The Screenshots row (capture.cpp takes them) says how many there are and where, and opens their folder: a computer's file
+// browser, a phone's Files app at New Blitz's folder, a toast saying where on the PS5. Only a count: no thumbnails.
+//
 // The screens are first run's (firstrun_screen.cpp): a controller's D-pad and A, a tap or a click, and Back or B to go
 // back out.
 #include <algorithm>
@@ -21,8 +24,10 @@
 
 #include "blitz_config.h"
 #include "blitz_media.h"
+#include "blitz_host.h"
 #include "blitz_platform.h"
 #include "firstrun_screen.h"
+#include "os_shell.h"
 #include "recompui/config.h"
 #include "recompui/recompui.h"
 #include "recorder.h"
@@ -36,6 +41,8 @@
 #    include <spawn.h>
 extern char** environ;
 #endif
+
+extern "C" const char* blitz_hotkey_name(void);  // controllers.cpp: "Select", "R3" or "L3"
 
 namespace blitz {
     void show_launcher();                                    // main.cpp
@@ -130,6 +137,25 @@ namespace {
         }
         std::sort(out.begin(), out.end(), [](const Clip& a, const Clip& b) { return a.when != b.when ? a.when > b.when : a.file > b.file; });
         return out;
+    }
+
+    // The PNGs in the screenshots folder (a Mac's also has Shift+F12's .mov clips: not counted).
+    size_t count_screenshots() {
+        size_t n = 0;
+        std::error_code ec;
+        for (fs::directory_iterator it(blitz::screenshots_folder(), ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->path().extension() == ".png") n++;
+        }
+        return n;
+    }
+
+    // How to take one, for the row.
+    const char* shot_how() {
+#if defined(BLITZ_IOS) || defined(__ANDROID__) || defined(BLITZ_PLATFORM_PS5)
+        return "Take one with hotkey + \xC3\x97 on a controller.";
+#else
+        return "Take one with F12, or hotkey + \xC3\x97 on a controller.";
+#endif
     }
 
     // "Nov 29, 2:30 PM"
@@ -230,26 +256,37 @@ namespace {
     }
 
     // How to start Creator Mode (Beta: the team, 2026-11-29) here, for the Clips row.
-    const char* creator_how() {
+    std::string creator_how() {
+        const std::string hk = blitz_hotkey_name();  // Select unless Settings → Hotkey says R3 or L3 (controllers.cpp)
 #if defined(BLITZ_IOS) || defined(__ANDROID__)
-        return "To open it, hold the menu button (touch controls) or R3 + Select (a controller) for 3 s.";
+        return "To open it, hold the menu button (touch controls) or " + hk + " + \xC3\x97 (a controller) for 3 s.";
 #elif defined(_WIN32)
-        return "Hold R3 + Select for 3 s, or press Ctrl+Alt+F12, to start or stop a clip.";
+        return "Hold " + hk + " + \xC3\x97 for 3 s, or press Ctrl+Alt+F12, to start or stop a clip.";
 #else
-        return "Hold R3 + Select for 3 s, or press Ctrl+Option+F12, to start or stop a clip.";
+        return "Hold " + hk + " + \xC3\x97 for 3 s, or press Ctrl+Option+F12, to start or stop a clip.";
 #endif
     }
 
-    // The tab shows where Creator Mode is offered, or while there's a clip; its row says how many.
+    // The tab shows where Creator Mode is offered, or while there's a clip or a screenshot; its rows say how many.
     int creator_rows = -1;  // the recording rows as last set: -1 not yet, 0 hidden, 1 shown
+    int clips_row = -1;     // the Clips row as last set: -1 not yet, 0 hidden, 1 shown
     void refresh_tab() {
         const std::vector<Clip> clips = find_clips();
         clips_known = clips.size();
+        const size_t shots = count_screenshots();
         const bool creator = blitz::recorder::available();
-        // Potato Mode: no Media tab at all, clips or not (Creator Mode is off there: recorder::available).
-        const bool show = getenv("BLITZ_LEAN") == nullptr && (creator || !clips.empty() || rec_trip);  // rec_trip: the pill's trip, the first clip still being written
+        // Potato Mode: the tab only for screenshots (Creator Mode is off there: recorder::available).
+        const bool lean = getenv("BLITZ_LEAN") != nullptr;
+        const bool show = shots > 0 || (!lean && (creator || !clips.empty() || rec_trip));  // rec_trip: the pill's trip, the first clip still being written
         try {
             recomp::config::Config& c = recompui::config::get_config(tab_id);
+            c.update_option_description("screenshots", std::to_string(shots) + (shots == 1 ? " screenshot" : " screenshots") + ", in " +
+                                                            blitz::screenshots_where() + ". " + shot_how());
+            const bool clips_shown = !lean && (creator || !clips.empty());
+            if ((clips_shown ? 1 : 0) != clips_row) {
+                clips_row = clips_shown ? 1 : 0;
+                c.update_option_hidden("clips", !clips_shown);
+            }
             c.update_option_description("clips", std::to_string(clips.size()) + (clips.size() == 1 ? " clip" : " clips") +
                                                      " from Creator Mode, newest first. Play, save, share or delete them." +
                                                      (creator ? std::string("<br /><br />Creator Mode (Beta) records clips of your game; so far it's been tested on "
@@ -261,6 +298,7 @@ namespace {
             if ((creator ? 1 : 0) != creator_rows) {
                 creator_rows = creator ? 1 : 0;
                 for (const char* id : {"clip_picture", "size", "format"}) c.update_option_hidden(id, !creator);
+                if (blitz::media_can_save()) c.update_option_hidden("auto_save", !creator);  // Clips to Photos / Gallery
                 if (creator) {
 #if defined(_WIN32)
                     recompui::config::set_option_section(tab_id, "auto_save", "CREATOR MODE (BETA)", [] {
@@ -280,7 +318,7 @@ namespace {
         if (show != tab_shown) {
             tab_shown = show;
             recompui::config::set_tab_visible(tab_id, show);
-            fprintf(stderr, "[media] tab %s (%zu clips)\n", show ? "shown" : "hidden", clips.size());
+            fprintf(stderr, "[media] tab %s (%zu clips, %zu screenshots)\n", show ? "shown" : "hidden", clips.size(), shots);
         }
     }
 
@@ -354,6 +392,22 @@ namespace blitz {
     void media_open() { request = true; }
 
     void media_changed() { rescan = true; }
+
+    // The Screenshots row's button (Settings' own callback, the UI thread).
+    void media_open_screenshots() {
+        const fs::path dir = screenshots_folder();
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        fprintf(stderr, "[media] screenshots folder: %s\n", dir.string().c_str());
+#if defined(BLITZ_IOS) || defined(__ANDROID__)
+        open_app_folder_in_files([](bool opened) {
+            if (!opened) post_status("Screenshots are in " + screenshots_where());
+        });
+#else
+        if (platform::file_browser) open_in_file_browser(dir);
+        else post_status("Screenshots are in " + dir.string());
+#endif
+    }
 
     bool media_can_save() {
 #if defined(BLITZ_IOS) || defined(__ANDROID__)

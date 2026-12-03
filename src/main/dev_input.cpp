@@ -15,6 +15,7 @@
 // "DUMP" writes an RDRAM dump (see BLITZ_DUMP_RDRAM_AT), "PAD -2" / "PAD +2" unplugs / plugs in
 // virtual controller 2 (BLITZ_VIRTUAL_PADS), "RESTART" does what Settings → Restart does, and "HANG [seconds]" stops the
 // game's thread at its next controller read, for good or for that long (the freeze rescue's tests, savestate.cpp).
+// "SHOT" takes a screenshot as F12 does (capture.cpp).
 // "RECORD start|stop|status|pause|resume|mute|unmute|camoff|camon|discard|hold|settings|back" runs the hidden in-game recorder (recorder.cpp, docs/RECORDER.md).
 // On a PS5 the live file is /data/blitzrecomp/live.txt, if it's there when the title starts (lines appended over FTP).
 #include <atomic>
@@ -139,6 +140,8 @@ namespace {
             {"UP", 0x0800}, {"DOWN", 0x0400}, {"LEFT", 0x0200}, {"RIGHT", 0x0100},
             {"L", 0x0020}, {"R", 0x0010},
             {"R3", 0x0080}, {"R1", 0x0040},  // unused N64 bits: virtual pads only (right stick click, right shoulder)
+            // Impossible pairs of C buttons (right stick left+right, up+down): a virtual pad's Select and Guide (controllers.cpp).
+            {"SELECT", 0x0003}, {"GUIDE", 0x000C},
             {"CUP", 0x0008}, {"CDOWN", 0x0004}, {"CLEFT", 0x0002}, {"CRIGHT", 0x0001},
         };
         for (auto& [n, m] : table) {
@@ -262,6 +265,10 @@ namespace {
         ss >> word;
         if (word == "ROSTERROOM") {  // as Settings → Season → Roster Room
             blitz::roster_room_open();
+            return true;
+        }
+        if (word == "SHOT") {  // as F12 or hotkey + ×: a screenshot of the game's picture (capture.cpp; BLITZ_SHOTS_DIR=<dir> for tests)
+            blitz::capture_screenshot();
             return true;
         }
         if (word == "DUMP") {
@@ -519,7 +526,7 @@ namespace {
             else if (what == "mute" || what == "unmute") blitz::recorder::set_mic_muted(what == "mute");
             else if (what == "camoff" || what == "camon") blitz::recorder::set_camera_hidden(what == "camoff");
             else if (what == "discard" || what == "trash") blitz::recorder::discard("RECORD discard");  // the pill's trash
-            else if (what == "hold") blitz::recorder::hold("RECORD hold");  // as ☰ or hotkey + Select held 3 s
+            else if (what == "hold") blitz::recorder::hold("RECORD hold");  // as ☰ or hotkey + × held 3 s
             else if (what == "settings") blitz::media_recorder_settings();
             else if (what == "back") blitz::media_recorder_back();
             else if (what == "status") fprintf(stderr, "[record] %s\n", blitz::recorder::status().c_str());
@@ -718,7 +725,7 @@ namespace blitz {
             if (ev.port == 0 && now >= ev.start && now < ev.end) {
                 // R3 with others is a save state combo (controllers.cpp): like a controller's, it reaches the game
                 // as nothing.
-                if (!(ev.buttons & 0x0080)) *buttons |= ev.buttons;
+                if (!(ev.buttons & 0x0080) && (ev.buttons & 0x0003) != 0x0003 && (ev.buttons & 0x000C) != 0x000C) *buttons |= ev.buttons;
                 if (ev.stick) {
                     *x = ev.stick->first;
                     *y = ev.stick->second;

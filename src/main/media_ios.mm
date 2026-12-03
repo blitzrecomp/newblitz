@@ -57,6 +57,22 @@ namespace blitz {
         }];
     }
 
+    // A screenshot (capture.cpp) into Photos, as a clip goes: add-only, asked the first time; the PNG stays in Files.
+    void ios_save_image_to_photos(const std::string& path, std::function<void(bool ok, const std::string& why)> done) {
+        NSURL* url = clip_url(path);
+        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus status) {
+            if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
+                if (done) done(false, "Photos isn't allowed (Settings, New Blitz)");
+                return;
+            }
+            [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+                [PHAssetChangeRequest creationRequestForAssetFromImageAtFileURL:url];
+            } completionHandler:^(BOOL success, NSError* e) {
+                if (done) done(success, success ? "" : (e ? e.localizedDescription.UTF8String : "?"));
+            }];
+        }];
+    }
+
     void ios_play_clip(const std::string& path) {
         NSURL* url = clip_url(path);
         dispatch_async(dispatch_get_main_queue(), ^{

@@ -55,15 +55,15 @@ extern "C" int blitz_touch_port(void);  // savestate.cpp: the player BLITZ DS's 
 namespace blitz { std::atomic<bool> digital_trigger[2]{}; }
 namespace blitz::ui { void touch_only_refresh(); }  // ui_kit.cpp
 namespace blitz { extern std::atomic<bool> hotkey_held; }
-// ui_state.cpp: Select with the hotkey is a screenshot, so it mustn't open the menu too.
-extern "C" int blitz_hotkey_held(void) { return blitz::hotkey_held.load() ? 1 : 0; }
+// ui_state.cpp, replay_screen.cpp: while the hotkey is down its presses are the combos', not the menu's. Defined below, where the pads are.
+extern "C" int blitz_own_screen_up(void);  // firstrun_screen.cpp
 
 namespace blitz {
     void phone_pads_update();  // phone_pads.cpp
     void ds_input_read(uint16_t* buttons);  // ds_view.cpp
     void stylus_read(uint16_t* buttons);    // ds_stylus.cpp
-    void ds_screens_next();                 // config.cpp: the hotkey + Start, on two screens
-    void screen_shape_next();               // config.cpp: the hotkey + D-pad down, Screen Shape's next choice
+    void ds_screens_next();                 // config.cpp: the hotkey + R2, on two screens
+    void screen_shape_next();               // config.cpp: the hotkey + L2 (or D-pad down), Screen Shape's next choice
     void replay_open();                     // replay_screen.cpp
     bool replay_is_open();
     void capture_screenshot();              // capture.cpp
@@ -73,6 +73,8 @@ namespace blitz {
     bool player1_rumble();  // config.cpp: Settings → General → Player 1 Rumble
     int fullscreen_button();  // config.cpp: Settings → General → Fullscreen Button
     bool savestate_buttons();  // config.cpp: Settings → General → Save State Buttons
+    int hotkey_button();       // config.cpp: Settings → General → Hotkey: 0 Select, 1 R3, 2 L3
+    void post_status(const std::string& msg);  // notices.cpp: a toast
     void game_port_plugged(int port);  // controller_pak.cpp: tells the game a port it found empty has a controller now
     int button_icons();        // config.cpp: Settings → General → Button Icons
     // dev_input.cpp: scripted presses for a port (port > 0, for virtual controllers).
@@ -487,7 +489,7 @@ namespace {
         if (e->type != SDL_CONTROLLERBUTTONDOWN && e->type != SDL_CONTROLLERBUTTONUP) return 0;
         if (e->cbutton.button >= SDL_CONTROLLER_BUTTON_MAX || e->cbutton.button >= 32) return 0;
         const uint32_t bit = 1u << e->cbutton.button;
-        const uint32_t sticks = (1u << SDL_CONTROLLER_BUTTON_LEFTSTICK) | (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+        const uint32_t sticks = (1u << SDL_CONTROLLER_BUTTON_LEFTSTICK) | (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK) | (1u << SDL_CONTROLLER_BUTTON_BACK);  // the hotkeys: R3, L3, Select
         std::lock_guard lock{latch_mutex};
         Latch& l = latches[e->cbutton.which];
         if (e->type == SDL_CONTROLLERBUTTONUP) { l.held &= ~bit; return 0; }
@@ -539,14 +541,26 @@ namespace {
         return std::clamp(v, 0.0f, 1.0f);
     }
 
-    // The hotkey button on this pad: R3. L3 too only on a one-stick handheld (an RG DS, BLITZ_ONE_STICK from BlitzActivity) or
-    // a pad without a right stick: on a two-stick pad, the left stick clicks in by accident while running and pressing
-    // another button (team, 2026-11-15).
+    // The hotkey (Settings → General → Hotkey, 1.0.9: Select by default, or R3, or L3): 0 Select, 1 R3, 2 L3. Read from the config on
+    // the main thread (controllers_update); the game's input thread only looks at this.
+    std::atomic<int> hotkey_mode{0};
+
+    // The hotkey button on this pad. Select (BACK): nothing else. R3: also L3 on a one-stick handheld (an RG DS,
+    // BLITZ_ONE_STICK from BlitzActivity) or a pad without a right stick: on a two-stick pad, the left stick clicks in by accident
+    // while running and pressing another button (team, 2026-11-15). L3: just L3.
     bool hotkey_down(SDL_GameController* c) {
+        const int mode = hotkey_mode.load();
+        if (mode == 0) return SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_BACK) != 0;
+        if (mode == 2) return SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0;
         if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_RIGHTSTICK)) return true;
         static const bool one_stick_device = getenv("BLITZ_ONE_STICK") != nullptr;
         const bool one_stick = one_stick_device || !SDL_GameControllerHasAxis(c, SDL_CONTROLLER_AXIS_RIGHTX);
         return one_stick && SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+    }
+
+    // A trigger as a button: pulled on an analogue pad, or a handheld's plain L2 / R2 keys (BlitzActivity).
+    bool trigger_down(SDL_GameController* c, SDL_GameControllerAxis a) {
+        return SDL_GameControllerGetAxis(c, a) > 24000 || blitz::digital_trigger[a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT ? 1 : 0].load();
     }
 
     // The N64 state of one controller under the Controls tab's controller bindings.
@@ -554,14 +568,17 @@ namespace {
         using recompinput::GameInput;
         int profile = recompinput::profiles::get_sp_controller_profile_index();
         // The hotkey held (hotkey_down): with one of its buttons down too, the press is the combo's, not the game's,
-        // so Redo in a menu doesn't also move the cursor. A stick clicked in alone (pushed hard on a handheld) keeps them.
+        // so Redo in a menu doesn't also move the cursor. With Select as the hotkey the game gets nothing at all meanwhile (it
+        // has no use for Select); a stick clicked in alone (pushed hard on a handheld) keeps the game's buttons.
         bool combo = false;
         static const bool shoulders_turbo = getenv("BLITZ_SHOULDERS_ARE_TRIGGERS") != nullptr;
         reading_kept = take_kept(c);
         if (hotkey_down(c)) {
-            // Turbo held (an RG DS's L1/R1) while a stick is pushed hard isn't a combo: the save/load buttons there are L2/R2.
+            if (hotkey_mode.load() == 0) combo = true;
+            // Turbo held (an RG DS's L1/R1) while a stick is pushed hard isn't a combo: a combo needs a press made after it (below).
             if (!shoulders_turbo && (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) || SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_LEFTSHOULDER))) combo = true;
-            for (SDL_GameControllerButton b : {SDL_CONTROLLER_BUTTON_X,
+            if (!shoulders_turbo && (trigger_down(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) || trigger_down(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT))) combo = true;
+            for (SDL_GameControllerButton b : {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_X,
                                                SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
                                                SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK}) {
                 if (SDL_GameControllerGetButton(c, b)) combo = true;
@@ -572,6 +589,10 @@ namespace {
                 *buttons |= n64_button_values[i];
             }
         }
+        // L1 is a second turbo (1.0.9, the team): the game's turbo is its Z, on the left trigger by default. A shoulder that comes as
+        // a button (SDL's, or a handheld's plain key kept for 150 ms: take_kept) adds Z whatever the bindings say; an RG DS's
+        // L1 already is Z (axis()). Not while the hotkey is held: there it's Load, and the game gets nothing (combo above).
+        if (!combo && (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) || (reading_kept & (1u << SDL_CONTROLLER_BUTTON_LEFTSHOULDER)))) *buttons |= 0x2000;
         // At play select R1 opens Instant Replay (below), so it isn't also C-down there.
         if (blitz_play_mode() == 1 && (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) || (reading_kept & (1u << SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)))) *buttons &= (uint16_t)~0x0004;
         float sx = binding_value(c, profile, GameInput::X_AXIS_POS) - binding_value(c, profile, GameInput::X_AXIS_NEG);
@@ -638,11 +659,31 @@ namespace {
             SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, (b & 0x0010) ? 32767 : 0);
             SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_LEFTX, (Sint16)std::clamp(x * 32767.0f, -32768.0f, 32767.0f));
             SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_LEFTY, (Sint16)std::clamp(-y * 32767.0f, -32768.0f, 32767.0f));
-            int cx = (b & 0x0001) ? 1 : (b & 0x0002) ? -1 : 0, cy = (b & 0x0004) ? 1 : (b & 0x0008) ? -1 : 0;
+            // Select and Guide are impossible pairs of C buttons (dev_input.cpp SELECT, GUIDE).
+            const bool sel = (b & 0x0003) == 0x0003, gd = (b & 0x000C) == 0x000C;
+            SDL_JoystickSetVirtualButton(j, SDL_CONTROLLER_BUTTON_BACK, sel ? 1 : 0);
+            SDL_JoystickSetVirtualButton(j, SDL_CONTROLLER_BUTTON_GUIDE, gd ? 1 : 0);
+            int cx = sel ? 0 : (b & 0x0001) ? 1 : (b & 0x0002) ? -1 : 0, cy = gd ? 0 : (b & 0x0004) ? 1 : (b & 0x0008) ? -1 : 0;
             SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_RIGHTX, (Sint16)(cx * 32767));
             SDL_JoystickSetVirtualAxis(j, SDL_CONTROLLER_AXIS_RIGHTY, (Sint16)(cy * 32767));
         }
     }
+}
+
+// RecompFrontend's ui_state.cpp and replay_screen.cpp: a controller press while this says yes is a hotkey combo's, not the menu's.
+// Live from the pads' own state (not the tick's last look), so Select itself, whose press the menu would otherwise take the
+// moment it comes, is already the hotkey when its event arrives. Select's tap is let through on its release (controllers_update).
+extern "C" int blitz_hotkey_held(void) {
+    std::lock_guard lock{pads_mutex};
+    for (const Pad& p : pads) {
+        if (hotkey_down(p.controller)) return 1;
+    }
+    return 0;
+}
+
+// The hotkey's name for the words that tell the player (Settings, hints, toasts).
+extern "C" const char* blitz_hotkey_name(void) {
+    switch (hotkey_mode.load()) { case 1: return "R3"; case 2: return "L3"; default: return "Select"; }
 }
 
 namespace blitz {
@@ -694,6 +735,7 @@ namespace blitz {
     // Main thread, from update_gfx (about every millisecond); the device scan runs every 100 ms.
     void controllers_update() {
         ui_late_init();
+        hotkey_mode = std::clamp(hotkey_button(), 0, 2);
         blitz::ui::touch_only_refresh();  // ui_kit.cpp: what touch_only reads in the draw, which mustn't ask SDL
         std::vector<std::pair<bool, int>> todo;
         std::string menu;
@@ -792,76 +834,122 @@ namespace blitz {
             if (down && !was_down) recompui::config::graphics::toggle_fullscreen();
             was_down = down;
         }
-        // The hotkey: R3 held (L3 too on a one-stick handheld: hotkey_down), on any controller (team, 2026-11-02 and 11-15), the
-        // way handhelds' RetroArch hotkeys go. With it:
+        // The hotkey (Settings → General → Hotkey; Select unless it was changed to R3 or L3, and R3 also stands in L3 on a one-stick
+        // handheld: hotkey_down), on any controller, the way handhelds' RetroArch hotkeys go (team, 2026-11-02, 11-15, 12-02). With it:
         //   R1 saves a state, L1 loads it (Settings → General → Save State Buttons);
         //   □ / ○ (or D-pad left / right) step the slot back / on, △ (or D-pad up) is Redo Play;
-        //   D-pad down steps Screen Shape (4:3, 16:9, Full Screen: config.cpp);
-        //   Start steps through the DS screens, on two screens; Select tapped takes a screenshot (on its release), and Select
-        //   held 3 s starts or stops a clip (the hidden recorder, recorder.cpp: the team, 2026-11-29, replacing L3 + R3 held,
-        //   which was also the computer's Fullscreen Button and, with R3 the hotkey, took the game's buttons meanwhile).
-        // The others on the press. L3 + R3 alone is still the fullscreen button. While it's held the game gets no buttons (read_controller)
-        // and Select doesn't open the menu (ui_state.cpp, blitz_hotkey_held).
+        //   R2 steps through the DS screens, on two screens (a toast says so elsewhere); L2 (or D-pad down) steps Screen Shape
+        //   (4:3, 16:9, Full Screen: config.cpp);
+        //   × tapped takes a screenshot (on its release), and × held 3 s starts or stops a clip (the hidden recorder,
+        //   recorder.cpp: the team, 2026-11-29 on Select, 12-02 on ×).
+        // Select as the hotkey: Select + Start opens or closes Settings, and Select tapped alone does too: its press is held back
+        // and given to the menu on its release, if nothing else was pressed meanwhile. The Guide button (PS, Xbox, Home) does as
+        // well, unless that is the Fullscreen Button. Select is always the menu button when it isn't the hotkey.
+        // The others on the press. L3 + R3 alone is still the fullscreen button. While the hotkey is held the game gets no buttons
+        // (read_controller) and the menu no events (ui_state.cpp, blitz_hotkey_held).
         {
             // A combo goes off on its button's press while the hotkey was already held (the tick before): turbo held and then
             // a stick clicked in while running sets nothing off (team: L3 + L1, turbo on an RG DS, loaded a state by accident).
-            // Save and load are R1 and L1, or on a pad whose shoulders are its turbo (BLITZ_SHOULDERS_ARE_TRIGGERS: an RG DS)
-            // R2 and L2.
+            // L1 and R1 are the SDL shoulder buttons (an RG DS's too: BLITZ_SHOULDERS_ARE_TRIGGERS only moves the game's turbo and R
+            // onto them); L2 and R2 are the analogue triggers or, on a handheld, plain keys (digital_trigger).
             static bool hotkey_before = false;
-            static uint32_t down_before = 0;
-            static const bool shoulders_turbo = getenv("BLITZ_SHOULDERS_ARE_TRIGGERS") != nullptr;
-            enum : uint32_t { k_save = 1, k_load = 2, k_next = 4, k_prev = 8, k_redo = 16, k_screens = 32, k_shot = 64, k_shape = 128 };
-            uint32_t down = 0;
+            static uint32_t down_before = 0, raw_last = 0;
+            static uint32_t others_before = 0, others_last = 0;  // the buttons that would be a combo's, as of the tick before (all pads, hotkey or not)
+            static bool tap_ok = false;             // nothing pressed since the hotkey went down: its release is a tap
+            static SDL_JoystickID hotkey_pad = -1;  // which pad's hotkey it is, for the tap's event
+            enum : uint32_t { k_save = 1, k_load = 2, k_next = 4, k_prev = 8, k_redo = 16, k_screens = 32, k_shot = 64, k_shape = 128, k_menu = 256 };
+            const int mode = hotkey_mode.load();
+            uint32_t down = 0, raw = 0, others = 0;  // raw: the combo buttons on any pad, hotkey or not
             bool any_hotkey = false;
-            const bool ds = blitz_ds_active();
+            bool guide = false;
             {
                 std::lock_guard lock{pads_mutex};
                 for (const Pad& p : pads) {
                     auto pressed = [&](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(p.controller, b) != 0; };
-                    auto trigger = [&](SDL_GameControllerAxis a, int side) {
-                        return SDL_GameControllerGetAxis(p.controller, a) > 24000 || digital_trigger[side].load();
-                    };
+                    if (pressed(SDL_CONTROLLER_BUTTON_GUIDE)) guide = true;
+                    // Everything a press of which spoils a Select tap (any button but Select itself).
+                    for (int b : {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
+                                  SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT,
+                                  SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+                                  SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}) {
+                        if (pressed((SDL_GameControllerButton)b)) others |= 1u << b;
+                    }
+                    if (trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT)) others |= 1u << 30;
+                    if (trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) others |= 1u << 31;
+                    const bool l2 = trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT), r2 = trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+                    const bool states = savestate_buttons();
+                    uint32_t bits = 0;  // what this pad's buttons would do with the hotkey held
+                    if (states && pressed(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) bits |= k_save;
+                    if (states && pressed(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) bits |= k_load;
+                    if (states && (pressed(SDL_CONTROLLER_BUTTON_B) || pressed(SDL_CONTROLLER_BUTTON_DPAD_RIGHT))) bits |= k_next;
+                    if (states && (pressed(SDL_CONTROLLER_BUTTON_X) || pressed(SDL_CONTROLLER_BUTTON_DPAD_LEFT))) bits |= k_prev;
+                    if (pressed(SDL_CONTROLLER_BUTTON_Y) || pressed(SDL_CONTROLLER_BUTTON_DPAD_UP)) bits |= k_redo;
+                    if (r2) bits |= k_screens;
+                    if (pressed(SDL_CONTROLLER_BUTTON_A)) bits |= k_shot;
+                    if (l2 || pressed(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) bits |= k_shape;
+                    if (mode == 0 && pressed(SDL_CONTROLLER_BUTTON_START)) bits |= k_menu;
+                    raw |= bits;
                     if (!hotkey_down(p.controller)) continue;
                     any_hotkey = true;
-                    const bool states = savestate_buttons();
-                    if (states && (shoulders_turbo ? trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 1) : pressed(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER))) down |= k_save;
-                    if (states && (shoulders_turbo ? trigger(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 0) : pressed(SDL_CONTROLLER_BUTTON_LEFTSHOULDER))) down |= k_load;
-                    if (states && (pressed(SDL_CONTROLLER_BUTTON_B) || pressed(SDL_CONTROLLER_BUTTON_DPAD_RIGHT))) down |= k_next;
-                    if (states && (pressed(SDL_CONTROLLER_BUTTON_X) || pressed(SDL_CONTROLLER_BUTTON_DPAD_LEFT))) down |= k_prev;
-                    if (pressed(SDL_CONTROLLER_BUTTON_Y) || pressed(SDL_CONTROLLER_BUTTON_DPAD_UP)) down |= k_redo;  // not down any more (team)
-                    if (ds && pressed(SDL_CONTROLLER_BUTTON_START)) down |= k_screens;
-                    if (pressed(SDL_CONTROLLER_BUTTON_BACK)) down |= k_shot;
-                    if (pressed(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) down |= k_shape;
+                    hotkey_pad = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(p.controller));
+                    down |= bits;
                 }
             }
-            const uint32_t fresh = (any_hotkey && hotkey_before) ? (down & ~down_before) : 0;
+            // A combo is a button pressed after the hotkey: not down the tick before it, or, as the hotkey went down, the tick before that.
+            const uint32_t fresh = any_hotkey ? (down & ~(hotkey_before ? down_before : raw_last)) : 0;
+            // The tap: Select let go with nothing pressed since it went down (what was already held then doesn't count).
+            if (any_hotkey && !hotkey_before) { tap_ok = !(others & ~others_last); others_before = others; }  // what was held the tick before it went down doesn't count; a button pressed in this very tick does
+            else if (any_hotkey && (others & ~others_before)) tap_ok = false;
+            if (any_hotkey) others_before = others;
+            others_last = others;
+            if (!any_hotkey && hotkey_before && mode == 0 && tap_ok && hotkey_pad != -1) {
+                // The menu takes Select's press now it's up (blitz_hotkey_held says no): as a press and release of its own.
+                // Settings, Back in the app's own screens and the launcher all take it as they would a Select pressed then.
+                SDL_Event e{};
+                e.type = SDL_CONTROLLERBUTTONDOWN;
+                e.cbutton.which = hotkey_pad;
+                e.cbutton.button = SDL_CONTROLLER_BUTTON_BACK;
+                e.cbutton.state = SDL_PRESSED;
+                SDL_PushEvent(&e);
+                e.type = SDL_CONTROLLERBUTTONUP;
+                e.cbutton.state = SDL_RELEASED;
+                SDL_PushEvent(&e);
+                fprintf(stderr, "[pads] Select tapped: menu\n");
+            }
             hotkey_before = any_hotkey;
             down_before = any_hotkey ? down : 0;
-            // Select with the hotkey: a screenshot when it's let go (or the hotkey is) inside 3 s, the recorder at 3 s (once
-            // per hold, and then no screenshot).
+            raw_last = raw;
+            // × with the hotkey: a screenshot when it's let go (or the hotkey is) inside 3 s, the recorder at 3 s (once per
+            // hold, and then no screenshot).
             uint32_t shot_now = 0;
             {
-                static uint32_t select_since = 0;  // 0: no Select press with the hotkey going on
-                static bool select_fired = false;
+                static uint32_t shot_since = 0;  // 0: no × press with the hotkey going on
+                static bool shot_fired = false;
                 const uint32_t t = SDL_GetTicks();
                 if (fresh & k_shot) {
-                    select_since = t ? t : 1;
-                    select_fired = false;
+                    shot_since = t ? t : 1;
+                    shot_fired = false;
                 }
-                else if (select_since != 0) {
-                    if (!(down & k_shot)) {  // Select or the hotkey let go
-                        if (!select_fired) shot_now = k_shot;
-                        select_since = 0;
+                else if (shot_since != 0) {
+                    if (!(down & k_shot)) {  // × or the hotkey let go
+                        if (!shot_fired) shot_now = k_shot;
+                        shot_since = 0;
                     }
-                    else if (!select_fired && t - select_since >= 3000) {
-                        select_fired = true;
+                    else if (!shot_fired && t - shot_since >= 3000) {
+                        shot_fired = true;
                         if (ultramodern::is_game_started()) {
-                            blitz::recorder::hold("hotkey + Select");  // iOS: the pill; elsewhere starts or stops a clip
+                            blitz::recorder::hold("hotkey + X");  // iOS: the pill; elsewhere starts or stops a clip
                         }
                     }
                 }
             }
-            int now_op = 0;  // 1 save, 2 load, 3 next slot, 4 previous slot, 5 redo play, 6 next DS screen, 7 screenshot, 8 screen shape
+            // The Guide button: Settings, on its press (not where it's the Fullscreen Button).
+            {
+                static bool guide_was = false;
+                if (guide && !guide_was && fullscreen_button() != 2 && ultramodern::is_game_started()) blitz::toggle_menu();
+                guide_was = guide;
+            }
+            int now_op = 0;  // 1 save, 2 load, 3 next slot, 4 previous slot, 5 redo play, 6 next DS screen, 7 screenshot, 8 screen shape, 9 menu
             if (fresh & k_save) now_op = 1;
             else if (fresh & k_load) now_op = 2;
             else if (fresh & k_next) now_op = 3;
@@ -870,6 +958,7 @@ namespace blitz {
             else if (fresh & k_screens) now_op = 6;
             else if (shot_now & k_shot) now_op = 7;
             else if (fresh & k_shape) now_op = 8;
+            else if (fresh & k_menu) now_op = 9;
             hotkey_held = any_hotkey;
             // Settings up, L2 + R2 held 3 s on any controller: the Development rows shown or hidden (config.cpp).
             {
@@ -912,9 +1001,10 @@ namespace blitz {
             if (now_op != 0 && !(now_op <= 5 && replay_is_open())) {  // no states or Redo under a replay
                 if (now_op <= 2) blitz_savestate_request(now_op);
                 else if (now_op == 5) blitz_redo_request();
-                else if (now_op == 6) blitz::ds_screens_next();
+                else if (now_op == 6) { if (blitz_ds_active()) blitz::ds_screens_next(); else blitz::post_status("Two screens only"); }
                 else if (now_op == 7) blitz::capture_screenshot();
                 else if (now_op == 8) blitz::screen_shape_next();
+                else if (now_op == 9) blitz::toggle_menu();
                 else blitz_savestate_slot_step(now_op == 3 ? 1 : -1);
             }
         }

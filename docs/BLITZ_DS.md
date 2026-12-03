@@ -4,6 +4,58 @@ The game on two screens, built 2026-10-31 on branch `blitz-ds`. One Android buil
 screen at startup and uses it. It has run on an RG DS Plus and, as a stacked test, a Retroid Pocket 5; no device has shown it
 meets the bar yet. See "Tested so far".
 
+## 1.0.9: the two-screen rework (Retroid Pocket Duo, 2026-12-02)
+
+The Duo's game window is the top screen (display 0, 1920x1080) and its second window the bottom (display 2, 1280x960, 4:3):
+the reverse of an RG DS. The team's run of 1.0.8 there (build/android_logs/rpduo-20261202-2109) found the game swapping screens as
+modes cycled, Stylus's wheel on top, and Companion's clip always empty ("clip 0 frames" in RT64 mode 2).
+
+- **One rule** (`src/game/ds_layout.h`, checked by `tests/ds_layout_test.cpp`, `make test-screens`), called by tall_view.cpp
+  every frame: the game on the top screen unless **Game Screen** is Bottom; play select on the bottom (Both, Companion,
+  Stylus); Both's tall picture over both in a play; Companion's drive board on the screen the game isn't on; **Stylus's touch
+  part always on the bottom and the game always on top**, like a DS or 3DS; Controller's game on top. Each change is one line:
+  `[ds] mode=Companion moment=game game=top (display 0, first window) other=bottom (display 2, second window): drive board rt64=2 panel_first=0 stylus_second=0`.
+- **Stylus on a Duo:** the wheel and its tiles can't be on the first window (that's the top screen there), so they're drawn as
+  the second window's panel (`ds_view.cpp panel_stylus`, from `ds_stylus.cpp stylus_view`: the same layout, as RML), and that
+  window's fingers come down, move and lift through `BlitzActivity.nativeDsTouch` to `stylus_second_touch`. A Mac test: the
+  mouse on the second window, with Swap Screens on (the first window then plays the top screen).
+- **Stylus's fan art** (the flame half wheel behind the receiver icons) was never drawn: its pixels went float to a signed
+  char, which is undefined over 127, and came out empty on a Mac in either window. Through uint8_t now, as the touch controls'
+  art always was.
+- **Companion's clip** (rt64 0056): kept from the first window's pass when the picture's there (mode 2), and drawn on the first
+  window when the drive board is (`blitz_ds_clip_first`: Companion's play select on a Duo). Play select itself isn't recorded
+  (`blitz_ds_clip_hold`).
+- **Settings → DS, LAYOUT first:** Screens (Both / One), Mode, Game Screen (Top / Bottom), Game Shape (the same setting as
+  Graphics → Screen Shape), Swap Screens, Reset Screens, Save & Restart; then CAMERA (Field Ahead, Camera Zoom Out) and Custom
+  Layout. The DS tab shows on any device with a second screen (`BLITZ_SECOND_DISPLAY`, set by BlitzActivity), even on One.
+- **Screens: One** opens no second screen at all: BlitzActivity.findSecond returns none (`[ds] Settings → DS → Screens is One:
+  no second screen opened`), so no Presentation, surface or swap chain. It takes effect from the next launch.
+- **Save & Restart** saves the game to quit.state (as Save & Quit does), marks it (`quit.restart`), and starts the whole app
+  again; the next start picks the game up by itself, with no "Pick up your last game?" (`[savestate] Save & Restart: picking up`).
+- **"Use Both Screens?"** once per install on a device with a second screen, once the game is up (not in Potato Mode, which has
+  Two Screens (Potato)). One closes the second screen at once and saves One.
+- **Screen Shape: Auto (match this screen)**, the default: a 4:3 screen 4:3, 16:9-ish 16:9, a wider phone Full Screen. With
+  two screens it's the screen the game's on (the top unless Game Screen is Bottom), and never 16:9: Full Screen, which on a
+  16:9 top screen is 16:9 (RT64's 16:9 skips the two-screen layout). A 16:9 picked stays saved for one screen. From 1.0.8, a
+  4:3 or 16:9 the player picked stays; the old default (Full Screen) becomes Auto. `[gfx] screen shape Auto: Full Screen (the
+  top screen, 1920x1080)`.
+- **Recommended settings**, fresh install only, on a Retroid Pocket Duo (by model) or a Snapdragon with 6 GB or more and a second
+  screen: `gfx_limits.txt` starts as `2 0 0 2` (two screens up to 3x, 2x antialiasing) instead of 2x without; it still steps
+  down if play drops under 26 fps.
+- **Hotkey + R2** (controllers.cpp) calls `blitz::ds_screens_next()` (config.cpp): the next mode, with a toast that says where
+  the game goes ("Companion: game on top, drive below").
+- **Logs for a device night:** `[ds] device: <model>, second display <id> <w>x<h>, <MB>, screens Both`; each display (id, size,
+  dpi, rotation, flags); `[ds] upper screen: display 0 (model ..., by <why>)`; `[ds] the game's window: display 0 (top); the
+  second window: display 2 (bottom)`; the `[ds] mode=` lines; `[ds] stylus wheel on the second window`; `[ds] screens: One`;
+  `[ds] Save & Restart`; the clip's frames in the 5 s `[ds] second screen ... clip N frames` line.
+
+- **Checked on the Mac (2026-12-02, build/app_modern_ds, Swap Screens on so the first window plays the Duo's top screen,
+  960x540 over 640x480):** the question (Both), the DS and Graphics tabs, Both's tall play, Companion's game on top and the
+  board below in a play (`mode 2, clip 120 frames`), Companion's play select below with the board and the looping last play
+  on top, Stylus's wheel with its fan and tiles on the bottom window and the game on top, and Save & Restart with Screens One
+  (relaunched, `picking up ...`, back at the same play select). Not run: a finger on the bottom window's wheel (no touch on a
+  Mac), anything on Android.
+
 ## What it does
 
 | Moment | Lower screen (first window) | Upper screen (second window) |
@@ -47,7 +99,7 @@ meets the bar yet. See "Tested so far".
 - **Drive log:** every play of every drive also goes to `blitz.log` as `[drive]` lines. The score and the next snap are read
   live, so they're right at a game's first play select and after a save state. Time running backwards (a new game, a save
   state, Redo Play) starts the list over.
-- **Settings → DS:** Two Screens (on by default), DS Screens (Both, Companion, Stylus, Controller), Swap Screens (Android: from the next launch), the camera presets (Field Ahead, Camera Zoom Out) and Custom Layout. **Settings → General:** Send Logs (Android).
+- **Settings → DS:** LAYOUT (1.0.9, above): Screens, Mode (Both, Companion, Stylus, Controller), Game Screen, Game Shape, Swap Screens (Android: after Save & Restart), Reset Screens, Save & Restart; CAMERA: Field Ahead, Camera Zoom Out; Custom Layout. **Settings → General:** Send Logs (Android).
 
 ## How it's built
 

@@ -69,7 +69,8 @@ No controller for everyone? **Settings → Players → Phone Controllers → Tur
 - **Settings → Graphics → TV Mode** switches to full screen with a widescreen picture in one go.
 - **Settings → Graphics → Screen Shape** picks the picture's shape and changes it at once: **4:3 (Original)** as on the
   N64, **16:9** like a TV (a wider phone or window shows thin bars at the sides), or **Full Screen** (the field drawn as
-  wide as the screen). Hold the hotkey (**R3**) and press **D-pad down**, or press **F10**, to step through them.
+  wide as the screen), or **Auto** (the default): 4:3 on a screen or window that is nearly 4:3, Full Screen on anything wider. On a computer Auto
+  follows the window as you resize it, and a shape you picked yourself stays picked. Hold the hotkey (**Select**) and press **L2** (or **D-pad down**), or press **F10**, to step through them.
   **Widescreen HUD** (where the score sits in 16:9 or Full Screen) is hidden in 4:3, where it changes nothing.
 - **Without TV Mode,** **L3 + R3** (both sticks pressed in) toggles full screen from the controller, and **F11** does it from the keyboard.
 - **Pair everyone's controllers first,** then hand them out. Settings → Players shows who is who.
@@ -127,24 +128,27 @@ Rules → **Save Setup to File** saves the current codes as a file in the app fo
 
 ## Screenshots and clips
 
-- **F12** (or a controller's capture button: Xbox Share, Switch Capture, the DualSense mic button) saves a screenshot of the game window.
+- **F12** (or a controller's capture button: Xbox Share, Switch Capture, the DualSense mic button) saves a screenshot of the game's own picture (no menus or messages over it).
 - **Shift+F12** starts recording a clip, and pressing it again stops it.
 
 Both go to **Pictures → New Blitz**. The first time, macOS asks to allow screen recording for the app.
 
-On Android the **hotkey + Select** (R3 held, or L3 on a one-stick handheld) saves a screenshot of both screens, the upper one on top, in **Pictures →
-New Blitz**, where the gallery finds it; saved replays go there too. **Select** opens the menu, and so does a press of the
+On a controller the **hotkey + ×** (Select held, then ×) does the same. On an iPhone or iPad screenshots land in Photos and in Files (New Blitz → Screenshots); on Android in **Pictures →
+New Blitz**, where the gallery finds them (on two screens, just the game's); on a PS5 in the data folder's Screenshots. Saved replays go with them on Android. Settings → Media counts them and opens their folder. A tap of **Select** opens the menu (it opens as you let go, and only if nothing else was pressed meanwhile), and so does **Select + Start**, the **Home / PS button** of a controller, and a press of the
 device's own **Back** (an RG DS's side button, or the back gesture). Holding Back quits: after 2 seconds a note says to hold 3
 more, and at 5 the app closes, without asking to save. On GammaOS, though, the system takes a long Back itself: about half a
 second in, it closes the app and goes back to its menu, before the app hears of it.
 
 ## Save states (experimental)
 
-- **F5** (or on a controller, hold the hotkey, **R3** (the right stick pressed in; L3 too on one-stick handhelds), and press **R1**) saves the game exactly as it is, mid-play included (on an RG DS, whose L1/R1 are turbo, it's **R2**, and **L2** loads; only a press made after the stick is in counts, so holding turbo and then pushing a stick in hard does nothing). **F7** (or **hotkey + L1**) loads it back, in this session or after quitting and reopening the app. A small note at the bottom right of the screen says "Slot 1: state saved" or "Slot 1: state loaded" and fades after a moment.
+- **F5** (or on a controller, hold the hotkey, **Select**, and press **R1**) saves the game exactly as it is, mid-play included (only a press made after the hotkey is down counts, so holding turbo and then pressing it does nothing; the same on an RG DS, whose L1/R1 are shoulder keys). **F7** (or **hotkey + L1**) loads it back, in this session or after quitting and reopening the app. A small note at the bottom right of the screen says "Slot 1: state saved" or "Slot 1: state loaded" and fades after a moment.
 - **Quitting during a game** (Cmd+Q, the window's close button or Settings → Quit) asks once, **Quit Blitz?**, so a window closed by accident doesn't end a game. **Quit** saves the game as it is and closes the app (**Keep Playing** goes back to it). The next time the app opens, a note at the bottom right (at the top on a phone) says **Pick up your last game?** with the score: press **△** (Y on Xbox, X on Switch; the button the note shows), or click or tap the note, and you're straight back in. Leave it and it goes after about 12 seconds, or as soon as you press **□** or **Start** or pick something in the menus. It's offered once, on the first start after quitting: a game you don't pick up then isn't offered again (the file stays in `savestates` as `quit.declined.state`). This saved game is separate from the three slots and is used up when you resume it. If the game can't be saved at that moment, the app says so and offers **Quit Anyway** (the game is lost) or **Keep Playing**.
 - **The hotkey's other buttons:** **□ / ○** (or **D-pad left / right**) pick the slot, **△** (or **D-pad up**) is Redo Play,
-  **Select** takes a screenshot, **D-pad down** (or **F10**) steps the Screen Shape (4:3, 16:9, Full Screen), and on
-  two screens **Start** switches them. While it's held the game gets none of these.
+  **×** taps a screenshot (hold it 3 s for Creator Mode), **L2** (or **D-pad down**, or **F10**) steps the Screen Shape (Auto, 4:3, 16:9, Full Screen), and on
+  two screens **R2** steps their modes (anywhere else a note says it's for two screens). While it's held the game gets none of these.
+- **Changing the hotkey:** Settings → Controls → **Hotkey** is **Select** (the default), **R3** or **L3** (press that stick in). With R3 or L3 the same
+  combos apply, a tap of the stick opens nothing, and **Select** alone is still the menu button.
+- **L1 is a second turbo** (the game's turbo, Z, is on the left trigger): either one works. With the hotkey held, L1 means Load and the game sees no turbo.
 - There are three slots, and a fourth, **Auto**, which the app fills itself when it goes to the background in the middle of a
   game (a clamshell closed, another app opened on a phone). **F6** (**Shift+F6** goes back, or **hotkey + ○ / □**) picks one, and the note shows whether it's empty or when it was saved. Saving replaces what's in the current slot. Settings → Saves → Save State Buttons turns the controller buttons off.
 - A state only loads in the same version of the app that saved it. After an update, save a new one.
@@ -153,7 +157,7 @@ second in, it closes the app and goes back to its menu, before the app hears of 
 
 ## Redo Play (experimental)
 
-Botched a kickoff, or want a do-over at a party? Hold the hotkey, **R3** (the right stick pressed in; L3 too on one-stick handhelds), and press **△** or **D-pad up** (or **F8**) to run the last play again.
+Botched a kickoff, or want a do-over at a party? Hold the hotkey (**Select**) and press **△** or **D-pad up** (or **F8**) to run the last play again.
 
 - During a play, or while its result is on screen, it goes back to that play's play select.
 - At play select it goes back one play more, and each press goes back another, up to 8 plays. Potato Mode keeps the last play only, and the menus have no step-back there: their snapshots are too much for a 1 GB handheld.

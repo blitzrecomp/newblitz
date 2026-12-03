@@ -13,6 +13,7 @@
 #include <atomic>
 #include <mutex>
 extern "C" int blitz_ds_active(void);  // ds_view.cpp
+extern "C" const char* blitz_hotkey_name(void);  // controllers.cpp: "Select", "R3" or "L3"
 #include "game_moment.h"
 #include "../game/season_pak.h"
 
@@ -77,7 +78,7 @@ namespace {
         Moment moment;
         Corner corner;        // where the card sits: no one spot is free on every screen
         const char* title;
-        const char* body;     // {A} {B} {Z} {START} {CLEFT} {NR} {MENU} {BACK} {TABL} {TABR} {R3} {L1} {R1} {DUP} {DDOWN} {MOVE} {CREATOR}
+        const char* body;     // {A} {B} {Z} {START} {CLEFT} {NR} {MENU} {BACK} {TABL} {TABR} {HOTKEY} {L1} {R1} {DUP} {DDOWN} {MOVE} {CREATOR}
         int max_seconds;      // 0: as long as the moment lasts
         int nth = 1;          // the moment's nth occurrence (Redo Play: the third play select)
         Moment also = Moment::None;  // a second moment it may show in
@@ -99,7 +100,7 @@ namespace {
             {"defense", Moment::Defense, Corner::BottomRight, "On defense",
              "{A} switches to the player nearest the ball. {B} tackles, or dives with turbo. Hold {Z} for turbo.", 10},
             {"redo", Moment::PlaySelect, Corner::TopRight, "Do-overs",
-             "Hold {R3}: + {R1} saves the game right here, + {L1} loads it back, + {DUP} replays the last play, + {DDOWN} changes the screen's shape (4:3, 16:9, Full Screen). L3 works as R3 does.", 14, 3},
+             "Hold {HOTKEY}: + {R1} saves the game right here, + {L1} loads it back, + {DUP} replays the last play, + {DDOWN} changes the screen's shape (4:3, 16:9, Full Screen), + {SHOT} takes a screenshot. Settings, Hotkey changes the button.", 14, 3},
             {"settings_tour", Moment::Settings, Corner::BottomRight, "Finding your way",
              "{TABL} {TABR} change tabs. Rules turns on the Blitz codes. Players shows who's who and lets phones join.", 12},
             // Creator Mode (recorder.cpp; public as a beta in 1.0.8), once a few plays in. Not where it isn't offered
@@ -260,20 +261,26 @@ namespace {
         if (token == "BACK") return {kb ? key(SDL_SCANCODE_BACKSPACE) : bound(GI::BACK_MENU, "Back")};
         if (token == "TABL") return {kb ? key(SDL_SCANCODE_PAGEUP) : pad(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)};
         if (token == "TABR") return {kb ? key(SDL_SCANCODE_PAGEDOWN) : pad(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)};
-        if (token == "R3") return {kb ? Piece{"F5 / F7 / F8 / F10, or", false} : pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK)};
+        if (token == "HOTKEY") {  // Settings → General → Hotkey: Select, R3 or L3 (controllers.cpp)
+            if (kb) return {Piece{"F5 / F7 / F8 / F10, or", false}};
+            const std::string hk = blitz_hotkey_name();
+            return {pad(hk == "R3" ? SDL_CONTROLLER_BUTTON_RIGHTSTICK : hk == "L3" ? SDL_CONTROLLER_BUTTON_LEFTSTICK : SDL_CONTROLLER_BUTTON_BACK)};
+        }
+        if (token == "SHOT") return {kb ? Piece{"F12", false} : pad(SDL_CONTROLLER_BUTTON_A)};
         if (token == "L1") return {kb ? key(SDL_SCANCODE_F7) : pad(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)};  // loads
         if (token == "R1") return {kb ? key(SDL_SCANCODE_F5) : pad(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)};  // saves
         if (token == "DUP") return {kb ? key(SDL_SCANCODE_F8) : pad(SDL_CONTROLLER_BUTTON_DPAD_UP)};
-        if (token == "DDOWN") return {kb ? key(SDL_SCANCODE_F10) : pad(SDL_CONTROLLER_BUTTON_DPAD_DOWN)};  // Screen Shape
+        if (token == "DDOWN") return {kb ? key(SDL_SCANCODE_F10) : Piece{"L2", false}};  // Screen Shape
         if (token == "MOVE") return {Piece{kb ? "W A S D" : "the stick", false}};
-        if (token == "CREATOR") {  // Creator Mode's shortcut (controllers.cpp: the hotkey + Select held 3 s; capture.cpp's keys)
+        if (token == "CREATOR") {  // Creator Mode's shortcut (controllers.cpp: the hotkey + × held 3 s; capture.cpp's keys)
 #if defined(_WIN32)
             if (kb) return {Piece{"Press Ctrl+Alt+F12", false}};
 #else
             if (kb) return {Piece{"Press Ctrl+Option+F12", false}};
 #endif
-            return {Piece{"Hold", false}, pad(SDL_CONTROLLER_BUTTON_RIGHTSTICK), Piece{"+", false}, pad(SDL_CONTROLLER_BUTTON_BACK),
-                    Piece{"for 3 s", false}};
+            const std::string hk = blitz_hotkey_name();
+            return {Piece{"Hold", false}, pad(hk == "R3" ? SDL_CONTROLLER_BUTTON_RIGHTSTICK : hk == "L3" ? SDL_CONTROLLER_BUTTON_LEFTSTICK : SDL_CONTROLLER_BUTTON_BACK),
+                    Piece{"+", false}, pad(SDL_CONTROLLER_BUTTON_A), Piece{"for 3 s", false}};
         }
         return {Piece{token, false}};
     }
@@ -616,6 +623,7 @@ namespace blitz {
                 float k = ms(now - leave_at) / ms(fade);
                 if (k >= 1.0f) {
                     recompui::hide_context(context);
+                    ds_hint_shown = false;  // gone from the upper screen's board too (its last fade step can leave it above 0.05)
                     up = false;
                     showing = nullptr;
                 }

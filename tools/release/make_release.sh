@@ -136,6 +136,10 @@ stage_folder "$W" "$STAGE/windows/New Blitz" "New Blitz.exe"
 cp "$W"/*.dll "$STAGE/windows/New Blitz/"
 cp platform/recomplauncher/recomplauncher.json "$STAGE/windows/"
 (cd "$STAGE/windows" && zip -qry -X "$ROOT/$OUT/NewBlitz-v$V-Windows-x64.zip" "New Blitz" recomplauncher.json)
+# This build's .exe and PDB, kept here and never uploaded (the PDB holds this Mac's paths): a crash report's
+# "New Blitz.exe+<offset>" names a function only with them (llvm-symbolizer --obj=<exe> 0x140000000+<offset>), and the
+# next build overwrites build/win_modern's. 1.0.2's were lost that way (2026-12-02).
+mkdir -p "$OUT/windows-symbols" && cp -p "$W/New Blitz.exe" "$W/New Blitz.pdb" "$OUT/windows-symbols/"
 
 say "Linux"
 L=build/linux/app_modern

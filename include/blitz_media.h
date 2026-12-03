@@ -30,8 +30,18 @@ namespace blitz {
     // Settings is open (as the last UI tick saw it).
     bool media_settings_open();
 
+    // Screenshots (capture.cpp): where they're saved (~/Pictures/New Blitz on a computer, the app's Screenshots folder on a
+    // phone or the PS5; BLITZ_SHOTS_DIR wins), and that place as the player finds it ("Pictures/New Blitz").
+    std::filesystem::path screenshots_folder();
+    std::string screenshots_where();
+    // F12, a controller's capture button, hotkey + ×, the live SHOT: the game's picture as a PNG (any thread, returns at once).
+    void capture_screenshot();
+    // Settings → Media's Screenshots row: the folder opened (a computer's file browser, a phone's Files app).
+    void media_open_screenshots();
+
 #if defined(BLITZ_IOS)
     // media_ios.mm. done(ok, why) on any thread.
+    void ios_save_image_to_photos(const std::string& path, std::function<void(bool ok, const std::string& why)> done);
     void ios_save_clip_to_photos(const std::string& path, std::function<void(bool ok, const std::string& why)> done);
     void ios_play_clip(const std::string& path);   // an AVPlayerViewController over the game's view
     void ios_share_clip(const std::string& path);  // the share sheet

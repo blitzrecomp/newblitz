@@ -50,6 +50,8 @@
 #include "recompui/config.h"
 #include "ultramodern/ultramodern.hpp"
 #include <map>
+#include "ds_layout.h"
+#include "ds_stylus_view.h"
 
 extern "C" {
     extern volatile int blitz_ds_mode;
@@ -135,6 +137,31 @@ namespace {
 
 // The game's picture is on two screens right now.
 extern "C" int blitz_ds_active(void) { return have_second.load() ? 1 : 0; }
+
+// The second window's size in pixels (ds_stylus.cpp lays its wheel out for it). 0 with no second screen.
+extern "C" int blitz_ds_second_size(int* w, int* h) {
+    *w = second_w.load();
+    *h = second_h.load();
+    return have_second.load() && *w > 0 && *h > 0 ? 1 : 0;
+}
+
+extern "C" volatile int blitz_ds_game_bottom;  // tall_view.cpp: Settings → DS → Game Screen Bottom
+
+// The screen the game's on, with two screens (Screen Shape's Auto, config.cpp): the top one, or the bottom with Game Screen
+// Bottom (Stylus keeps it on top: ds_layout.h). 0 with one screen.
+extern "C" int blitz_ds_game_screen_size(int* w, int* h) {
+    if (!have_second.load()) return 0;
+    const bool top = blitz_ds_screen_mode == blitz::ds_layout::Stylus || blitz_ds_game_bottom == 0;
+    const bool first = top == swapped.load();  // swapped: the first window is the upper screen
+    *w = first ? first_w.load() : second_w.load();
+    *h = first ? first_h.load() : second_h.load();
+    return *w > 0 && *h > 0 ? 1 : 0;
+}
+
+namespace {
+    // Which display each window is on (Android's ids, from BlitzActivity: the [ds] mode lines say it); -1 unknown.
+    std::atomic<int> display_first{-1}, display_second{-1};
+}
 
 // The share of the picture's width a screen shows (1: all of it; under a wide screen, the narrower one shows its middle).
 extern "C" float blitz_ds_width_share(int first_window) { return first_window ? blitz_ds_first_width : blitz_ds_second_width; }
@@ -441,6 +468,8 @@ namespace blitz {
     bool replay_is_open();
     bool touch_controls_showing();               // touch_controls.cpp
     bool stylus_showing();                       // ds_stylus.cpp
+    bool stylus_on_second();                     // ds_stylus.cpp: the wheel's on the second window
+    void stylus_second_touch(int action, int64_t id, float x, float y);
     void post_status(const std::string& msg);    // notices.cpp: a toast
     void ds_touch_mark(float x, float y);        // ds_touch.cpp
     void ds_touch_result(int kind);
@@ -498,7 +527,8 @@ namespace blitz {
         if (!have_second.load() || recompui::is_context_capturing_input()) return;
         int mode = blitz_play_mode();
         // The tiles have the first window. In a live play a touch on the other is for the icons over the picture there.
-        if (stylus_showing() && (screen == 0 || mode != 2)) return;
+        // Since 1.0.9 the wheel can be on the second window (the bottom screen where the first is the top one, ds_layout.h).
+        if (stylus_showing() && (screen == (stylus_on_second() ? 1 : 0) || mode != 2)) return;
         bool lower = (screen == 0) != swapped.load();
         fprintf(stderr, "[ds] tap screen %d (%s) at %.3f,%.3f, moment %d\n", screen, lower ? "lower" : "upper", x, y, mode);
         // REPLAY, beside SETTINGS (panel_drive), or a tap on the last play itself: Instant Replay.
@@ -858,6 +888,47 @@ namespace {
                "<div style=\"position:absolute;left:" + std::to_string(left + 6) + "dp;top:" + std::to_string(top + 6) + "dp;width:" + std::to_string(width - 12) + "dp;height:" + std::to_string(height - 12) + "dp;opacity:0.5;decorator:image(" + ui_art("grid_tile") + " repeat);\"></div>";
     }
 
+    // Stylus's wheel and tiles on the second window, the bottom screen where the game's own window is the top one (1.0.9,
+    // ds_layout.h): the same layout ds_stylus.cpp draws on the first window (its units: 1080 high, `full` across), as RML.
+    std::string panel_stylus(int full) {
+        blitz::StylusView v;
+        if (!blitz::stylus_view(v)) return "";
+        auto i = [](float f) { return (int)std::lround(f); };
+        std::string o = std::string("<div style=\"") + ground + "\">" + grid();
+        o += text_at(0, 26, full, "center", 84, "#ffe14a", display, v.heading);
+        o += image_at("rule_flame", 40, 122, std::max(0, full - 80), 6);
+        if (v.fan && v.r > 0.0f) {
+            o += "<img src=\"?/blitz/stylus_fan" + std::to_string(v.lit + 1) + "\" style=\"position:absolute;left:" + std::to_string(i(v.cx - v.r)) +
+                 "dp;top:" + std::to_string(i(v.cy - v.r)) + "dp;width:" + std::to_string(i(2.0f * v.r)) + "dp;height:" + std::to_string(i(v.r)) + "dp;\"/>";
+            const float size = v.r * 0.36f, reach = v.r * 0.64f;
+            for (int k = 0; k < 3; k++) {
+                const float a = (-60.0f + 60.0f * (float)k) / 57.29578f;
+                const float x = v.cx + std::sin(a) * reach, y = v.cy - std::cos(a) * reach;
+                o += text_at(i(x - size), i(y - size * 0.6f), i(2.0f * size), "center", i(size), k == v.lit ? "#ffe14a" : "#ffffff",
+                             "font-family:promptfont;", v.glyphs[(size_t)k]);
+            }
+        }
+        for (const blitz::StylusTileView& t : v.tiles) {
+            // ui_kit.cpp's panel as ds_stylus.cpp has it: the frame (16 corners), the teal grid in it, chrome brackets outside.
+            const int x = i(t.x), y = i(t.y), w = i(t.w), h = i(t.h), c = 26;
+            o += frame_at(t.hot ? "panel_frame_hot" : "panel_frame", x, y, w, h, 16, 16);
+            o += "<div style=\"position:absolute;left:" + std::to_string(x + 6) + "dp;top:" + std::to_string(y + 6) + "dp;width:" + std::to_string(w - 12) +
+                 "dp;height:" + std::to_string(h - 12) + "dp;decorator:image(" + ui_art("grid_tile") + " repeat);\"></div>";
+            o += image_at("chrome_corner_tl", x - 5, y - 5, c, c) + image_at("chrome_corner_tr", x + w + 5 - c, y - 5, c, c) +
+                 image_at("chrome_corner_bl", x - 5, y + h + 5 - c, c, c) + image_at("chrome_corner_br", x + w + 5 - c, y + h + 5 - c, c, c);
+            if (!t.icon.empty()) {  // START's triangle (ds_stylus.cpp), drawn rather than a word
+                const int mark = i(t.h * 0.9f);
+                o += "<img src=\"" + t.icon + "\" style=\"position:absolute;left:" + std::to_string(x + (w - mark) / 2) + "dp;top:" +
+                     std::to_string(y + (h - mark) / 2) + "dp;width:" + std::to_string(mark) + "dp;height:" + std::to_string(mark) + "dp;\"/>";
+                continue;
+            }
+            const int size = i(t.size), block = size + (t.small.empty() ? 0 : 48), top = i(t.y + (t.h - (float)block) * 0.5f);
+            o += text_at(i(t.x), top, i(t.w), "center", size, t.hot ? "#ffe14a" : "#ffffff", display, t.word);
+            if (!t.small.empty()) o += text_at(i(t.x), top + size + 14, i(t.w), "center", 34, "#8feff5", "text-transform:lowercase;", t.small);
+        }
+        return o + "</div>";
+    }
+
     // The second screen's way into Settings, bottom right: a handheld may have no key for it (ds_tap).
     std::string panel_settings(int full) {
         return box_at(full - 236, 1010, 212, 56, "background-color:#0d1a3a;border-width:2dp;border-color:#8feff561;border-radius:4dp;") +
@@ -1095,7 +1166,7 @@ namespace blitz {
     bool two_screens_setting();  // config.cpp
     void ds_settings_found();    // config.cpp
     void ds_second_seen();       // config.cpp
-    void ds_screens_update();    // config.cpp
+    void ds_screens_update(SDL_Window* window);  // config.cpp
 
     namespace {
         std::mutex second_mutex;
@@ -1125,6 +1196,43 @@ namespace blitz {
         swapped = on;
         apply_shapes();
         fprintf(stderr, "[ds] upper screen is the %s window\n", on ? "first" : "second");
+    }
+
+    // BlitzActivity: the display each window is on (the first, the game's own; the second, the other screen).
+    void ds_set_display_ids(int first, int second) {
+        display_first = first;
+        display_second = second;
+        fprintf(stderr, "[ds] windows: the first on display %d, the second on display %d\n", first, second);
+    }
+
+    // tall_view.cpp, at each change of which window has what (ds_layout.h): one line that says it all.
+    //   [ds] mode=Companion moment=game game=top (display 0, first window) other=bottom (display 2, second window): drive board rt64=2
+    void ds_log_layout(const char* mode, const char* moment, const ds_layout::Out& out) {
+        const bool first_upper = swapped.load();
+        auto where = [&](bool first_window) {
+            const bool upper = first_window == first_upper;
+            const int id = first_window ? display_first.load() : display_second.load();
+            char b[96];
+            if (id >= 0) snprintf(b, sizeof(b), "%s (display %d, %s window)", upper ? "top" : "bottom", id, first_window ? "first" : "second");
+            else snprintf(b, sizeof(b), "%s (%s window)", upper ? "top" : "bottom", first_window ? "first" : "second");
+            return std::string(b);
+        };
+        if (out.rt64 == 1) {
+            fprintf(stderr, "[ds] mode=%s moment=%s game=both screens: %s and %s rt64=1\n", mode, moment, where(true).c_str(), where(false).c_str());
+            return;
+        }
+        const bool game_first = out.rt64 == 2;
+        const int screens = blitz_ds_screen_mode;
+        const char* other = "drive board";
+        if (game_first) {  // the second window's panel
+            if (screens == ds_layout::Stylus && out.stylus_second) other = "stylus wheel in a play, else the drive board";
+        }
+        else if (!out.panel_first) {  // the first window's own
+            other = screens == ds_layout::Stylus ? "stylus wheel" : screens == ds_layout::Controller ? "touch controller" : "BLITZ DS title";
+        }
+        fprintf(stderr, "[ds] mode=%s moment=%s game=%s other=%s: %s rt64=%d panel_first=%d stylus_second=%d\n", mode, moment,
+                where(game_first).c_str(), where(!game_first).c_str(), other, out.rt64, out.panel_first ? 1 : 0, out.stylus_second ? 1 : 0);
+        if (screens == ds_layout::Controller && game_first) fprintf(stderr, "[ds] Controller: the touch controller shares the game's window (top) here\n");
     }
 
     // Tapping the first window. On a Mac, the mouse on either.
@@ -1185,6 +1293,21 @@ namespace blitz {
                 pending_taps.push_back({0, e->tfinger.x, e->tfinger.y, false});
             }
 #else
+            // The wheel on the second window (ds_layout.h): the mouse there is its finger, held and moved too.
+            if (second_window != 0 && (e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP || e->type == SDL_MOUSEMOTION)) {
+                const bool motion = e->type == SDL_MOUSEMOTION;
+                const Uint32 id = motion ? e->motion.windowID : e->button.windowID;
+                const bool held_left = motion ? (e->motion.state & SDL_BUTTON_LMASK) != 0 : e->button.button == SDL_BUTTON_LEFT;
+                if (id == second_window && held_left && (motion ? e->motion.which : e->button.which) != SDL_TOUCH_MOUSEID) {
+                    SDL_Window* win = SDL_GetWindowFromID(id);
+                    int w = 0, h = 0;
+                    if (win != nullptr) SDL_GetWindowSize(win, &w, &h);
+                    if (w > 0 && h > 0) {
+                        const float x = (float)(motion ? e->motion.x : e->button.x) / w, y = (float)(motion ? e->motion.y : e->button.y) / h;
+                        stylus_second_touch(e->type == SDL_MOUSEBUTTONDOWN ? 0 : motion ? 1 : 2, 0, x, y);
+                    }
+                }
+            }
             if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT && e->button.which != SDL_TOUCH_MOUSEID) {
                 SDL_Window* win = SDL_GetWindowFromID(e->button.windowID);
                 if (win == nullptr) return 1;
@@ -1538,7 +1661,7 @@ namespace blitz {
             host_first_frame();
         }
 #endif
-        ds_screens_update();
+        ds_screens_update(window);
         // The picture's edges (rt64_vi_renderer.cpp, platform/rt64-patches/0032): on two screens, and Potato Mode's one, the game's
         // border columns and a short scissor showed as a line down each side (team, RG DS). 6 px of 1024: about a 1% zoom.
         {
@@ -1699,7 +1822,9 @@ namespace blitz {
         int full = second_h.load() > 0 ? 1080 * second_w.load() / second_h.load() : 1440;
         if (blitz_ds_panel_first && first_h.load() > 0) full = 1080 * first_w.load() / first_h.load();
         // A narrow or portrait screen has no room for the clip and the drive side by side, and RT64 only draws it on the second.
-        bool clip = picking && live.valid && blitz_ds_clip_enabled && blitz_ds_clip_frames > 0 && full >= 1200 && !blitz_ds_panel_first;
+        // Since 1.0.9 the board's clip is drawn on the first window too (rt64 0056, blitz_ds_clip_first): Companion's play select
+        // on a Duo, its first window the upper screen.
+        bool clip = picking && live.valid && blitz_ds_clip_enabled && blitz_ds_clip_frames > 0 && full >= 1200;
         blitz_ds_clip_show = clip ? 1 : 0;
         // Game + Companion and Stylus: the clip's a 4:3 one, kept while the picture's on one screen, in the corner. Both Screens:
         // the tall one, in the left third. A switch starts it over, so neither shape shows in the other's place.
@@ -1714,7 +1839,14 @@ namespace blitz {
         int stylus_w = 0, stylus_h = 0;
         const bool stylus_icons = blitz_ds_icons_on_second(&stylus_w, &stylus_h) != 0;
         blitz_ds_second_icons = stylus_icons ? 1 : 0;
-        if (stylus_icons && blitz_ds_panel_first) {  // Game + Companion: the board stays the panel, the icons on their own layer
+        if (stylus_on_second()) {  // Stylus's wheel on the bottom screen, the second window (ds_layout.h)
+            const std::string wheel = panel_stylus(full);
+            if (!wheel.empty()) {
+                recompui::ds_panel_set(wheel);
+                recompui::ds_panel_move(nullptr, 0);
+            }
+        }
+        else if (stylus_icons && blitz_ds_panel_first) {  // Game + Companion: the board stays the panel, the icons on their own layer
             if (live.valid) recompui::ds_panel_set(panel_drive(clip, full, live) + second_mark(full));
             else recompui::ds_panel_set(panel_title(full) + second_mark(full));
             recompui::ds_icons_set(panel_badges());

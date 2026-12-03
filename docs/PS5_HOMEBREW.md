@@ -26,7 +26,7 @@ official route (partner program, NDA SDK, dev kits) isn't available to this proj
   - the home screen's background and launch splash (`tools/ps5/make_title_art.py`, BC7 DDS via UnleashedRecomp-
     Prospero's `png_to_bc7_dds`).
 
-  Screenshots and clips are the console's own (the Create button).
+  Clips are the console's own (the Create button); hotkey + × saves the game's picture to /data/blitzrecomp/Screenshots.
 - **Review fixes (2026-10-21):** every exit goes through the system shell (`sceSystemServiceLoadExec("exit")`:
   the kernel's exit raises SIGSYS in a title), from main's return and wrapped exit/_Exit/quick_exit; the launch
   splash is hidden first thing; no audio device is no longer fatal; RT64 uses the app's SDL window instead of making a

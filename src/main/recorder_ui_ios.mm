@@ -1,7 +1,7 @@
 // The recorder's controls on an iPhone's screen (recorder_ui.h, docs/RECORDER.md "The bubble and the pill"). UIKit over
 // the game's view (SDL's), so never in the clip: RT64 draws the clip's picture before anything is put over it.
 //
-// - The pill: brought up by the recorder's shortcut held (☰ 3 s, hotkey + Select 3 s: recorder::hold), not recording yet.
+// - The pill: brought up by the recorder's shortcut held (☰ 3 s, hotkey + × 3 s: recorder::hold), not recording yet.
 //   Before a clip: ● Record, Mic and Camera (whether this clip uses them, over Settings → Media's rows for this clip
 //   only), the gear (Settings → Media) and ✕. While recording: ⏸ Pause / ▶ Resume, ■ Stop (saved), 🗑 Trash (asks first,
 //   then the clip's thrown away), Mic and Camera live (muted, off), the gear (the clip paused, Settings → Media; the pill

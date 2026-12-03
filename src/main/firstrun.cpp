@@ -20,8 +20,8 @@
 //   it; the PS5's address, the send and "Sent"; or the Export screen (export_screen.cpp) and "Your ROM is saved".
 // Phones never see A: B, C, Setup, D, Play. A phone set up from a computer (its builder_done) asks D only.
 // The hub model (team, 2026-11-15): the computer app pushes the game, the ROM and the setup to a device, so a phone,
-// handheld or PS5 never shows Blitz Builder, and a phone with no ROM shows "Set up New Blitz from your computer" for B,
-// with its own way round (Pick a File Instead; on an iPhone also Share from the Files app).
+// handheld or PS5 never shows Blitz Builder; an iPhone with no ROM shows "Set up New Blitz from your computer" for B,
+// with Pick a File Instead and Share from the Files app as the way round, and an Android device leads with Pick a File.
 // Every screen has Exit (back to the launcher; during the first run its Finish Setup row resumes) and, after the
 // first, Back (the screen before, with the earlier answers still chosen).
 //
@@ -772,25 +772,30 @@ namespace {
                     break;
                 }
                 if (!blitz::platform::desktop) {
-                    // A phone or handheld with no ROM (an APK or IPA installed by hand): the computer is the hub, so
-                    // that's the way it asks for; picking the file here is the way round.
-                    log("rom screen: set up from the computer, or pick a file");
+                    // A phone or handheld with no ROM (an APK or IPA installed by hand).
                     // BRANDING: app name, the setup tool's name
-                    s = base("Set up New Blitz from your computer",
-                             std::string("Open New Blitz on your Mac, Windows or Linux computer \xE2\x86\x92 Blitz Builder \xE2\x86\x92 Phone or "
-                                         "Handheld. ") +
 #if defined(BLITZ_IOS)
-                                 "It makes this app again with your ROM and setup inside: install that one, and New Blitz "
-                                 "starts ready to play.\n\n"
-                                 "No computer? Pick a File Instead: your NFL Blitz 2000 ROM, the USA cartridge, v1.1 or v1.0 (.z64, "
-                                 ".n64, .v64 or a .zip). Or in the Files app, share the ROM to New Blitz (Share \xE2\x86\x92 New Blitz)."
-#else
-                                 "It sends the game, your ROM and your setup here over USB, and New Blitz starts ready to play.\n\n"
-                                 "No computer? Pick a File Instead: your NFL Blitz 2000 ROM, the USA cartridge, v1.1 or v1.0 (.z64, "
-                                 ".n64, .v64 or a .zip)."
-#endif
-                    );
+                    // iPhone: the computer is the hub (an .ipa installed by hand has no ROM), so that's the way it asks
+                    // for; picking the file here is the way round.
+                    log("rom screen: set up from the computer, or pick a file");
+                    s = base("Set up New Blitz from your computer",
+                             "Open New Blitz on your Mac, Windows or Linux computer \xE2\x86\x92 Blitz Builder \xE2\x86\x92 Phone or "
+                             "Handheld. It makes this app again with your ROM and setup inside: install that one, and New Blitz "
+                             "starts ready to play.\n\n"
+                             "No computer? Pick a File Instead: your NFL Blitz 2000 ROM, the USA cartridge, v1.1 or v1.0 (.z64, "
+                             ".n64, .v64 or a .zip). Or in the Files app, share the ROM to New Blitz (Share \xE2\x86\x92 New Blitz).");
                     s.actions = {act("Pick a File Instead", "pick-a-file", [] { pick_rom(); })};
+#else
+                    // Android: the APK from the site is the main way in (team, 2026-12-02), so picking the ROM here leads;
+                    // Blitz Builder over USB is the other way.
+                    log("rom screen: pick a file, or set up from the computer");
+                    s = base("Add your NFL Blitz 2000 ROM",
+                             "Pick a File: your NFL Blitz 2000 ROM, the USA cartridge, v1.1 or v1.0 (.z64, .n64, .v64 or a "
+                             ".zip). New Blitz keeps its own copy. It never leaves this device.\n\n"
+                             "Or set it up from your computer: New Blitz on your Mac, Windows or Linux computer \xE2\x86\x92 Blitz "
+                             "Builder \xE2\x86\x92 Phone or Handheld sends the game, your ROM and your setup here over USB.");
+                    s.actions = {act("Pick a File", "pick-a-file", [] { pick_rom(); })};
+#endif
                     break;
                 }
                 s = base("Load your NFL Blitz 2000 ROM",

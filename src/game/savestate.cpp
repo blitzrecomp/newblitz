@@ -1460,6 +1460,15 @@ extern "C" void blitz_menu_step_input(int port, uint16_t* buttons) {
 }
 
 namespace blitz {
+    // Settings → DS → Save & Restart (config.cpp, 1.0.9): the game just saved to quit.state is picked up at the next start
+    // straight away, with no "Pick up your last game?" to answer: the player only restarted. A mark beside it says so.
+    std::filesystem::path resume_mark() { return std::filesystem::path(state_file(0)).replace_extension(".restart"); }
+    void savestate_resume_next_start() {
+        std::ofstream mark(resume_mark());
+        mark << "Save & Restart\n";
+        fprintf(stderr, "[savestate] the next start picks this game up by itself (Save & Restart)\n");
+    }
+
     // Settings → Main Menu's Save and Leave (firstrun.cpp): a save to the quit slot, as Save & Quit makes, then done(ok)
     // (on the game's thread). False when there's no game being played to save (the menus): nothing to keep.
     bool savestate_save_then(std::function<void(bool)> done) {
@@ -1684,7 +1693,10 @@ namespace blitz {
             guard_notice.clear();
         }
         std::error_code ec;
-        if (!std::filesystem::exists(state_file(0), ec)) return;
+        if (!std::filesystem::exists(state_file(0), ec)) {
+            std::filesystem::remove(blitz::resume_mark(), ec);  // a Save & Restart's mark with nothing to pick up
+            return;
+        }
         blitz::ui_step("savestate prompt: quit.state's header");
         if (!file_compatible(0)) {
             // Saved by another version of the app: Resume could only fail, so don't offer it; keep the file aside.
@@ -1702,6 +1714,26 @@ namespace blitz {
             std::getline(t, tag);  // "rescue <time>": kept by the freeze rescue, not by Save & Quit
         }
         const bool rescued = tag.rfind("rescue", 0) == 0;
+        // Save & Restart (savestate_resume_next_start): straight back into the game, as Resume would.
+        if (std::filesystem::exists(blitz::resume_mark(), ec)) {
+            // Only for the save it was made beside: a quit.state written after it (a later Save & Quit, when that restart
+            // never happened) asks as usual.
+            std::error_code tec;
+            const auto mark_time = std::filesystem::last_write_time(blitz::resume_mark(), tec);
+            const auto state_time = std::filesystem::last_write_time(state_file(0), tec);
+            const bool fresh = !tec && state_time <= mark_time + std::chrono::seconds(5);
+            std::filesystem::remove(blitz::resume_mark(), ec);
+            if (!fresh) fprintf(stderr, "[savestate] Save & Restart's mark is older than this save: asking as usual\n");
+            if (!rescued && fresh) {
+                fprintf(stderr, "[savestate] Save & Restart: picking up %s\n", what.c_str());
+                offer_taken = true;
+                guard_arm(Guard::resume);
+                ps5_crumb("resume: Save & Restart");
+                request = 2;  // slot 0
+                say_held("Picking up where you were: a few seconds...");
+                return;
+            }
+        }
         guard_arm(Guard::offer);
         ps5_crumb("resume: offering quit.state");
         fprintf(stderr, "[savestate] offering the game saved on quitting: %s\n", what.c_str());
@@ -1807,7 +1839,7 @@ extern "C" void blitz_savestate_mark_cancel(const char* name) {
     }
 }
 
-// The next or previous slot (F6, or R3 + D-pad); a toast says what it holds.
+// The next or previous slot (F6, or hotkey + D-pad); a toast says what it holds.
 extern "C" void blitz_savestate_slot_step(int delta) {
     int slot = ((current_slot.load() - 1 + delta) % slot_count + slot_count) % slot_count + 1;
     current_slot = slot;

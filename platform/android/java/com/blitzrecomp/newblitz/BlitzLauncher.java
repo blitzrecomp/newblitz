@@ -23,6 +23,8 @@ import java.util.List;
  */
 public class BlitzLauncher extends Activity {
     static final String PREFS = "blitz_ds", SWAP = "swap_screens", POTATO = "potato_mode", POTATO_TWO = "potato_two_screens_on", NO_FRAME = "starts_without_a_frame";
+    /** Settings → DS → Screens: One (1.0.9). No second screen is opened at all: showSecondScreen never gets one (findSecond). */
+    static final String ONE_SCREEN = "one_screen";
 
     /** About 1 GB of RAM (an RG DS Plus), or Settings → Potato Mode: original quality limits, no extras, straight in. */
     static boolean lean(Context context) {
@@ -85,11 +87,15 @@ public class BlitzLauncher extends Activity {
         Boolean defaultIsUpper = DEFAULT_IS_UPPER.get(Build.MODEL);
         long firstPixels = pixels(first), otherPixels = pixels(other);
         boolean upper;
-        if (defaultIsUpper != null) upper = defaultIsUpper.booleanValue() == firstIsDefault;
-        else if (firstPixels != otherPixels && BlitzActivity.touchPanels() >= 2) upper = firstPixels > otherPixels;
-        else upper = !firstIsDefault;
-        return upper != context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SWAP, false);
+        if (defaultIsUpper != null) { upper = defaultIsUpper.booleanValue() == firstIsDefault; upperReason = "the model table"; }
+        else if (firstPixels != otherPixels && BlitzActivity.touchPanels() >= 2) { upper = firstPixels > otherPixels; upperReason = "the bigger screen (" + firstPixels + " against " + otherPixels + " pixels, two touch panels)"; }
+        else { upper = !firstIsDefault; upperReason = "display 0 is the lower (a tie, or one touch panel)"; }
+        boolean swap = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SWAP, false);
+        if (swap) upperReason += ", then Swap Screens";
+        return upper != swap;
     }
+    /** Why firstIsUpper answered as it did, for the log. */
+    static String upperReason = "";
 
     /**
      * With two screens, display 0, wherever the launcher itself lives (GammaOS's is on the top screen of an RG DS, and a game
@@ -104,7 +110,7 @@ public class BlitzLauncher extends Activity {
 
     /** Potato Mode on two screens uses both unless Settings → Two Screens (Potato) is off (on by default since 2026-11-15). */
     static boolean twoScreens(Context context) {
-        if (!lean(context)) return true;
+        if (!lean(context)) return !context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(ONE_SCREEN, false);
         Boolean recipe = BlitzRecipe.two();  // this run's, ahead of the setting and not saved over it
         return recipe != null ? recipe : context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(POTATO_TWO, true);
     }

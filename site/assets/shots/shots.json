@@ -1,165 +1,171 @@
 [
-  {
-    "slot": "widescreen",
-    "file": "gameplay_widescreen.jpg",
-    "caption": "Widescreen, mid-play",
-    "what": "A play in progress across a widescreen field, the New Blitz 2027 mark at midfield"
-  },
-  {
-    "file": "kickoff_stadium.jpg",
-    "caption": "Kickoff, widescreen",
-    "what": "The kickoff with the whole stadium in view"
-  },
-  {
-    "file": "downfield.jpg",
-    "caption": "Brought down in the open field",
-    "what": "A ball carrier tackled downfield, widescreen"
-  },
-  {
-    "slot": "builder-first-run",
-    "file": "builder_first_run.jpg",
-    "caption": "Blitz Builder: add the 2026 season, or play the 1999 game",
-    "what": "The Blitz Builder prompt asking whether to add the 2026 season"
-  },
-  {
-    "slot": "players-settings",
-    "file": "settings_players.jpg",
-    "caption": "Settings \u2192 Players: phones join by QR code",
-    "what": "The Players settings with four player slots and the phone controller QR code"
-  },
-  {
-    "slot": "addons",
-    "file": "addons.jpg",
-    "caption": "Add-Ons: the 2026 Season, installed",
-    "what": "The Add-Ons tab listing the installed 2026 Season"
-  },
-  {
-    "slot": [
-      "realism-rules",
-      "house-rules"
-    ],
-    "file": "settings_rules.jpg",
-    "caption": "Settings \u2192 Rules: Quick Setup, Receiver Buttons and the Blitz codes",
-    "what": "The Rules settings with Quick Setup, Receiver Buttons and house rules"
-  },
-  {
-    "slot": [
-      "phone-controller",
-      "multiplayer"
-    ],
-    "file": "phone_controller.jpg",
-    "caption": "Your phone is the controller",
-    "what": "The phone controller page held sideways: a move pad, OK, Back, Z and Start"
-  },
-  {
-    "slot": "hints",
-    "file": "hint_card.jpg",
-    "caption": "First-run tips",
-    "what": "A tip card at Controller Select explaining how to pick a side"
-  },
-  {
-    "file": "doors.jpg",
-    "caption": "The New Blitz 2027 doors",
-    "what": "The steel transition doors embossed with the New Blitz 2027 mark"
-  },
-  {
-    "file": "credits.jpg",
-    "caption": "The credits page",
-    "what": "The New Blitz 2027 credits page"
-  },
-  {
-    "file": "title.jpg",
-    "caption": "The title screen",
-    "what": "The New Blitz 2027 logo on the title screen"
-  },
-  {
-    "slot": "receiver-buttons",
-    "file": "receiver_buttons.jpg",
-    "caption": "Receiver Buttons: \u25b3, R1 and \u25cb over the three receivers before the snap",
-    "what": "Pre-snap, with a button icon floating over each of the three receivers"
-  },
-  {
-    "slot": "tournament-bracket",
-    "file": "tournament-bracket.png",
-    "caption": "A four-player tournament bracket",
-    "what": "The tournament bracket with four entrants and the advancing result"
-  },
-  {
-    "slot": "redo-play",
-    "file": "redo-play.png",
-    "caption": "Redo Play: back to play select",
-    "what": "Play select with the Redo confirmation at second and eleven"
-  },
-  {
-    "slot": "instant-replay",
-    "file": "instant-replay.png",
-    "caption": "Instant Replay: review the last play",
-    "what": "The replay view with the timeline scrubber, playback and half-speed controls"
-  },
-  {
-    "slot": "season-2026",
-    "file": "season-2026.png",
-    "caption": "The 2026 Season: today\u2019s teams at team select",
-    "what": "Choose Opponent with the current team wheel"
-  },
-  {
-    "slot": "pick-your-crew",
-    "file": "pick-your-crew.png",
-    "caption": "Pick Your Crew: choose your starters",
-    "what": "The starter selection panel with quarterback, running back, receiver and flex slots"
-  },
-  {
-    "slot": "blitz-ds",
-    "file": "blitz-ds.png",
-    "caption": "BLITZ DS: top and bottom screens shown side by side",
-    "what": "A real RG DS capture with the top screen on the left and bottom screen on the right"
-  },
-  {
-    "slot": "export-rom",
-    "file": "export-rom.png",
-    "caption": "Export ROM: choose your cartridge build",
-    "what": "The Export ROM panel with Lite Arcade, Lite Season, Full and Custom options"
-  },
-  {
-    "slot": "export-rom-kinds",
-    "file": "export-rom-kinds.png",
-    "caption": "Export ROM: four cartridge options",
-    "what": "The four cartridge build options and their configuration controls"
-  },
-  {
-    "slot": "builder-where",
-    "file": "builder-where.png",
-    "caption": "Blitz Builder: where do you want to play?",
-    "what": "The Builder destination menu for this computer, phone or handheld, PS5, and N64 or emulator"
-  },
-  {
-    "slot": "android-handheld",
-    "file": "android-handheld.jpg",
-    "caption": "New Blitz running on an RG DS",
-    "what": "A photograph of an RG DS handheld running New Blitz across both screens"
-  },
-  {
-    "slot": "touch-controls",
-    "file": "touch-controls.png",
-    "caption": "Touch controls in the phone app: choose a play",
-    "what": "Native phone app at defensive play selection, with the touch stick and Page, Pick and Flip buttons visible"
-  },
-  {
-    "slot": "cloud-sync",
-    "file": "cloud-sync.png",
-    "caption": "Cloud Sync: turn it on, or Join with a 6-digit number",
-    "what": "The Cloud Sync panel with Turn On Cloud Sync, Join and Cancel buttons"
-  },
-  {
-    "slot": "league-paks",
-    "file": "league-settings.png",
-    "caption": "Settings \u2192 Teams \u2192 League: look with \u25c0 \u25b6, press \u00d7 to choose",
-    "what": "The Teams settings with the League row open, arrows either side of a league pak's name"
-  },
-  {
-    "slot": "uniforms-addons",
-    "file": "uniforms-addons.png",
-    "caption": "Add-Ons: the 2026 Season with its uniforms, and a league pak downloading",
-    "what": "The Add-Ons tab with the 2026 Season row, a league pak row and a download progress bar"
-  }
+ {
+  "slot": "widescreen",
+  "file": "gameplay_widescreen.jpg",
+  "caption": "Widescreen, mid-play",
+  "what": "A play in progress across a widescreen field, the New Blitz 2027 mark at midfield"
+ },
+ {
+  "file": "kickoff_stadium.jpg",
+  "caption": "Kickoff, widescreen",
+  "what": "The kickoff with the whole stadium in view"
+ },
+ {
+  "file": "downfield.jpg",
+  "caption": "Brought down in the open field",
+  "what": "A ball carrier tackled downfield, widescreen"
+ },
+ {
+  "slot": "builder-first-run",
+  "file": "builder_first_run.jpg",
+  "caption": "Blitz Builder: add the 2026 season, or play the 1999 game",
+  "what": "The Blitz Builder prompt asking whether to add the 2026 season"
+ },
+ {
+  "slot": "players-settings",
+  "file": "settings_players.jpg",
+  "caption": "Settings → Players: phones join by QR code",
+  "what": "The Players settings with four player slots and the phone controller QR code"
+ },
+ {
+  "slot": "addons",
+  "file": "addons.jpg",
+  "caption": "Add-Ons: the 2026 Season, installed",
+  "what": "The Add-Ons tab listing the installed 2026 Season"
+ },
+ {
+  "slot": [
+   "realism-rules",
+   "house-rules"
+  ],
+  "file": "settings_rules.jpg",
+  "caption": "Settings → Rules: Quick Setup, Receiver Buttons and the Blitz codes",
+  "what": "The Rules settings with Quick Setup, Receiver Buttons and house rules"
+ },
+ {
+  "slot": [
+   "phone-controller",
+   "multiplayer"
+  ],
+  "file": "phone_controller.jpg",
+  "caption": "Your phone is the controller",
+  "what": "The phone controller page held sideways: a move pad, OK, Back, Z and Start"
+ },
+ {
+  "slot": "hints",
+  "file": "hint_card.jpg",
+  "caption": "First-run tips",
+  "what": "A tip card at Controller Select explaining how to pick a side"
+ },
+ {
+  "file": "doors.jpg",
+  "caption": "The New Blitz 2027 doors",
+  "what": "The steel transition doors embossed with the New Blitz 2027 mark"
+ },
+ {
+  "file": "credits.jpg",
+  "caption": "The credits page",
+  "what": "The New Blitz 2027 credits page"
+ },
+ {
+  "file": "title.jpg",
+  "caption": "The title screen",
+  "what": "The New Blitz 2027 logo on the title screen"
+ },
+ {
+  "slot": "receiver-buttons",
+  "file": "receiver_buttons.jpg",
+  "caption": "Receiver Buttons: △, R1 and ○ over the three receivers before the snap",
+  "what": "Pre-snap, with a button icon floating over each of the three receivers"
+ },
+ {
+  "slot": "tournament-bracket",
+  "file": "tournament-bracket.png",
+  "caption": "A four-player tournament bracket",
+  "what": "The tournament bracket with four entrants and the advancing result"
+ },
+ {
+  "slot": "redo-play",
+  "file": "redo-play.png",
+  "caption": "Redo Play: back to play select",
+  "what": "Play select with the Redo confirmation at second and eleven"
+ },
+ {
+  "slot": "instant-replay",
+  "file": "instant-replay.png",
+  "caption": "Instant Replay: review the last play",
+  "what": "The replay view with the timeline scrubber, playback and half-speed controls"
+ },
+ {
+  "slot": "season-2026",
+  "file": "season-2026.png",
+  "caption": "The 2026 Season: today’s teams at team select",
+  "what": "Choose Opponent with the current team wheel"
+ },
+ {
+  "slot": "pick-your-crew",
+  "file": "pick-your-crew.png",
+  "caption": "Pick Your Crew: choose your starters",
+  "what": "The starter selection panel with quarterback, running back, receiver and flex slots"
+ },
+ {
+  "slot": "blitz-ds",
+  "file": "blitz-ds.png",
+  "caption": "BLITZ DS: top and bottom screens shown side by side",
+  "what": "A real RG DS capture with the top screen on the left and bottom screen on the right"
+ },
+ {
+  "slot": "export-rom",
+  "file": "export-rom.png",
+  "caption": "Export ROM: choose your cartridge build",
+  "what": "The Export ROM panel with Lite Arcade, Lite Season, Full and Custom options"
+ },
+ {
+  "slot": "export-rom-kinds",
+  "file": "export-rom-kinds.png",
+  "caption": "Export ROM: four cartridge options",
+  "what": "The four cartridge build options and their configuration controls"
+ },
+ {
+  "slot": "builder-where",
+  "file": "builder-where.png",
+  "caption": "Blitz Builder: where do you want to play?",
+  "what": "The Builder destination menu for this computer, phone or handheld, PS5, and N64 or emulator"
+ },
+ {
+  "slot": "android-handheld",
+  "file": "android-handheld.jpg",
+  "caption": "New Blitz running on an RG DS",
+  "what": "A photograph of an RG DS handheld running New Blitz across both screens"
+ },
+ {
+  "slot": "touch-controls",
+  "file": "touch-controls.png",
+  "caption": "Touch controls in the phone app: choose a play",
+  "what": "Native phone app at defensive play selection, with the touch stick and Page, Pick and Flip buttons visible"
+ },
+ {
+  "slot": "cloud-sync",
+  "file": "cloud-sync.png",
+  "caption": "Cloud Sync: turn it on, or Join with a 6-digit number",
+  "what": "The Cloud Sync panel with Turn On Cloud Sync, Join and Cancel buttons"
+ },
+ {
+  "slot": "league-paks",
+  "file": "league-settings.png",
+  "caption": "Settings → Teams → League: look with ◀ ▶, press × to choose",
+  "what": "The Teams settings with the League row open, arrows either side of a league pak's name"
+ },
+ {
+  "slot": "uniforms-addons",
+  "file": "uniforms-addons.png",
+  "caption": "Add-Ons: the 2026 Season with its uniforms, and a league pak downloading",
+  "what": "The Add-Ons tab with the 2026 Season row, a league pak row and a download progress bar"
+ },
+ {
+  "slot": "creator-mode",
+  "file": "creator-mode.png",
+  "caption": "Settings → Media: your clips and Creator Mode's options",
+  "what": "The Media tab: Clips, then Creator Mode (Beta) with Microphone, Mic Cleanup, Camera, Picture, Size and Format"
+ }
 ]

@@ -22,6 +22,7 @@ namespace blitz::settings_layout {
         {"general", "rumble_strength", "controls", true, nullptr},
         {"general", "joystick_deadzone", "controls", true, nullptr},
         {"general", "button_icon_mode", "controls", true, nullptr},
+        {"general", "hotkey_button", "controls", true, nullptr},
         {"general", "fullscreen_button", "controls", true, nullptr},
         {"general", "touch_controls", "controls", true, nullptr},
         {"general", "background_input_mode", "controls", true, nullptr},
@@ -34,11 +35,20 @@ namespace blitz::settings_layout {
         {"general", "potato_waits", "graphics", false, nullptr},
         {"general", "potato_frame_copy", "graphics", false, nullptr},
         // Two Screens (only on a device with two): the modes and the presets, before its Custom Layout.
-        {"general", "two_screens", "screens", true, "SCREENS"},
+        // DS (1.0.9): LAYOUT first (team, 2026-12-02), then the camera, then the tab's own Custom Layout. two_screens is hidden
+        // (Screens took over), kept for what it saved.
+        {"general", "ds_screen_count", "screens", true, "LAYOUT"},
+        {"general", "two_screens", "screens", true, nullptr},
         {"general", "ds_screens", "screens", true, nullptr},
+        {"general", "ds_game_screen", "screens", true, nullptr},
+        {"general", "ds_game_shape", "screens", true, nullptr},
         {"general", "swap_screens", "screens", true, nullptr},
+        {"general", "ds_reset_screens", "screens", true, nullptr},
+        {"general", "ds_save_restart", "screens", true, nullptr},
         {"general", "ds_tilt", "screens", true, "CAMERA"},
         {"general", "ds_zoom", "screens", true, nullptr},
+        // Graphics: Screen Shape (with Auto) at the top, in place of the renderer's own row.
+        {"general", "game_shape", "graphics", true, nullptr},
         // Rules: after its own rows.
         {"general", "redo_play", "rules", false, "DO-OVERS"},
         {"general", "instant_replay", "rules", false, nullptr},
@@ -69,5 +79,6 @@ namespace blitz::settings_layout {
         "welcomed", "setup_season_asked", "setup_updates_asked", "setup_ask_updates", "setup_started", "hints_seen",
         "install_notice_day", "phone_controllers", "launcher_at_start", "gyro_sensitivity", "mouse_sensitivity",
         "cloud_ask_count", "cloud_ask_never", "cloud_ask_version", "content_ask_done",
+        "ds_screens_asked",
     };
 }

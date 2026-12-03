@@ -1,5 +1,6 @@
 // Settings tabs. M2 uses the runtime's stock General/Graphics/Controls/Sound tabs;
 // Blitz-specific options (M4) get added here.
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -27,6 +28,12 @@
 #include <ctime>
 
 extern "C" volatile int blitz_ds_screen_mode;  // tall_view.cpp
+extern "C" volatile int blitz_ds_game_bottom;  // tall_view.cpp: Settings → DS → Game Screen Bottom
+extern "C" int blitz_ds_game_screen_size(int* w, int* h);  // ds_view.cpp: the screen the game's on, with two screens
+namespace blitz {
+    bool device_second_display();               // below
+    void two_screens_tab_visible(bool visible);  // settings_tabs.cpp
+}
 
 extern "C" void blitz_rt64_render_to_ram(int mode);  // rt64_raster_shader_cache.cpp
 extern "C" int blitz_ds_active(void);  // ds_view.cpp: a second screen in use (Screen Shape: no 16:9 there)
@@ -104,6 +111,69 @@ namespace {
         (void)first_launch;
 #endif
     }
+
+    // 1.0.9's two screens, once the settings have loaded:
+    //   - from 1.0.8: Two Screens off becomes Screens: One; a Screen Shape the player picked (anything but the old default,
+    //     Full Screen) stays picked, and the rest get Auto;
+    //   - recommended settings for a strong two-screen device (a Retroid Pocket Duo: Snapdragon, 8 GB), on a fresh install
+    //     only: both screens at up to 3x with antialiasing as saved (2x), where a new device otherwise starts at 2x with none
+    //     (ds_view.cpp load_limits). It still steps down by itself if play can't hold 26 fps, and keeps what held;
+    //   - the DS tab shows on a device with a second screen even with Screens: One, so it can be turned back on.
+    bool hotkey_news = false;  // a 1.0.8 player's first 1.0.9 game: the hotkey moved to Select
+    bool screens_migrating = false;  // the ds_screen_count callback: a carried-over setting, not a change to restart for
+
+    void two_screens_defaults(bool first_launch, const std::string& general_text, const std::string& graphics_text) {
+        recomp::config::Config& g = recompui::config::get_general_config();
+        bool save = false;
+        if (!general_text.empty() && general_text.find("\"ds_screen_count\"") == std::string::npos &&
+            general_text.find("\"two_screens\": false") != std::string::npos) {
+            screens_migrating = true;
+            g.update_option_value("ds_screen_count", 1u);
+            screens_migrating = false;
+            save = true;
+            fprintf(stderr, "[ds] screens: One, from 1.0.8's Two Screens off\n");
+        }
+        if (!general_text.empty() && general_text.find("\"game_shape\"") == std::string::npos) {
+            const uint32_t picked = graphics_text.find("\"ar_option\": \"Original\"") != std::string::npos ? 1u
+                : graphics_text.find("\"ar_option\": \"Manual\"") != std::string::npos ? 2u : 0u;
+            if (picked != 0) g.update_option_value("game_shape", picked);
+            save = true;  // Auto too: written down, so this runs once (Auto itself writes ar_option, which would read as a pick next launch)
+            fprintf(stderr, "[gfx] screen shape from 1.0.8: %s\n", picked == 1 ? "4:3, as picked" : picked == 2 ? "16:9, as picked" : "Auto");
+        }
+        // The hotkey was R3 (or L3) until 1.0.9 and is Select now: say so once to a player coming from 1.0.8, when the game is
+        // up (ds_screens_update). Not on a PS5, where it stays R3.
+        if (!general_text.empty() && general_text.find("\"hotkey_button\"") == std::string::npos) {
+            const uint32_t hk = std::get<uint32_t>(g.get_option_value("hotkey_button"));
+            g.update_option_value("hotkey_button", hk);  // written down: once
+            save = true;
+            hotkey_news = hk == 0;
+        }
+        if (save) g.save_config();
+        blitz_ds_game_bottom = std::get<uint32_t>(g.get_option_value("ds_game_screen")) == 1 ? 1 : 0;
+        const bool lean = getenv("BLITZ_LEAN") != nullptr;
+        if (lean) g.update_option_hidden("ds_screen_count", true);  // Potato Mode has Two Screens (Potato)
+        if (blitz::device_second_display()) blitz::two_screens_tab_visible(true);
+#if defined(__ANDROID__)
+        const char* second = getenv("BLITZ_SECOND_DISPLAY");
+        const char* model = getenv("BLITZ_DEVICE_MODEL");
+        const long mb = (long)SDL_GetSystemRAM();
+        fprintf(stderr, "[ds] device: %s, second display %s, %ld MB, screens %s\n", model ? model : "?", second ? second : "none", mb,
+                std::get<uint32_t>(g.get_option_value("ds_screen_count")) == 1 ? "One" : "Both");
+        if (!first_launch || second == nullptr || lean) return;
+        const bool duo = model != nullptr && strstr(model, "Retroid Pocket Duo") != nullptr;
+        const uint32_t vendor = duo ? 0x5143 : vulkan_vendor_id();
+        if (!duo && !(vendor == 0x5143 && mb >= 6000)) {
+            fprintf(stderr, "[ds] recommended settings: not a strong two-screen device (GPU vendor 0x%04X), the usual start\n", vendor);
+            return;
+        }
+        std::error_code ec;
+        const std::filesystem::path limits = recomp::get_config_path() / "gfx_limits.txt";
+        if (std::filesystem::exists(limits, ec)) return;
+        std::ofstream f{limits};
+        f << "2 0 0 2\n";  // two screens, not Potato, antialiasing as saved, Auto (up to 3x on two screens)
+        fprintf(stderr, "[ds] recommended settings for a strong two-screen device (%s): two screens up to 3x, 2x antialiasing\n", duo ? "Retroid Pocket Duo" : "Snapdragon, 6 GB+");
+#endif
+    }
 }
 namespace blitz {
     // Configs live in a growing list: look them up when read, never keep a reference.
@@ -128,6 +198,11 @@ namespace blitz {
 
     bool savestate_buttons() {
         return std::get<bool>(recompui::config::get_general_config().get_option_value("savestate_buttons"));
+    }
+
+    // Settings → General → Hotkey (1.0.9): 0 Select, 1 R3, 2 L3. The combos' button (controllers.cpp).
+    int hotkey_button() {
+        return (int)std::get<uint32_t>(recompui::config::get_general_config().get_option_value("hotkey_button"));
     }
 
     // Settings → General → Fullscreen Button: 0 off, 1 L3 + R3, 2 Home (PS) button.
@@ -223,33 +298,204 @@ namespace blitz {
     // tick (ds_screens_update).
     std::atomic<bool> screen_shape_step{false};
     void screen_shape_next() { screen_shape_step = true; }
-    void screen_shape_update() {
+
+    // ---- 1.0.9: Screen Shape's Auto, and the DS tab's layout rows ---------------------------------------------------------
+    // Screen Shape (Graphics; Game Shape on the DS tab is the same setting): general's game_shape, Auto (match this screen),
+    // 4:3, 16:9 or Full Screen. The renderer's own row (graphics ar_option: Original / Manual / Expand) is hidden and set from
+    // it every UI tick (screen_shape_update): Auto from the shape of the screen the game's on, the rest as named, and on two
+    // screens never 16:9 (RT64's 16:9 skips the two-screen layout: Full Screen there, which on a 16:9 top screen is 16:9).
+    // A player's 16:9 stays saved for one screen. Anything else that sets ar_option (TV Mode, an old dev command) picks a shape.
+    enum GameShape : uint32_t { shape_auto = 0, shape_43 = 1, shape_169 = 2, shape_full = 3 };
+    static const char* const shape_names[] = {"Auto", "4:3", "16:9", "Full Screen"};
+    std::atomic<bool> shape_by_rule{false};  // ar_option set here, not picked
+    std::atomic<bool> shape_syncing{false};  // game_shape and ds_game_shape following each other
+    std::atomic<SDL_Window*> shape_window{nullptr};
+
+    uint32_t game_shape() { return std::min<uint32_t>(std::get<uint32_t>(recompui::config::get_general_config().get_option_value("game_shape")), 3u); }
+
+    // The screen the game's on, in pixels: with two screens the top or bottom one it's on (ds_view.cpp); otherwise the game's
+    // window: a phone's or handheld's is its screen, and a computer's is what the picture has to fit (a 4:3 window on a
+    // 16:10 display wants 4:3, not 16:9 with bars all round), followed as it's resized.
+    bool game_screen_size(int& w, int& h, const char*& which) {
+        w = h = 0;
+        if (blitz_ds_game_screen_size(&w, &h)) {
+            which = blitz_ds_game_bottom ? "the bottom screen" : "the top screen";
+            return w > 0 && h > 0;
+        }
+        SDL_Window* window = shape_window.load();
+        if (window == nullptr) return false;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        if (blitz::platform::desktop) {
+            which = "this window";
+            return w > 0 && h > 0;
+        }
+        if (w < h) std::swap(w, h);  // a phone turning: its long side is across when it plays
+        which = "this screen";
+        return w > 0 && h > 0;
+    }
+
+    // What the renderer's row should be for a Screen Shape, here and now. false: Auto with no screen to go by yet.
+    bool shape_ar(uint32_t shape, ultramodern::renderer::AspectRatio& out, std::string& why) {
+        using ultramodern::renderer::AspectRatio;
+        const bool two = blitz_ds_active() != 0;
+        if (shape == shape_43) out = AspectRatio::Original;
+        else if (shape == shape_full) out = AspectRatio::Expand;
+        else if (shape == shape_169) out = two ? AspectRatio::Expand : AspectRatio::Manual;
+        else {
+            int w = 0, h = 0;
+            const char* which = "";
+            if (!game_screen_size(w, h, which)) return false;
+            const float r = (float)w / (float)h;
+            // Near 4:3 (under 3:2): 4:3. Wider: Full Screen, which fills it: 16:9 on a 16:9 screen, and no bars on a 16:10
+            // Mac or a 20:9 phone (as 1.0.8's default did). On two screens the same, on the screen the game's on.
+            (void)two;
+            out = r < 1.5f ? AspectRatio::Original : AspectRatio::Expand;
+            char b[96];
+            snprintf(b, sizeof(b), "%s, %dx%d", which, w, h);
+            why = b;
+            return true;
+        }
+        if (shape == shape_169 && two) why = "16:9 is for one screen: Full Screen on two";
+        return true;
+    }
+
+    const char* ar_name(ultramodern::renderer::AspectRatio a) {
+        using ultramodern::renderer::AspectRatio;
+        return a == AspectRatio::Original ? "4:3" : a == AspectRatio::Manual ? "16:9" : "Full Screen";
+    }
+
+    // Every UI tick: the renderer's row follows Screen Shape; the hotkey's next shape.
+    void screen_shape_update(SDL_Window* window) {
         using ultramodern::renderer::AspectRatio;
         namespace opt = recompui::config::graphics::options;
-        // Two screens (team, 2026-11-29): only 4:3 or Full Screen. RT64's 16:9 shape skips the two-screen layout, so a saved
-        // 16:9 (picked on a phone, say) becomes Full Screen once the second screen is found.
-        const bool two_screens = blitz_ds_active() != 0;
-        if (two_screens) {
-            recomp::config::Config& g = recompui::config::get_config(recompui::config::graphics::id);
-            if ((AspectRatio)std::get<uint32_t>(g.get_temp_option_value(opt::ar_option)) == AspectRatio::Manual) {
-                g.update_option_value(opt::ar_option, (uint32_t)AspectRatio::Expand);  // applied and saved by its callback
-                fprintf(stderr, "[gfx] screen shape: 16:9 isn't offered on two screens: Full Screen\n");
+        if (window != nullptr) shape_window = window;
+        recomp::config::Config& g = recompui::config::get_config(recompui::config::graphics::id);
+        const uint32_t shape = game_shape();
+        AspectRatio want{};
+        std::string why;
+        if (shape_ar(shape, want, why)) {
+            const AspectRatio now = (AspectRatio)std::get<uint32_t>(g.get_temp_option_value(opt::ar_option));
+            if (now != want) {
+                shape_by_rule = true;
+                g.update_option_value(opt::ar_option, (uint32_t)want);  // applied and saved by its callback (init_config)
+                shape_by_rule = false;
+                fprintf(stderr, "[gfx] screen shape %s: %s%s%s%s\n", shape_names[shape], ar_name(want), why.empty() ? "" : " (", why.c_str(), why.empty() ? "" : ")");
             }
         }
         if (!screen_shape_step.exchange(false)) return;
-        recomp::config::Config& g = recompui::config::get_config(recompui::config::graphics::id);
-        const AspectRatio now = (AspectRatio)std::get<uint32_t>(g.get_temp_option_value(opt::ar_option));
-        // 4:3 → 16:9 → Full Screen → 4:3, the row's order; on two screens 4:3 ↔ Full Screen.
-        const AspectRatio next = two_screens ? (now == AspectRatio::Original ? AspectRatio::Expand : AspectRatio::Original)
-            : now == AspectRatio::Original ? AspectRatio::Manual : now == AspectRatio::Manual ? AspectRatio::Expand : AspectRatio::Original;
-        g.update_option_value(opt::ar_option, (uint32_t)next);  // its change callback applies and saves it (init_config)
-        blitz::post_status(next == AspectRatio::Original ? "Screen: 4:3" : next == AspectRatio::Manual ? "Screen: 16:9" : "Screen: Full Screen");
+        // Auto → 4:3 → 16:9 → Full Screen → Auto; on two screens without 16:9.
+        uint32_t next = (shape + 1) % 4;
+        if (next == shape_169 && blitz_ds_active() != 0) next = shape_full;
+        recomp::config::Config& general = recompui::config::get_general_config();
+        general.update_option_value("game_shape", next);
+        general.save_config();
+        AspectRatio shown{};
+        std::string unused;
+        if (next == shape_auto && shape_ar(next, shown, unused)) blitz::post_status(std::string("Screen: Auto (") + ar_name(shown) + ")");
+        else blitz::post_status(std::string("Screen: ") + shape_names[next]);
     }
+
+    // Screens (Both / One), the rows that need a restart, and the first-run question.
+#if defined(__ANDROID__)
+    void host_set_one_screen(bool one, bool now);  // platform_android.cpp
+#endif
+    bool savestate_save_then(std::function<void(bool)> done);  // savestate.cpp
+    void savestate_resume_next_start();
+    void request_restart();                     // main.cpp
+    namespace firstrun_ui { bool shown(); }     // firstrun_screen.cpp
+    uint64_t game_frames();                     // fps_counter.cpp: the game's swaps this launch
+
+    // This device has a second screen, opened or not (Android: BlitzActivity's BLITZ_SECOND_DISPLAY; a Mac test: BLITZ_DS).
+    bool device_second_display() {
+        if (second_screen_seen.load()) return true;
+#if defined(__ANDROID__)
+        return getenv("BLITZ_SECOND_DISPLAY") != nullptr;
+#elif defined(__APPLE__) && !defined(BLITZ_IOS)
+        return getenv("BLITZ_DS") != nullptr;
+#else
+        return false;
+#endif
+    }
+
+    // Save & Restart: the game saved (when there's one), then the whole app again, picking it up at once (savestate.cpp).
+    std::atomic<int> restart_pending{0};  // 1 restart now (UI tick), 2 the save failed
+    void save_and_restart() {
+        fprintf(stderr, "[ds] Save & Restart\n");
+        app_restart_needed("Screens");
+        if (!savestate_save_then([](bool ok) { restart_pending = ok ? 1 : 2; })) {
+            restart_pending = 3;  // no game to save: straight to the restart
+            return;
+        }
+        blitz::post_status("Saving your game, then restarting...");
+    }
+
+    // The first-run question, once a device with a second screen has the game up (not on a Potato Mode device, which has its own
+    // Two Screens (Potato) row). Asked once per install, including one updated from 1.0.8 (the team tests it on his Duo).
+    void screens_question_update() {
+        static bool done = false;
+        if (done) return;
+        recomp::config::Config& g = recompui::config::get_general_config();
+        if (std::get<bool>(g.get_option_value("ds_screens_asked")) || getenv("BLITZ_LEAN") != nullptr) {
+            done = true;
+            return;
+        }
+        if (!device_second_display() || !ultramodern::is_game_started() || game_frames() < 120 || recompui::is_prompt_open() ||
+            recompui::is_context_capturing_input() || firstrun_ui::shown()) {
+            return;
+        }
+        done = true;
+        fprintf(stderr, "[ds] first-run question: Use both screens?\n");
+        recompui::open_choice_prompt(
+            "Use Both Screens?",
+            "This device has two screens. Both: the game on the top screen, and the drive, play select and touch on the bottom "
+            "(Settings → DS has the modes). One: the game on one screen and the other left off, which runs a little faster. "
+            "Change it any time in Settings → DS → Screens.",
+            "Both", "One",
+            [] {
+                recomp::config::Config& c = recompui::config::get_general_config();
+                c.update_option_value("ds_screens_asked", true);
+                c.update_option_value("ds_screen_count", 0u);
+                c.save_config();
+                fprintf(stderr, "[ds] first-run question: Both\n");
+            },
+            [] {
+                recomp::config::Config& c = recompui::config::get_general_config();
+                c.update_option_value("ds_screens_asked", true);
+                screens_migrating = true;  // closed now (below): no restart to ask for
+                c.update_option_value("ds_screen_count", 1u);
+                screens_migrating = false;
+                c.save_config();
+                fprintf(stderr, "[ds] first-run question: One; the second screen closes now\n");
+#if defined(__ANDROID__)
+                host_set_one_screen(true, true);
+#endif
+                blitz::post_status("One screen. Settings → DS → Screens brings both back");
+            },
+            recompui::ButtonStyle::Success, recompui::ButtonStyle::Secondary, false);
+    }
+
     // Every UI tick (ds_view.cpp).
-    void ds_screens_update() {
-        screen_shape_update();
+    void ds_screens_update(SDL_Window* window) {
+        screen_shape_update(window);
+        if (hotkey_news && ultramodern::is_game_started()) {
+            hotkey_news = false;
+            blitz::post_status("Controls: the hotkey is Select now (it was R3). Settings → Controls → Hotkey changes it");
+        }
+        screens_question_update();
+        switch (restart_pending.exchange(0)) {
+            case 1:
+                savestate_resume_next_start();
+                [[fallthrough]];
+            case 3:
+                request_restart();
+                if (!ultramodern::is_game_started()) blitz::post_status("Restart when the game is up: Settings → Restart");
+                break;
+            case 2: blitz::post_status("Couldn't save the game here. Try Save & Restart again in a moment"); break;
+            default: break;
+        }
         if (!ds_screens_step.exchange(false)) return;
-        static const char* names[4] = {"Both Screens", "Game + Companion", "Stylus", "Controller"};
+        // Hotkey + R2 (controllers.cpp) and the SCREENS tile: the next mode, with where the game goes (ds_layout.h).
+        static const char* names[4] = {"Both Screens", "Companion", "Stylus", "Controller"};
         recomp::config::Config& g = recompui::config::get_general_config();
         uint32_t next = (std::get<uint32_t>(g.get_option_value("ds_screens")) + 1) % 4;
         // With a controller in hand the touch controller isn't needed: skip it (team, 2026-11-27). Still in Settings.
@@ -257,7 +503,15 @@ namespace blitz {
         g.update_option_value("ds_screens", next);
         g.save_config();
         blitz_ds_screen_mode = (int)next;
-        blitz::post_status(names[next]);
+        const bool bottom = blitz_ds_game_bottom != 0;
+        static const char* where[4][2] = {
+            {": the field across both", ": the field across both"},
+            {": game on top, drive below", ": game below, drive on top"},
+            {": game on top, stylus below", ": game on top, stylus below"},
+            {": game on top, touch pad below", ": game on top, touch pad below"},
+        };
+        fprintf(stderr, "[ds] DS mode: %s (hotkey or SCREENS)\n", names[next]);
+        blitz::post_status(std::string(names[next]) + where[next][bottom ? 1 : 0]);
     }
     // Camera Zoom Out's choices, in the order of its options (ds_zoom): the factor on the game's own distance.
     float ds_zoom_for(uint32_t choice) {
@@ -326,7 +580,9 @@ namespace blitz {
 
     bool two_screens_setting() {
         if (getenv("BLITZ_LEAN") != nullptr) return potato_two_screens();
-        return std::get<bool>(recompui::config::get_general_config().get_option_value("two_screens"));
+        // Settings → DS → Screens (1.0.9; Two Screens before it, migrated at load). Android doesn't open the second screen at
+        // all with One (BlitzLauncher.twoScreens); this keeps a Mac's test window, and a launch before the restart, off too.
+        return std::get<uint32_t>(recompui::config::get_general_config().get_option_value("ds_screen_count")) == 0;
     }
     void hints_reset();                       // hints.cpp
     std::string stored_rom_display_name();     // known_roms.cpp
@@ -365,11 +621,14 @@ namespace blitz {
         for (const char* id : {"potato_waits", "potato_frame_copy"}) g.update_option_hidden(id, !(on && lean));
         // Two-Screen Sharpness: in sight whenever Potato Mode has two screens (the team looked for it on the RG DS, 2026-11-15).
         g.update_option_hidden(potato_sharpness_id, !(lean && (on || potato_two_screens())));
-        // Two Screens and Swap Screens: an Android device's with a second screen (a phone with one has no use for them;
-        // Potato Mode has its own Two Screens row); the Mac's test windows.
-        g.update_option_hidden("two_screens", !((android && !lean && second) || on));
+        // Swap Screens: an Android device's with a second screen (a phone with one has no use for it); the Mac's test windows.
+        // Two Screens stays hidden: Screens (Both / One) took its place in 1.0.9, and a second switch for the same thing next to
+        // it read as two settings (seen on the Retroid Pocket Duo, 2026-12-03).
+        g.update_option_hidden("two_screens", true);
         g.update_option_hidden("swap_screens", !((android && second) || on));
-        two_screens_tab_visible(second || on);  // Settings → Two Screens: a second screen's, or the Development rows'
+        // Settings → DS: a device with a second screen, opened or not (Screens: One opens none, and Both must stay in reach;
+        // the Retroid Pocket Duo lost the tab that way, 2026-12-03), or the Development rows'.
+        two_screens_tab_visible(device_second_display() || on);
         recomp::config::Config& gfx = recompui::config::get_graphics_config();
         gfx.update_option_hidden(recompui::config::graphics::options::api_option, !on);
         gfx.update_option_hidden(recompui::config::graphics::options::hpfb_option, !on);
@@ -712,12 +971,24 @@ void blitz::init_config() {
         "On the keyboard, F11 or Alt+Return.",
         std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Off", "Off"}, {1, "L3R3", "L3 + R3"}, {2, "Home", "Home"}},
         1u, !blitz::platform::desktop);  // a console or phone is always full screen
+    general.add_enum_option(
+        "hotkey_button",
+        "Hotkey",
+        "Hold this button, then press another: <b>R1</b> saves a state, <b>L1</b> loads it, <b>□ / ○</b> pick the slot, <b>△</b> is Redo Play, "
+        "<b>R2</b> steps the two screens' modes, <b>L2</b> steps Screen Shape, <b>×</b> takes a screenshot (hold it 3 s for Creator Mode). "
+        "<b>Select</b>: tap it alone, or press Select + Start, for Settings. <b>R3</b> or <b>L3</b>: press that stick in; Select stays the menu button.",
+        std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Select", "Select"}, {1, "R3", "R3"}, {2, "L3", "L3"}},
+#if defined(__PROSPERO__)
+        1u);  // the PS5 keeps the Create button (Select) for itself
+#else
+        0u);
+#endif
     general.add_bool_option(
         "savestate_buttons",
         "Save State Buttons",
-        std::string("Save and load a state from any controller: hold <b>R3</b> (press the right stick in; L3 too on a one-stick handheld), then press ") +
-            (getenv("BLITZ_SHOULDERS_ARE_TRIGGERS") ? "<b>R2</b> to save, or <b>L2</b> to load" : "<b>R1</b> to save, or <b>L1</b> to load") +
-            " (only a press after the stick is in counts, so holding turbo can't load a state by accident); <b>□ / ○</b> (or <b>D-pad left / right</b>) pick one of three slots, or Auto, which saves itself when the app goes to the background mid-game." +
+        std::string("Save and load a state from any controller: hold the <b>Hotkey</b> (Select unless you changed it above), then press ") +
+            "<b>R1</b> to save, or <b>L1</b> to load" +
+            " (only a press after the hotkey is down counts, so holding turbo can't load a state by accident); <b>□ / ○</b> (or <b>D-pad left / right</b>) pick one of three slots, or Auto, which saves itself when the app goes to the background mid-game." +
             (blitz::platform::desktop ? " On the keyboard, F5 saves, F7 loads and F6 picks the slot."
              : blitz::platform::touch_controls ? " Playing by touch: the SAVE and LOAD buttons at the top." : "") +
             " (Experimental)",
@@ -725,7 +996,7 @@ void blitz::init_config() {
     general.add_bool_option(
         "redo_play",
         "Redo Play",
-        std::string("Run the last play again: hold <b>R3</b> and press <b>△</b> (or <b>D-pad up</b>)") +
+        std::string("Run the last play again: hold the <b>Hotkey</b> (Controls → Hotkey) and press <b>△</b> (or <b>D-pad up</b>)") +
             (blitz::platform::desktop ? " (or <b>F8</b>)" : blitz::platform::touch_controls ? " (or REDO when playing by touch)" : "") +
             ". In the middle of a play, "
         "or while its result shows, it goes back to that play's play select; at play select it goes back one play "
@@ -785,12 +1056,14 @@ void blitz::init_config() {
         });
     });
     // BLITZ DS (ds_view.cpp): a second screen, where the device has one.
+    // Two Screens, until 1.0.9: kept for what it saved (an off becomes Screens: One at load), and hidden.
     general.add_bool_option("two_screens", "Two Screens",
         "On a device with two screens: the field across both, menus and play select on the lower one. Turning it off puts "
         "the game on one screen.", true);
+    general.update_option_hidden("two_screens", true);
     general.add_bool_option("swap_screens", "Swap Screens",
-        "Which screen is the lower one, where play select goes. If play select comes up on the top screen, turn this on and "
-        "Restart (top of Settings).", false);
+        "Which screen is the bottom one, where play select and the touch parts go. If play select comes up on the top screen, "
+        "turn this on, then Save & Restart.", false);
 #if defined(__ANDROID__)
     general.add_bool_option("potato_mode", "Potato Mode",
         "For weak handhelds: lower resolution, no antialiasing, no Redo Play, and straight into the game with no launcher. "
@@ -864,10 +1137,10 @@ void blitz::init_config() {
         std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Z0", "0%"}, {1, "Z5", "5%"}, {2, "Z10", "10%"}, {3, "Z125", "12.5%"}, {4, "Z15", "15%"}, {5, "Z20", "20%"}, {6, "Z25", "25%"}, {7, "Z30", "30%"}},
         3u);  // 12.5%: the team's pick on an RG DS. Saved by name, so adding it moved no one's setting
     general.update_option_hidden("ds_zoom", true);  // until two screens are found (ds_settings_found): added hidden, it could never show
-    general.add_enum_option("ds_screens", "DS Screens",
+    general.add_enum_option("ds_screens", "Mode",
         "<b>Both</b>: the field across the two. <b>Companion</b>: the game on one screen and the drive "
         "board on the other. <b>Stylus</b>: the game above and a wheel below, to throw to a receiver by touch, with receiver icons on. "
-        "<b>Controller</b>: the game above and the lower screen a touch controller. L3 steps through them.",
+        "<b>Controller</b>: the game above and the lower screen a touch controller. Hotkey + R2 steps through them.",
         std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Both", "Both"}, {1, "Companion", "Companion"}, {2, "Stylus", "Stylus"}, {3, "Controller", "Controller"}},
         0u);
     general.update_option_hidden("ds_screens", true);  // until two screens are found (ds_settings_found): added hidden, it could never show
@@ -876,6 +1149,87 @@ void blitz::init_config() {
         blitz_ds_screen_mode = (int)std::get<uint32_t>(cur);
         blitz::settings_hold_redraw();
     });
+    // ---- Settings → DS → LAYOUT (1.0.9, the team's Retroid Pocket Duo): Screens, Mode, Game Screen, Game Shape, Swap Screens,
+    // Reset Screens, Save & Restart. Shown wherever the DS tab is: a device with a second screen, opened or not.
+    general.add_enum_option("ds_screen_count", "Screens",
+        "<b>Both</b>: New Blitz uses this device's two screens. <b>One</b>: the game on one screen and the other left alone, which "
+        "runs a little faster. Takes effect after <b>Save & Restart</b> below.",
+        std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Both", "Both"}, {1, "One", "One"}}, 0u);
+    general.add_option_change_callback("ds_screen_count", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant was,
+                                                             recomp::config::OptionChangeContext ctx) {
+        const bool one = std::get<uint32_t>(cur) == 1;
+#if defined(__ANDROID__)
+        blitz::host_set_one_screen(one, false);  // for the next launch (BlitzLauncher.twoScreens)
+#endif
+        if (ctx == recomp::config::OptionChangeContext::Load || cur == was || screens_migrating) return;
+        fprintf(stderr, "[ds] screens: %s (from the next launch)\n", one ? "One" : "Both");
+        blitz::app_restart_needed("Screens");
+    });
+    general.add_enum_option("ds_game_screen", "Game Screen",
+        "Which screen the game is on in Companion and outside a play in Both; the drive board and play select go on the other. "
+        "<b>Top</b>, as on a DS. Stylus always keeps its touch part on the bottom screen and the game on top.",
+        std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Top", "Top"}, {1, "Bottom", "Bottom"}}, 0u);
+    general.add_option_change_callback("ds_game_screen", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                            recomp::config::OptionChangeContext ctx) {
+        blitz_ds_game_bottom = std::get<uint32_t>(cur) == 1 ? 1 : 0;
+        if (ctx != recomp::config::OptionChangeContext::Load) fprintf(stderr, "[ds] game screen: %s\n", blitz_ds_game_bottom ? "Bottom" : "Top");
+        blitz::settings_hold_redraw();
+    });
+    // Screen Shape (Graphics) and Game Shape (here) are one setting: game_shape, which the hidden renderer row follows
+    // (screen_shape_update). Auto, the default since 1.0.9: the shape of the screen the game's on.
+    const std::vector<recomp::config::ConfigOptionEnumOption> shapes{{0, "Auto", "Auto"}, {1, "Original", "4:3"}, {2, "Wide", "16:9"}, {3, "Full", "Full Screen"}};
+    const char* shape_words =
+        "<recomp-color primary>Auto</recomp-color>: matches the screen the game's on: 4:3 on a 4:3 screen, 16:9 on a 16:9 one, "
+        "as wide as a wider phone. <recomp-color primary>4:3</recomp-color>: as on the N64, bars at the sides. "
+        "<recomp-color primary>16:9</recomp-color>: like a TV; thin bars on a wider phone (one screen only: Full Screen on two). "
+        "<recomp-color primary>Full Screen</recomp-color>: as wide as the screen. Hold the Hotkey (Controls → Hotkey) and press L2 (or D-pad "
+        "down; F10) to switch.";
+    general.add_enum_option("game_shape", "Screen Shape", shape_words, shapes, 0u);
+    general.add_enum_option("ds_game_shape", "Game Shape", shape_words, shapes, 0u);
+    auto shape_sync = [](const char* other) {
+        return [other](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant, recomp::config::OptionChangeContext ctx) {
+            if (blitz::shape_syncing.exchange(true)) return;
+            recomp::config::Config& g = recompui::config::get_general_config();
+            if (std::get<uint32_t>(g.get_option_value(other)) != std::get<uint32_t>(cur)) g.update_option_value(other, cur);
+            blitz::shape_syncing = false;
+            const uint32_t v = std::min<uint32_t>(std::get<uint32_t>(cur), 3u);
+            if (ctx == recomp::config::OptionChangeContext::Load) return;
+            fprintf(stderr, "[gfx] screen shape picked: %s\n", blitz::shape_names[v]);
+            if (v == blitz::shape_169 && blitz_ds_active() != 0) blitz::post_status("Screen: 16:9 is for one screen. Full Screen here");
+            blitz::settings_hold_redraw();
+        };
+    };
+    general.add_option_change_callback("game_shape", shape_sync("ds_game_shape"));
+    general.add_option_change_callback("ds_game_shape", shape_sync("game_shape"));
+    general.add_bool_option("ds_reset_screens", "Reset Screens",
+        "Screens Both, Mode Both, Game Screen Top, Game Shape Auto and Swap Screens off. Screens and Swap Screens take effect "
+        "after Save & Restart.", false);
+    recompui::config::set_option_action("general", "ds_reset_screens", "Reset");
+    general.add_option_change_callback("ds_reset_screens", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                              recomp::config::OptionChangeContext ctx) {
+        if (ctx != recomp::config::OptionChangeContext::Permanent || !std::get<bool>(cur)) return;
+        recomp::config::Config& g = recompui::config::get_general_config();
+        g.update_option_value("ds_reset_screens", false);
+        g.update_option_value("ds_screen_count", 0u);
+        g.update_option_value("ds_screens", 0u);
+        g.update_option_value("ds_game_screen", 0u);
+        g.update_option_value("game_shape", 0u);
+        g.update_option_value("swap_screens", false);
+        g.save_config();
+        fprintf(stderr, "[ds] screens reset\n");
+        blitz::post_status("Screens reset");
+    });
+    general.add_bool_option("ds_save_restart", "Save & Restart",
+        "Saves the game you're playing and starts New Blitz again with these screens, straight back where you were.", false);
+    recompui::config::set_option_action("general", "ds_save_restart", "Restart");
+    general.add_option_change_callback("ds_save_restart", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                             recomp::config::OptionChangeContext ctx) {
+        if (ctx != recomp::config::OptionChangeContext::Permanent || !std::get<bool>(cur)) return;
+        recompui::config::get_general_config().update_option_value("ds_save_restart", false);
+        blitz::save_and_restart();
+    });
+    // The first-run question's answer (screens_question_update): asked once.
+    general.add_bool_option("ds_screens_asked", "Screens Asked", "", false, true);
     // Field Ahead and Camera Zoom Out: the camera's presets (two_screens.h), unless Custom Layout sets it.
     general.add_option_change_callback("ds_tilt", [](recomp::config::ConfigValueVariant, recomp::config::ConfigValueVariant,
                                                      recomp::config::OptionChangeContext) {
@@ -1030,13 +1384,16 @@ void blitz::init_config() {
         gfx.update_option_description(opt::ar_option,
             "<recomp-color primary>4:3</recomp-color>: as on the N64, bars at the sides. <recomp-color primary>16:9</recomp-color>: "
             "like a TV; thin bars on a wider phone (one screen only). <recomp-color primary>Full Screen</recomp-color>: as wide as the screen. "
-            "Hold R3 + D-pad down (F10) to switch.");
+            "Hold the Hotkey (Controls → Hotkey) and press L2 (or D-pad down; F10) to switch.");
         gfx.update_option_description(opt::hr_option,
             "Where the score and the players' bars sit when the picture is 16:9 or Full Screen. "
             "<recomp-color primary>Original</recomp-color>: in the middle, as on the N64. <recomp-color primary>16:9</recomp-color>: "
             "out to a 16:9 TV's edges. <recomp-color primary>Expand</recomp-color>: out to the edges of the screen or window, "
             "however wide.");
         gfx.add_option_hidden_dependency(opt::hr_option, opt::ar_option, ultramodern::renderer::AspectRatio::Original);
+        // 1.0.9: Screen Shape is Blitz's own row (general game_shape, with Auto), drawn here (settings_layout.h); this one, the
+        // renderer's, follows it (screen_shape_update) out of sight.
+        gfx.update_option_hidden(opt::ar_option, true);
         gfx.add_option_change_callback(opt::ar_option, [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
                                                           recomp::config::OptionChangeContext ctx) {
             if (ctx != recomp::config::OptionChangeContext::Temporary) return;
@@ -1044,9 +1401,12 @@ void blitz::init_config() {
             g.apply_option_value(recompui::config::graphics::options::ar_option);  // this row alone: the others wait for Apply
             g.save_config_json(g.get_json_config());  // the saved values; its save callback hands them to the renderer
             const uint32_t v = std::get<uint32_t>(cur);
-            fprintf(stderr, "[gfx] screen shape: %s\n", v == 0 ? "4:3" : v == 2 ? "16:9" : "Full Screen");
-            if (v == (uint32_t)ultramodern::renderer::AspectRatio::Manual && blitz_ds_active() != 0) {
-                blitz::post_status("Screen: 16:9 is for one screen. Full Screen");  // screen_shape_update switches it next tick
+            fprintf(stderr, "[gfx] screen shape row: %s\n", v == 0 ? "4:3" : v == 2 ? "16:9" : "Full Screen");
+            // Set by something other than Screen Shape (TV Mode, a dev command): that's a pick, which Screen Shape takes on.
+            if (!blitz::shape_by_rule.load()) {
+                const uint32_t shape = v == 0 ? blitz::shape_43 : v == 2 ? blitz::shape_169 : blitz::shape_full;
+                recompui::config::get_general_config().update_option_value("game_shape", shape);
+                recompui::config::get_general_config().save_config();
             }
         });
     }
@@ -1093,8 +1453,16 @@ void blitz::init_config() {
         const std::filesystem::path gfx = recomp::get_config_path() / (recompui::config::graphics::id + ".json");
         first_launch = !std::filesystem::exists(gfx, ec) && !std::filesystem::exists(std::filesystem::path(gfx) += ".bak", ec);
     }
+    // 1.0.9's two-screen rows, from what an earlier version saved: read before finalize can write the files again.
+    std::string saved_general, saved_graphics;
+    {
+        std::ifstream a(recomp::get_config_path() / "general.json"), b(recomp::get_config_path() / (recompui::config::graphics::id + ".json"));
+        saved_general.assign((std::istreambuf_iterator<char>(a)), std::istreambuf_iterator<char>());
+        saved_graphics.assign((std::istreambuf_iterator<char>(b)), std::istreambuf_iterator<char>());
+    }
     recompui::config::finalize();
     refresh_default_for_device(first_launch);
+    two_screens_defaults(first_launch, saved_general, saved_graphics);
     {
         // Volume shows what the audio really uses (sound.json).
         recomp::config::Config& g = recompui::config::get_general_config();

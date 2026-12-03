@@ -20,8 +20,8 @@ game swaps every 2 VIs), at a chosen size, without the touch controls, menus, to
 
 | How | What |
 | --- | --- |
-| **hotkey + Select held 3 s**, any controller | iPhone and Android with a touch screen: the pill (below; stops and saves while recording); elsewhere toggle (controllers.cpp `recorder::hold`; the hotkey is R3 held, or L3 on a one-stick handheld). Select tapped with the hotkey is still a screenshot, now on its release. Once per hold. (Was L3 + R3 held 1 s until 2026-11-29: also the computer's Fullscreen Button, and the hotkey took the game's buttons meanwhile) |
-| **☰ held 3 s**, the phone's touch controls | the same as hotkey + Select (touch_controls.cpp); letting go after it doesn't open Settings |
+| **hotkey + ✕ held 3 s**, any controller | iPhone and Android with a touch screen: the pill (below; stops and saves while recording); elsewhere toggle (controllers.cpp `recorder::hold`; the hotkey is R3 held, or L3 on a one-stick handheld). Select tapped with the hotkey is still a screenshot, now on its release. Once per hold. (Was L3 + R3 held 1 s until 2026-11-29: also the computer's Fullscreen Button, and the hotkey took the game's buttons meanwhile) |
+| **☰ held 3 s**, the phone's touch controls | the same as hotkey + ✕ (touch_controls.cpp); letting go after it doesn't open Settings |
 | Ctrl+Option+F12 (Mac) | toggle |
 | live command `RECORD start [1280x720] [hevc] [mic] [cam\|pip] [preview]` | start (tools/live.sh's input file, `echo "RECORD start" >> <live dir>/input.txt`) |
 | `RECORD stop`, `RECORD status`, `RECORD` | stop, say what it's doing, toggle |
@@ -315,7 +315,7 @@ either landscape turn (`AVCaptureDeviceRotationCoordinator`). Not mirrored (the 
 recorder.cpp's `hold` and recorder_apple.mm). UIKit over SDL's view, so never in the clip and always over the touch
 controls (drawn in the game's Metal layer) and over Settings. The team's design, 2026-11-29 (second round).
 
-- **The shortcut held opens the pill** (`recorder::hold`, from ☰ held 3 s and hotkey + Select held 3 s; live `RECORD
+- **The shortcut held opens the pill** (`recorder::hold`, from ☰ held 3 s and hotkey + ✕ held 3 s; live `RECORD
   hold`): on an iPhone the pill comes up, **not recording yet**; held again while it's up and not recording, it goes
   away; held while recording, the clip is **stopped and saved** and the pill goes (a quick way out). Without a touch
   screen (Mac, Windows, PS5, an Android TV) the hold starts or stops a clip as before. Android with a touch screen has
@@ -376,7 +376,7 @@ views over SDL's surface (platform/android/java/.../BlitzRecorderPill.java), so 
 src/main/recorder_ui_android.cpp (`recorder_ui::hold`, `clip_started`, `clip_ended` → the activity's static
 `recorderHold` / `recorderClip`; the pill's natives `nativeState`, `nativeAction`, `nativeOverlap`, `nativeBandTop`).
 
-- **The hold** (☰ 3 s, hotkey + Select 3 s, live `RECORD hold`) as on the iPhone: the pill up, not recording; held
+- **The hold** (☰ 3 s, hotkey + ✕ 3 s, live `RECORD hold`) as on the iPhone: the pill up, not recording; held
   again, put away; held while recording, stopped and saved (the pill goes). Without a touch screen
   (`FEATURE_TOUCHSCREEN` missing: an Android TV) `recorderHold` says no and the hold starts or stops a clip as before.
   `recorder_ui::hold()` returns that (iOS: always true).

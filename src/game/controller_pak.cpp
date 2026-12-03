@@ -45,6 +45,9 @@
 #include <set>
 #include <random>
 #include <string>
+#if defined(_WIN32)
+#include <thread>  // the pak's closer (persist_block)
+#endif
 #include "../main/platform_compat.h"
 #include <utility>
 #include <ctime>
@@ -93,6 +96,57 @@ namespace {
     std::array<Pak, 4> paks;
     std::mutex paks_mutex;
 
+#if defined(_WIN32)
+    // Windows (2026-12-02): a Save is about a thousand 32-byte block writes, and opening the file, writing, flushing it
+    // to the disk and closing it for each (persist_block, as everywhere else) took 9.6 s per 1000 blocks on the Windows
+    // test PC (SATA SSD; the open and close alone 8.3 ms a block: Windows' file system filters, the antivirus scan on
+    // close), against 14 ms with the file kept open. The game stood still meanwhile: a 1.0.8 player's "game freezes when
+    // saving". So on Windows the pak stays open while the game writes it: each block goes to the system at once (fflush:
+    // an app crash doesn't lose it), and a second after the last write a thread flushes the file to the disk and closes
+    // it, off the game's thread. Under paks_mutex.
+    struct OpenFile {
+        FILE* f = nullptr;
+        std::chrono::steady_clock::time_point opened{}, last{};
+        int blocks = 0;  // written since it opened
+    };
+    std::array<OpenFile, 4> open_files;
+    bool closer_running = false;
+    constexpr auto close_after = std::chrono::seconds(1);
+
+    void close_open_file(OpenFile& o, const char* why) {
+        if (o.f == nullptr) return;
+        bool ok = fflush(o.f) == 0;
+        ok = (fsync(fileno(o.f)) == 0) && ok;
+        ok = (fclose(o.f) == 0) && ok;
+        o.f = nullptr;
+        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(o.last - o.opened).count();
+        fprintf(stderr, "[pak] %d block write(s) over %lld ms, %s (%s)\n", o.blocks, ms,
+                ok ? "on the disk" : "FAILED to flush to the disk", why);
+        o.blocks = 0;
+    }
+
+    void close_open_files(const char* why) {
+        for (OpenFile& o : open_files) close_open_file(o, why);
+    }
+
+    void closer() {
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            std::lock_guard lock{paks_mutex};
+            const auto now = std::chrono::steady_clock::now();
+            bool open = false;
+            for (OpenFile& o : open_files) {
+                if (o.f != nullptr && now - o.last >= close_after) close_open_file(o, "the game stopped writing");
+                open = open || o.f != nullptr;
+            }
+            if (!open) {
+                closer_running = false;
+                return;
+            }
+        }
+    }
+#endif
+
     // The stub guard (pak_guard.h): on for Advanced's paks only (Classic and Modern have no stubs, and must be free
     // to save over a slot that holds one, as an emulator would).
     bool guard_on = false;
@@ -116,6 +170,9 @@ namespace {
     // Save Sync import waiting for "the next start" (pak_restore, pak_sync_apply) goes in then.
     [[maybe_unused]] const bool pak_soft_reset = blitz::on_soft_reset("controller pak", [] {
         std::lock_guard lock{paks_mutex};
+#if defined(_WIN32)
+        close_open_files("restart");
+#endif
         for (Pak& p : paks) p = Pak{};
         guard_on = false;
         season_save_slot = -1;
@@ -435,6 +492,40 @@ namespace {
     // caller restores the block in memory and reports the error to the game.
     bool persist_block(Pak& pak, uint32_t block, std::string& error) {
         errno = 0;
+#if defined(_WIN32)
+        OpenFile& o = open_files[&pak - paks.data()];
+        if (o.f == nullptr) {
+            o.f = fopen(pak.path.string().c_str(), "r+b");
+            if (o.f == nullptr) {
+                error = strerror(errno);
+                return false;
+            }
+            o.opened = std::chrono::steady_clock::now();
+            o.blocks = 0;
+            if (!closer_running) {
+                closer_running = true;
+                try {
+                    std::thread(closer).detach();
+                } catch (...) {
+                    closer_running = false;
+                }
+            }
+        }
+        bool kept = fseek(o.f, (long)block * 32, SEEK_SET) == 0;
+        kept = kept && fwrite(pak.data.data() + block * 32, 1, 32, o.f) == 32;
+        kept = (fflush(o.f) == 0) && kept;
+        o.last = std::chrono::steady_clock::now();
+        o.blocks++;
+        if (!kept) {
+            error = errno != 0 ? strerror(errno) : "write failed";
+            fclose(o.f);  // the next write opens the file again
+            o.f = nullptr;
+            o.blocks = 0;
+            return false;
+        }
+        if (!closer_running) close_open_file(o, "no thread to close it later");  // as before: on the disk at once
+        return true;
+#else
         FILE* f = fopen(pak.path.string().c_str(), "r+b");
         if (f == nullptr) {
             error = strerror(errno);
@@ -452,6 +543,7 @@ namespace {
             ok = false;
         }
         return ok;
+#endif
     }
 }
 

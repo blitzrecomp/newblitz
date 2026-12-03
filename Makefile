@@ -18,6 +18,8 @@ test-screens:   ## Unit tests for Settings → Two Screens' presets and Custom L
 	@mkdir -p build/tests
 	clang++ -std=c++20 -O1 -g -Wall tests/two_screens_test.cpp -o build/tests/two_screens_test
 	build/tests/two_screens_test src/game/tall_view.cpp
+	clang++ -std=c++20 -O1 -g -Wall tests/ds_layout_test.cpp -o build/tests/ds_layout_test
+	build/tests/ds_layout_test
 
 test-cloud-ask: ## Unit tests for "Playing on multiple devices?" (src/game/cloud_ask.h): first run, after updates, 3 in all, Don't Ask Again
 	@mkdir -p build/tests

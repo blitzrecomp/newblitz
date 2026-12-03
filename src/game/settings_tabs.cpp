@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "blitz_media.h"
+#include "blitz_platform.h"
 #include "recompui/config.h"
 #include "settings_layout.h"
 #include "two_screens.h"
@@ -109,6 +110,15 @@ namespace blitz {
             if (ctx != recomp::config::OptionChangeContext::Permanent || !std::get<bool>(cur)) return;
             recompui::config::get_config("media").update_option_value("clips", false);
             firstrun_settings_row(12);  // done on the UI tick (firstrun.cpp → media.cpp)
+        });
+        // Screenshots (capture.cpp): how many and where (media.cpp refresh_tab writes the description), the folder opened.
+        c.add_bool_option("screenshots", "Screenshots", "Your screenshots.", false);
+        recompui::config::set_option_action("media", "screenshots", blitz::platform::desktop ? "Open Folder" : blitz::platform::phone ? "Open" : "Where?");
+        c.add_option_change_callback("screenshots", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                       recomp::config::OptionChangeContext ctx) {
+            if (ctx != recomp::config::OptionChangeContext::Permanent || !std::get<bool>(cur)) return;
+            recompui::config::get_config("media").update_option_value("screenshots", false);
+            media_open_screenshots();
         });
 #if defined(BLITZ_IOS)
         const char* roll = "Clips to Photos";

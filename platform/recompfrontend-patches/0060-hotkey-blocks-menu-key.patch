@@ -1,0 +1,13 @@
+diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
+--- a/recompui/src/base/ui_state.cpp
++++ b/recompui/src/base/ui_state.cpp
+@@ -895,7 +895,8 @@
+                 
+             case SDL_EventType::SDL_CONTROLLERBUTTONDOWN: {
+                 int sdl_key = cont_button_to_key(cur_event.cbutton);
+-                if (context_capturing_input && sdl_key) {
++                // BlitzRecomp: not with the hotkey held (Select as the hotkey is the menu's toggle key, and a combo's press isn't a key).
++                if (context_capturing_input && sdl_key && !blitz_hotkey_held()) {
+                     ui_state->context->ProcessKeyDown(convert_sdl_to_rml(sdl_key), 0);
+                     latest_controller_key_pressed = sdl_key;
+                     next_repeat_time = clock::now() + start_repeat_delay;

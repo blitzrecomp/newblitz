@@ -42,10 +42,12 @@ How each device's send works: [Sending to your devices](#sending-to-your-devices
 
 ### Advanced: install on a device by hand
 
-No computer to set it up from? The release page also has `NewBlitz-v<version>-Android.apk` and
-`NewBlitz-v<version>-iPhone.ipa`. Install it yourself, then pick your ROM on the device: the app's first screen says
-how to set it up from a computer, with **Pick a File Instead** below (on an iPhone you can also share the ROM to New
-Blitz from the Files app).
+No computer to set it up from? On an Android device, download
+[`NewBlitz-Android.apk`](https://github.com/blitzrecomp/newblitz/releases/latest/download/NewBlitz-Android.apk) (the
+same name every release, so [Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/blitzrecomp/newblitz)
+can keep it up to date), install it, open New Blitz and choose **Pick a File** to pick your ROM. The release page also
+has `NewBlitz-v<version>-iPhone.ipa`: its first screen says how to set it up from a computer, with **Pick a File
+Instead** below (or share the ROM to New Blitz from the Files app).
 
 Rather unzip than install? Each release also has `-macOS-arm64.zip`, `-Windows-x64.zip` and `-Linux-x64.tar.gz` (the
 app folder; the Linux one uses the system's SDL2, FreeType and Vulkan). RecompLauncher installs from those.
@@ -89,7 +91,7 @@ reports, once). Phones, handhelds and the PS5 have no Builder of their own. Each
 - **Android:** turn on USB debugging, connect the phone or handheld, and have
   [platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb`) installed. Blitz Builder →
   Phone or Handheld → Android → **Send over USB**. No `adb`? **Save the APK** saves the app with your ROM beside it:
-  copy both over, install the APK, and pick the ROM with **Pick a File Instead**.
+  copy both over, install the APK, and pick the ROM with **Pick a File**.
 - **iPhone / iPad:** Apple only installs apps you sign yourself, so the Builder doesn't send this one. Blitz Builder
   → Phone or Handheld → iPhone → **Save the iPhone app (.ipa)** makes `NewBlitz.ipa` with your ROM and setup already
   inside (Downloads → New Blitz for iPhone, on a Mac, Windows or Linux). We recommend
@@ -145,10 +147,11 @@ choose **Allow access** when Windows asks to let New Blitz use your network.
 | D-pad | D-pad | I J K L |
 | Start | Start | Return |
 
-Save states: F5 saves, F7 loads, F6 picks a slot. On a controller, hold the right stick pressed in (R3; L3 too on
-one-stick handhelds) as the hotkey: + R1 saves, + L1 loads, + □ / ○ picks the slot. Redo Play runs the last play again: hotkey + △ (or D-pad up), or F8.
+Save states: F5 saves, F7 loads, F6 picks a slot. On a controller, hold **Select** as the hotkey (Settings →
+Controls → Hotkey can make it R3 or L3): + R1 saves, + L1 loads, + □ / ○ picks the slot, + × takes a screenshot (the
+game's own picture). Tap Select alone, or press Select + Start, for the menu. Redo Play runs the last play again: hotkey + △ (or D-pad up), or F8.
 Playing on more than one device: Settings → Saves → **Cloud Sync** keeps your Controller Pak and season saves the
-same on each (encrypted, no account; not save states). Fullscreen: F11, or L3 + R3. Screenshots: F12. More, including tournaments, phones as controllers and playing on a TV:
+same on each (encrypted, no account; not save states). Fullscreen: F11, or L3 + R3. Screenshots: F12 (to Pictures → New Blitz). More, including tournaments, phones as controllers and playing on a TV:
 [docs/PLAYING.md](docs/PLAYING.md).
 
 ## How it's made
