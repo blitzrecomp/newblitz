@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.10 (2026-12-04)
+
+A Cheerleaders switch for playing with the family, and two small fixes.
+
+### Settings
+
+- **Cheerleaders: On / Off** (Settings -> Rules -> Game Flow; on by default). Off takes the cheerleader pictures out of
+  the Strategy Tips screen between quarters (the tips show on a plain stage curtain), out of the pictures for winning
+  it all in Arcade, Season or a Tournament (the statue and trophy instead), and out of the versus screen's code icons
+  (a football where the cheerleader was). Takes effect at the next of those screens, no restart.
+
+### Fixes
+
+- Settings -> DS with Screens: One no longer shows an empty CAMERA heading.
+
 ## 1.0.9 (2026-12-03)
 
 New Blitz goes two-screen: built for the Retroid Pocket Duo and other dual-screen handhelds, with Select as the

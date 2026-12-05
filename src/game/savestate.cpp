@@ -2284,6 +2284,7 @@ namespace blitz {
     void savestate_startup_prompt() {}
     void rescue_watch(double) {}  // no snapshots, no freeze rescue
     bool savestate_save_then(std::function<void(bool)>) { return false; }
+    void savestate_resume_next_start() {}  // Save & Restart: never reached (save_then fails), but config.cpp links it
 }
 extern "C" void blitz_savestate_tick(uint8_t*, recomp_context*) {}
 

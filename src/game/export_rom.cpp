@@ -77,6 +77,7 @@ namespace blitz {
     int export_venue(const std::string& abbr);
     uint8_t* monitor_rdram();                  // dev_monitor.cpp: set once the game's on_init ran
     uint32_t fs_cart_count(int mark);          // art_dropin.cpp: the file list a cart of that kind keeps
+    size_t fs_blobs_start();                   // art_dropin.cpp: where the app's own data past the file table starts (0 none)
     void export_rosters(int mode);             // content_pack_tp.cpp: the players Rosters asks for; -1 the app's own
 }
 
@@ -750,6 +751,7 @@ namespace {
 #endif
         auto cur = recomp::get_rom();
         std::vector<uint8_t> rom(cur.begin(), cur.end());
+        if (size_t blobs = blitz::fs_blobs_start(); blobs != 0 && blobs < rom.size()) rom.resize(blobs);  // the app's own (cheerleaders.cpp's curtain)
         if (rom.size() < ovl_rom_end) return "the game's ROM isn't loaded";
 #if BLITZ_ENGINE_ORIGINAL
         int uniforms = 0;

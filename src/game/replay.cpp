@@ -37,6 +37,7 @@ namespace blitz {
     bool settings_hold_pass();          // settings_hold.cpp: the game held under Settings
     bool settings_hold_keep();
     void settings_hold_held(bool on);
+    void cheerleaders_tick(uint8_t* rdram);  // cheerleaders.cpp
 }
 
 namespace {
@@ -130,6 +131,7 @@ extern "C" void blitz_heap_check(uint8_t* rdram, const char* when) {
 
 // The dispatcher's loop head, every time round (blitz2000.toml).
 extern "C" void blitz_replay_gate(uint8_t* rdram) {
+    blitz::cheerleaders_tick(rdram);  // cheerleaders.cpp: the file table as Settings → Rules → Cheerleaders says
     blitz::replay_phase = MEM_W(0, (gpr)phase_addr);
     blitz::replay_pause_menu = MEM_W(0, (gpr)pause_up_addr) != 0;
     // The play's phase, and each time it goes live: the snap, or a kickoff's kick, where the replay's next play starts. Read

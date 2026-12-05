@@ -54,6 +54,7 @@ namespace blitz::settings_layout {
         {"general", "instant_replay", "rules", false, nullptr},
         {"general", "skip_intros", "rules", false, "GAME FLOW"},
         {"general", "skip_rumble_screen", "rules", false, nullptr},
+        {"general", "cheerleaders", "rules", false, nullptr},
         // Teams: the Bracket tab folded in, after the rosters and Season.
         {"party", "names", "season", false, "BRACKET"},
         {"party", "series", "season", false, nullptr},

@@ -698,6 +698,15 @@ namespace {
     // own last): the number of added files registered at each mark, then (after the commit) of TOC entries.
     size_t fs_marks[blitz::fs_mark_count] = {};
     uint32_t fs_original = 0;
+    // Data with no TOC entry of its own (fs_register_blob), appended last: a game file's entry can be pointed at it while
+    // the game runs (fs_override_entry; cheerleaders.cpp). Where the first one starts in the ROM image (0: none), then each
+    // one's offset from the file system's start and size.
+    std::vector<std::vector<uint8_t>> fs_blobs_pending;
+    std::vector<std::pair<uint32_t, uint32_t>> fs_blobs_placed;
+    size_t fs_blobs_from = 0;
+    // TOC index -> the fields after the name (size, offset and packing words, big-endian, as the TOC has them) the running
+    // game's entry gets instead of the ROM image's. Game thread only (the dispatcher's tick and a state's load).
+    std::map<int32_t, std::vector<uint8_t>> fs_overrides;
 
     std::string fs_name(std::string name) {
         for (char& c : name) c = (char)std::tolower((unsigned char)c);
@@ -716,6 +725,10 @@ namespace {
         fs_committed = false;
         for (size_t& m : fs_marks) m = 0;
         fs_original = 0;
+        fs_blobs_pending.clear();
+        fs_blobs_placed.clear();
+        fs_blobs_from = 0;
+        fs_overrides.clear();
     });
 }
 
@@ -754,6 +767,31 @@ namespace blitz {
         for (char& c : n) c = (char)std::tolower((unsigned char)c);
         if (fs_committed || data.empty()) return;
         fs_pending.push_back({n, std::move(data)});
+    }
+
+    // Data for the ROM image with no TOC entry (before fs_commit_files, on_init): a game file's entry is pointed at it
+    // with fs_override_entry. Returns its number for fs_blob, or -1.
+    int fs_register_blob(std::vector<uint8_t> data) {
+        if (fs_committed || data.empty()) return -1;
+        fs_blobs_pending.push_back(std::move(data));
+        return (int)fs_blobs_pending.size() - 1;
+    }
+    // After fs_commit_files: where blob `k` is (offset from the file system's start, as a TOC entry has it) and its size.
+    bool fs_blob(int k, uint32_t& offset, uint32_t& size) {
+        if (k < 0 || (size_t)k >= fs_blobs_placed.size()) return false;
+        offset = fs_blobs_placed[k].first;
+        size = fs_blobs_placed[k].second;
+        return true;
+    }
+    // Where the blobs start in the ROM image (Export ROM leaves them off a cart), or 0.
+    size_t fs_blobs_start() { return fs_blobs_from; }
+
+    // The running game's entry `index` takes `fields` (the TOC's words after the name: 16 bytes in the original game's
+    // 'fs' TOC, 12 in team+'s 'zs') in place of the ROM image's, from fs_restore_entry's next call; empty: the ROM
+    // image's again. Game thread.
+    void fs_override_entry(int32_t index, std::vector<uint8_t> fields) {
+        if (fields.empty()) fs_overrides.erase(index);
+        else fs_overrides[index] = std::move(fields);
     }
 
     // The TOC index of a file added with fs_register_file, once committed; -1 otherwise.
@@ -813,7 +851,8 @@ namespace blitz {
     // Make the running game's TOC entry `index` (in RDRAM) match the ROM image's: its size, offset and
     // packing words, after the name (which must match). A save state from an older build can carry TOC
     // entries that build pointed elsewhere in its own ROM image (its PlayStation icons, past the ROM end),
-    // where this build has other data. Returns true when the entry was changed.
+    // where this build has other data. An entry with an override (fs_override_entry) takes that instead.
+    // Returns true when the entry was changed.
     bool fs_restore_entry(uint8_t* rdram, int32_t index) {
         auto rom = recomp::get_rom();
         auto be = [&](size_t o) { return (uint32_t)rom[o] << 24 | (uint32_t)rom[o + 1] << 16 | (uint32_t)rom[o + 2] << 8 | rom[o + 3]; };
@@ -831,10 +870,13 @@ namespace blitz {
         for (size_t k = 0; k < ns; k += 4) {  // same file?
             if ((uint32_t)MEM_W((int32_t)k, (gpr)(int32_t)r) != be(e + k)) return false;
         }
+        auto ov = fs_overrides.find(index);
+        const uint8_t* o = ov != fs_overrides.end() && ov->second.size() == es - ns ? ov->second.data() : nullptr;
         bool changed = false;
         for (size_t k = ns; k < es; k += 4) {
-            if ((uint32_t)MEM_W((int32_t)k, (gpr)(int32_t)r) != be(e + k)) {
-                MEM_W((int32_t)k, (gpr)(int32_t)r) = (int32_t)be(e + k);
+            uint32_t want = o ? (uint32_t)o[k - ns] << 24 | (uint32_t)o[k - ns + 1] << 16 | (uint32_t)o[k - ns + 2] << 8 | o[k - ns + 3] : be(e + k);
+            if ((uint32_t)MEM_W((int32_t)k, (gpr)(int32_t)r) != want) {
+                MEM_W((int32_t)k, (gpr)(int32_t)r) = (int32_t)want;
                 changed = true;
             }
         }
@@ -849,17 +891,18 @@ namespace blitz {
         return (uint32_t)MEM_W(0xC, (gpr)(int32_t)hdr);
     }
 
-    // On_init, after the art drop-in and every fs_register_file.
+    // On_init, after the art drop-in and every fs_register_file (and fs_register_blob).
     void fs_commit_files() {
         if (fs_committed) return;
         fs_committed = true;
-        if (fs_pending.empty()) return;
+        if (fs_pending.empty() && fs_blobs_pending.empty()) return;
         auto cur = recomp::get_rom();
         auto be = [&](size_t o) { return (uint32_t)cur[o] << 24 | (uint32_t)cur[o + 1] << 16 | (uint32_t)cur[o + 2] << 8 | cur[o + 3]; };
         if (cur.size() < fs_base + 16) return;
         uint32_t magic = be(fs_base) >> 16;
         if (magic != 0x7A73 && magic != 0x6673) {
             fprintf(stderr, "[fs] unknown file system: %zu file(s) not added\n", fs_pending.size());
+            fs_blobs_pending.clear();
             return;
         }
         bool zs = magic == 0x7A73;
@@ -868,18 +911,21 @@ namespace blitz {
         uint32_t count = be(fs_base + 12);
         if (count > 0x10000 || toc < fs_base || toc + count * es > cur.size()) {
             post_notice("The game's file list looks damaged, so the extra button icons weren't added.");
+            fs_blobs_pending.clear();
             return;
         }
         // The copy gets its final size up front: growing it would move it with the game's image still held, three
-        // ROMs at once. (Each file: up to 15 bytes of padding, then its data; then padding and the longer TOC.)
+        // ROMs at once. (Each file: up to 15 bytes of padding, then its data; then padding and the longer TOC; then
+        // each blob, padded.)
         size_t need = cur.size() + 15 + (count + fs_pending.size()) * es;
         for (const NewFile& f : fs_pending) need += 15 + f.data.size();
+        for (const auto& b : fs_blobs_pending) need += 15 + b.size();
         std::vector<uint8_t> rom;
         rom.reserve(need);
         rom.assign(cur.begin(), cur.end());
         auto put = [&](size_t o, uint32_t v) { for (int i = 0; i < 4; i++) rom[o + i] = (uint8_t)(v >> (24 - 8 * i)); };
         std::vector<uint8_t> table(cur.begin() + toc, cur.begin() + toc + count * es);
-        fs_original = count;
+        if (!fs_pending.empty()) fs_original = count;
         for (NewFile& f : fs_pending) {
             rom.resize((rom.size() + 15) & ~size_t(15));
             uint32_t off = (uint32_t)(rom.size() - fs_base), size = (uint32_t)f.data.size();
@@ -895,12 +941,27 @@ namespace blitz {
             fs_added[f.name] = (int32_t)(table.size() / es);
             table.insert(table.end(), e.begin(), e.end());
         }
-        rom.resize((rom.size() + 15) & ~size_t(15));
-        put(fs_base + 8, (uint32_t)(rom.size() - fs_base));
-        put(fs_base + 12, (uint32_t)(table.size() / es));
-        rom.insert(rom.end(), table.begin(), table.end());
-        fprintf(stderr, "[fs] %zu file(s) added: TOC %u -> %zu entries\n", fs_pending.size(), count, table.size() / es);
-        fs_pending.clear();
+        if (!fs_pending.empty()) {
+            rom.resize((rom.size() + 15) & ~size_t(15));
+            put(fs_base + 8, (uint32_t)(rom.size() - fs_base));
+            put(fs_base + 12, (uint32_t)(table.size() / es));
+            rom.insert(rom.end(), table.begin(), table.end());
+            fprintf(stderr, "[fs] %zu file(s) added: TOC %u -> %zu entries\n", fs_pending.size(), count, table.size() / es);
+            fs_pending.clear();
+        }
+        // The blobs last, after the TOC: nothing before them moves, and no TOC entry names them.
+        if (!fs_blobs_pending.empty()) {
+            rom.resize((rom.size() + 15) & ~size_t(15));
+            fs_blobs_from = rom.size();
+            for (auto& b : fs_blobs_pending) {
+                rom.resize((rom.size() + 15) & ~size_t(15));
+                fs_blobs_placed.emplace_back((uint32_t)(rom.size() - fs_base), (uint32_t)b.size());
+                rom.insert(rom.end(), b.begin(), b.end());
+                std::vector<uint8_t>().swap(b);
+            }
+            fprintf(stderr, "[fs] %zu blob(s) after the file table\n", fs_blobs_pending.size());
+            fs_blobs_pending.clear();
+        }
         recomp::set_rom_contents(std::move(rom));
     }
 }

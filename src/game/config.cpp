@@ -292,6 +292,7 @@ namespace blitz {
     void two_screens_tab_visible(bool visible);
     void settings_hold_redraw();                // settings_hold.cpp: shown on the moment held under Settings
     extern std::atomic<bool> settings_freeze_on;
+    void cheerleaders_set(bool on);             // cheerleaders.cpp: Rules → Cheerleaders
     std::atomic<bool> ds_screens_step{false};
     void ds_screens_next() { ds_screens_step = true; }  // controllers.cpp, the game thread: done in ds_screens_update
     // The hotkey + D-pad down (controllers.cpp) or F10 (capture.cpp), from any thread: Screen Shape's next choice, on the UI
@@ -1029,6 +1030,19 @@ void blitz::init_config() {
         "Go straight from Controller Select to team select, without the \"please insert Rumble Paks\" screen. "
         "Rumble works the same either way.",
         true);  // on for a new install (a saved setting stays): the screen means nothing without a Rumble Pak
+    // Cheerleaders (cheerleaders.cpp; a player's request, 2026-12-04): their pictures out of the game's screens. Takes effect
+    // at the next screen that shows one, no restart.
+    general.add_bool_option(
+        "cheerleaders",
+        "Cheerleaders",
+        "The cheerleader pictures on the Strategy Tips screen between quarters, and on the pictures for winning it all in "
+        "Arcade, Season or a Tournament. <b>Off</b>: the tips show on a plain stage curtain, and the winning pictures show "
+        "the statue and trophy.",
+        true);
+    general.add_option_change_callback("cheerleaders", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                          recomp::config::OptionChangeContext) {
+        blitz::cheerleaders_set(std::get<bool>(cur));
+    });
     general.add_bool_option(
         "experimental_resume",
         "Resume Interrupted Games",

@@ -17,7 +17,7 @@ checks every 1.0.4 General id still exists and is either kept on General or plac
 | **Controls** | CONTROLLER, above the button mappings: Player 1 Rumble, Rumble Strength, Joystick Deadzone, Button Icons, Fullscreen Button (computers), Touch Controls (phones), Background Input (computers) | General |
 | **Players** | unchanged | — |
 | **Teams** | its own rows (Game, League, Rosters, Lineups, Roster Room, Season, Tiebreakers…), then BRACKET: Player Names, Each Round, Matchups, Create Tournament, Show Standings | Bracket tab (hidden now; `party.json` unchanged) |
-| **Rules** | its own rows, then DO-OVERS: Redo Play, Instant Replay; GAME FLOW: Skip Intro Screens, Skip Rumble Pak Screen | General |
+| **Rules** | its own rows, then DO-OVERS: Redo Play, Instant Replay; GAME FLOW: Skip Intro Screens, Skip Rumble Pak Screen, Cheerleaders (1.0.10) | General |
 | **Saves** (new, `saves.json`) | SAVE STATES: Save State Buttons, Resume Interrupted Games; CONTROLLER PAK: Controller Pak Backups, Save Sync (when that branch is in); then rows other features add; ALL YOUR DATA: Reset Data, Restore a Backup | General |
 | **Add-Ons** | unchanged | — |
 

@@ -444,6 +444,7 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/game/team_store_original.cpp
     ${CMAKE_SOURCE_DIR}/src/game/engine32.cpp
     ${CMAKE_SOURCE_DIR}/src/game/art_dropin.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/cheerleaders.cpp
     ${CMAKE_SOURCE_DIR}/src/game/button_glyphs.cpp
     ${CMAKE_SOURCE_DIR}/src/game/team_select.cpp
     ${CMAKE_SOURCE_DIR}/src/game/play_log.cpp

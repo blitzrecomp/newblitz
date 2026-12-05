@@ -18,6 +18,7 @@ namespace blitz {
     void uniform_sets_register(int pass);  // uniform_picker.cpp: 0 the 2026 home and away, 1 the rest
     void fs_mark(int mark);                 // art_dropin.cpp: 0 league, 1 Lite: Season, 2 every uniform set
     void e32_register_app_files();          // engine32.cpp: the credits page
+    void cheerleaders_register();           // cheerleaders.cpp: the tips page's curtain (Cheerleaders: Off)
 #if BLITZ_MODERN
     void art_init();       // art_dropin.cpp
     void art_install_extras(uint8_t* rdram);
@@ -66,6 +67,7 @@ namespace blitz {
 #if BLITZ_MODERN
         if (!original) probowl_register_files();  // Pro Bowl art (tools/make_probowl_art.py)
 #endif
+        cheerleaders_register();  // no TOC entry: Original 1999 too
         fs_commit_files();  // then every registered file goes into the file system, before fs_init
         dev_input_game_started();
         monitor_set_rdram(rdram);

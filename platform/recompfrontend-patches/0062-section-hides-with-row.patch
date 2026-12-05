@@ -1,0 +1,70 @@
+diff --git a/recompui/src/config/ui_config_page_options_menu.cpp b/recompui/src/config/ui_config_page_options_menu.cpp
+index 739ae99..cf9e97e 100644
+--- a/recompui/src/config/ui_config_page_options_menu.cpp
++++ b/recompui/src/config/ui_config_page_options_menu.cpp
+@@ -32,17 +32,29 @@ namespace {
+         return browses;
+     }
+ 
+-    // Blitz '27 section row: cyan caps, a soft rule filling the rest, and an optional live count in green.
++    // Blitz '27 section row: cyan caps, a soft rule filling the rest, and an optional live count in green. It hides with
++    // the row it heads (a section's first row): no empty heading over rows that aren't there (Blitz: CAMERA on DS with
++    // Screens: One).
+     class ConfigSectionRow : public Element {
+         Label *count_label = nullptr;
+         std::function<std::string()> count;
+         std::string shown;
++        recomp::config::Config *config = nullptr;
++        size_t index = 0;
++        int hidden = -1;  // as last drawn; -1 not yet
+     protected:
+         std::string_view get_type_name() override { return "ConfigSectionRow"; }
+         void process_event(const Event &e) override {
+             if (e.type != EventType::Update) {
+                 return;
+             }
++            if (config) {
++                const int now = config->is_config_option_hidden(index) ? 1 : 0;
++                if (now != hidden) {
++                    hidden = now;
++                    set_display(now ? Display::None : Display::Flex);
++                }
++            }
+             if (count) {
+                 std::string now = count();
+                 if (now != shown) {
+@@ -53,8 +65,9 @@ namespace {
+             queue_update();
+         }
+     public:
+-        ConfigSectionRow(ResourceId rid, Element *parent, const std::string &label, std::function<std::string()> count_fn)
+-            : Element(rid, parent, Events(EventType::Update), "div", false), count(std::move(count_fn)) {
++        ConfigSectionRow(ResourceId rid, Element *parent, const std::string &label, std::function<std::string()> count_fn,
++                         recomp::config::Config *config_ = nullptr, size_t index_ = 0)
++            : Element(rid, parent, Events(EventType::Update), "div", false), count(std::move(count_fn)), config(config_), index(index_) {
+             ContextId context = get_current_context();
+             set_display(Display::Flex);
+             set_align_items(AlignItems::Center);
+@@ -74,8 +87,12 @@ namespace {
+                 count_label = context.create_element<Label>(this, "", theme::Typography::LabelMD);
+                 count_label->set_font_size(30.0f);
+                 count_label->set_color(theme::color::Success);
+-                queue_update();
+             }
++            if (config && config->is_config_option_hidden(index)) {
++                hidden = 1;
++                set_display(Display::None);
++            }
++            queue_update();
+         }
+     };
+ }
+@@ -123,7 +140,7 @@ ConfigOptionElement *create_option_row(ContextId context, Element *parent, recom
+     ConfigOptionElement *element = nullptr;
+     const std::string key = config->id + "/" + config_option.id;
+     if (auto section = option_sections().find(key); section != option_sections().end()) {
+-        context.create_element<ConfigSectionRow>(parent, section->second.label, section->second.count);
++        context.create_element<ConfigSectionRow>(parent, section->second.label, section->second.count, config, i);
+     }
+     if (auto action = option_actions().find(key); action != option_actions().end() &&
+         config_option.type == recomp::config::ConfigOptionType::Bool) {
