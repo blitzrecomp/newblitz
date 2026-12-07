@@ -532,6 +532,43 @@ public class BlitzActivity extends SDLActivity {
     }
 
     /**
+     * Export ROM (1.0.11): a file the app made (an exported .z64) copied to the phone's Downloads/New Blitz through
+     * MediaStore (no permission needed for the app's own new entries), where file managers, a USB cable and emulator apps
+     * find it. False if MediaStore wouldn't take it: the file stays where it is.
+     */
+    public static boolean addFileToDownloads(String path, String mime) {
+        final BlitzActivity a = current;
+        if (a == null) return false;
+        File src = new File(path);
+        android.content.ContentResolver resolver = a.getContentResolver();
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, src.getName());
+        values.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime);
+        values.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/New Blitz");
+        values.put(android.provider.MediaStore.Downloads.IS_PENDING, 1);
+        Uri uri = null;
+        try {
+            uri = resolver.insert(android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+            if (uri == null) return false;
+            try (InputStream in = new FileInputStream(src); OutputStream out = resolver.openOutputStream(uri)) {
+                if (out == null) throw new java.io.IOException("no stream");
+                byte[] buf = new byte[1 << 16];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+            values.clear();
+            values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0);
+            resolver.update(uri, values, null, null);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "addFileToDownloads " + path + ": " + e);
+            if (uri != null) {
+                try { resolver.delete(uri, null, null); } catch (Exception ignored) { /* as it is */ }
+            }
+            return false;
+        }
+    }
+
+    /**
      * Add-Ons' Open Folder: the system's Files app at New Blitz's folder, through the app's own documents provider
      * (BlitzFolder), which also lists it in the Files app's sidebar and every picker. False when no app takes it: the game
      * then says where the folder is.

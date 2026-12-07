@@ -79,6 +79,9 @@ namespace blitz {
     uint32_t fs_cart_count(int mark);          // art_dropin.cpp: the file list a cart of that kind keeps
     size_t fs_blobs_start();                   // art_dropin.cpp: where the app's own data past the file table starts (0 none)
     void export_rosters(int mode);             // content_pack_tp.cpp: the players Rosters asks for; -1 the app's own
+#ifdef __ANDROID__
+    bool android_add_to_downloads(const std::string& path, const std::string& mime);  // platform_android.cpp
+#endif
 }
 
 namespace {
@@ -926,6 +929,16 @@ namespace {
 #ifdef __PROSPERO__
         // BRANDING: PS5 export folder name shown to the user
         const char* where = "/data/blitzrecomp/exports (copy it off over FTP)";
+#elif defined(__ANDROID__)
+        // The phone's Downloads → New Blitz (MediaStore, no permission needed), where a file manager, a USB cable or an
+        // emulator app finds it; the app's own copy goes once it's there. If MediaStore won't take it, it stays in
+        // New Blitz's folder (the Files app lists it; Add-Ons → Open Folder).
+        const char* where = "New Blitz's folder \xE2\x86\x92 Exports (Add-Ons \xE2\x86\x92 Open Folder)";
+        if (blitz::android_add_to_downloads(out.string(), "application/octet-stream")) {
+            where = "Downloads \xE2\x86\x92 New Blitz";
+            std::filesystem::remove(out, ec);
+            out = std::filesystem::path("Download") / "New Blitz" / name;  // what Blitz Builder's last screen shows
+        }
 #else
         const char* where = "Downloads";
 #endif
@@ -979,6 +992,44 @@ namespace blitz {
         recompui::update_game_mod_id(blitz::mod_game_id);
         recomp::start_game(game_id, {});
         recompui::hide_all_contexts();
+    }
+
+    void on_init(uint8_t* rdram, recomp_context* ctx);  // game_init.cpp
+#if BLITZ_MODERN
+    bool original_game();  // adv_mode.cpp: Game → Original 1999
+#endif
+
+    // --export-rom (main.cpp, 1.0.11): the same export with no game, no window and no graphics, for a computer whose
+    // graphics can't run the app (an old laptop without Vulkan: "Unable to initialize Vulkan" on Windows). The ROM image
+    // is built the way a game start builds it: the stored ROM, then game_init.cpp's on_init on a scratch RDRAM (as the
+    // PSP kit maker does), which adds the art, uniform sets and league files; the teams come from the pack apply on
+    // export_now's own scratch copy, as they always do. kind: the Export screen's shortcut (3 Lite: Arcade, 1 Lite:
+    // Season, 0 Full, 4 Original 1999). One export per process: the team store and file list are built once.
+    std::string export_rom_headless(uint32_t kind, std::string& detail, std::string& path) {
+        std::u8string id = blitz::game_id;
+        recomp::check_all_stored_roms();
+        if (!recomp::load_stored_rom(id)) return "no ROM is stored yet";
+        static std::vector<uint8_t> ram(8u << 20, 0);  // monitor_rdram() points here once on_init has run
+        recomp_context ctx{};
+        blitz::on_init(ram.data(), &ctx);
+#if BLITZ_ENGINE_ORIGINAL
+#if BLITZ_MODERN
+        if (blitz::original_game()) kind = 4;  // Game → Original 1999: its one shortcut
+        else if (kind == 4) kind = 3;
+#endif
+#else
+        kind = 0;  // the one shortcut these builds have
+#endif
+        recomp::config::Config& c = recompui::config::get_config("export");
+        export_applying = true;
+        c.update_option_value("export_preset", kind);
+        export_preset_values(kind);
+        export_applying = false;
+        c.save_config();  // kept, as the Export screen's shortcut keeps it
+        last_path.clear();
+        std::string problem = export_now(detail);
+        path = last_path;
+        return problem;
     }
 }
 

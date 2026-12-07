@@ -30,10 +30,10 @@ add_custom_command(TARGET BlitzRecompiled POST_BUILD
     # The app's resources (BLITZ_STAGE_RESOURCES, the root CMakeLists.txt)
     ${BLITZ_STAGE_RESOURCES}
 
-    # Runtime libraries: SDL2 (RT64's x64 build; FreeType is linked in), and DXC's, which RT64 loads before it picks a
+    # Runtime libraries: SDL2 (2.32.10 when fetched, the root CMakeLists.txt; FreeType is linked in), and DXC's, which RT64 loads before it picks a
     # graphics API (rt64_dynamic_libraries.cpp), even when that API is Vulkan. DXC needs the Visual C++ runtime, shipped
     # beside it (tools/windows/fetch_vc_runtime.sh) so a PC without the redistributable still starts.
-    COMMAND ${CMAKE_COMMAND} -E copy ${BLITZ_WIN_DEPS}/SDL2-2.26.3/lib/x64/SDL2.dll ${BLITZ_RESOURCE_DIR}/
+    COMMAND ${CMAKE_COMMAND} -E copy ${sdl2_SOURCE_DIR}/lib/x64/SDL2.dll ${BLITZ_RESOURCE_DIR}/
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxcompiler.dll ${BLITZ_RESOURCE_DIR}/
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxil.dll ${BLITZ_RESOURCE_DIR}/
     COMMAND ${CMAKE_COMMAND} -E copy ${BLITZ_VC_RUNTIME} ${BLITZ_RESOURCE_DIR}/

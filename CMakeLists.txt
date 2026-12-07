@@ -263,8 +263,16 @@ elseif (ANDROID)
         INTERFACE_LINK_LIBRARIES z)
 elseif (WIN32)
     set(BLITZ_WIN_DEPS ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/mupen64plus-win32-deps)
-    set(sdl2_SOURCE_DIR ${BLITZ_WIN_DEPS}/SDL2-2.26.3)
-    set(SDL2_DIR ${BLITZ_WIN_DEPS}/SDL2-2.26.3/cmake CACHE PATH "SDL2 package (RT64's Windows x64 build)" FORCE)
+    # SDL2 2.32.10 (tools/windows/fetch_sdl2.sh, the Makefile's Windows targets fetch it): 2.26.3's controller handling
+    # crashed on a PS5 pad unplugged and plugged in again (1.0.11). RT64's own code still compiles against its bundled
+    # 2.26.3 headers (same ABI); this SDL2.dll is the one shipped. Without the fetch: RT64's 2.26.3, as before.
+    if (EXISTS ${CMAKE_SOURCE_DIR}/build/windows/sdl2/SDL2-2.32.10/cmake/sdl2-config.cmake)
+        set(sdl2_SOURCE_DIR ${CMAKE_SOURCE_DIR}/build/windows/sdl2/SDL2-2.32.10)
+    else()
+        set(sdl2_SOURCE_DIR ${BLITZ_WIN_DEPS}/SDL2-2.26.3)
+    endif()
+    message(STATUS "Windows SDL2: ${sdl2_SOURCE_DIR}")
+    set(SDL2_DIR ${sdl2_SOURCE_DIR}/cmake CACHE PATH "SDL2 package (Windows x64)" FORCE)
     set(FREETYPE_DIR ${BLITZ_WIN_DEPS}/freetype-2.13.0)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Linux x86_64 (docs/PLATFORMS.md; ROADMAP.md): cross-built on the Mac against a Debian 12 sysroot
@@ -455,6 +463,7 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/game/opponent_select.cpp
     ${CMAKE_SOURCE_DIR}/src/game/crew.cpp
     ${CMAKE_SOURCE_DIR}/src/game/season_pregame.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/team_select_bar.cpp
     ${CMAKE_SOURCE_DIR}/src/game/roster_room.cpp
     ${CMAKE_SOURCE_DIR}/src/game/mixed_uniforms.cpp
     ${CMAKE_SOURCE_DIR}/src/game/uv_overrides.cpp

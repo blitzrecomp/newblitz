@@ -37,6 +37,7 @@ extern "C" {
 }
 
 namespace blitz {
+    void tsbar_reset();  // team_select_bar.cpp: a new team select, the CPU difficulty back to the team's own
     int checkpoint_opponent(uint8_t* rdram, int human_side, int human_team);  // checkpoint.cpp, or -1
 }
 
@@ -128,6 +129,7 @@ extern "C" {
         g = State{};
         wr(rdram, chosen, -1);
         wr(rdram, chosen + 4, -1);
+        blitz::tsbar_reset();
     }
 
     // The CPU side's selection process, parked at its join test: let it in once the player has picked.

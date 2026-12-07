@@ -1616,10 +1616,47 @@ namespace {
         if (lp.skin >= 0) t.set_skin(s, lp.skin);
     }
 
+    // The NFL's live CPU skill (Settings → Teams → CPU Skill, rosters_live.cpp) over the store's teams, or 1999's own (as
+    // packed) when it's off or nothing has downloaded. Returns a text for the values in the store now, to compare.
+    std::string lay_cpu_skill() {
+        blitz::teamdata::Store& st = blitz::teamdata::store();
+        auto live = blitz::cpu_skill_live();
+        std::string sig = live ? live->label() + ":" : "1999:";
+        for (const std::string& f : franchise_by_slot) {
+            blitz::teamdata::Team* t = st.find(f);
+            if (!t) continue;
+            auto it = live ? live->skill.find(f) : std::map<std::string, int>::const_iterator{};
+            int v = live && it != live->skill.end() ? it->second : st.packed_cpu(f);
+            if (v >= 0) t->set_cpu_skill(v);
+            sig += f + std::to_string(v) + ",";
+        }
+        return sig;
+    }
+    std::string skill_laid;  // lay_cpu_skill's text for what the game's tables hold (the game thread's)
+
+    void log_cpu_skill(const std::string& sig) {
+        static std::string logged;
+        if (logged == sig) return;
+        logged = sig;
+        blitz::teamdata::Store& st = blitz::teamdata::store();
+        auto live = blitz::cpu_skill_live();
+        std::string line = live ? live->label() : "1999 (the game's own)";
+        line += " (";
+        bool first = true;
+        for (const std::string& f : franchise_by_slot) {
+            if (blitz::teamdata::Team* t = st.find(f)) {
+                line += (first ? "" : ", ") + f + " " + std::to_string((int)t->cpu);
+                first = false;
+            }
+        }
+        fprintf(stderr, "[skill] NFL CPU skill: %s)\n", line.c_str());
+    }
+
     // The lineup's players, then (crews) each team's saved crew, over the packed teams in the store.
     void lay_players(const std::shared_ptr<const blitz::Lineup>& lineup, bool crews) {
         blitz::teamdata::Store& st = blitz::teamdata::store();
         st.restore_packed();
+        lay_cpu_skill();
         for (const std::string& f : franchise_by_slot) {
             blitz::teamdata::Team* t = st.find(f);
             if (!t) continue;
@@ -1685,7 +1722,24 @@ namespace {
             fprintf(stderr, "[rosters] lineup: %s\n", label.c_str());
         }
         lay_players(lineup, true);
+        skill_laid = lay_cpu_skill();
+        log_cpu_skill(skill_laid);
+#if BLITZ_TEAMPLUS
+        blitz::teamdata::store().write(rdram);  // a CPU skill isn't a player record: the whole block
+#else
         blitz::teamdata::store().write_players(rdram);
+#endif
+    }
+
+    // New skill data (a download), or the CPU Skill setting changed, since the tables were written: laid and written now,
+    // so this team select shows it (like League Lineups). Only the CPU skill: nothing else in the store is touched.
+    [[maybe_unused]] void cpu_skill_refresh(uint8_t* rdram) {
+        if (!active || active->id != "blitz2026" || active->league || franchise_by_slot.empty()) return;
+        std::string sig = lay_cpu_skill();
+        if (sig == skill_laid) return;
+        skill_laid = sig;
+        log_cpu_skill(sig);
+        blitz::teamdata::store().write(rdram);
     }
 }
 
@@ -1805,6 +1859,7 @@ namespace {
 extern "C" void blitz_e32_team_select(uint8_t* rdram) {
     // League Lineups changed since the menus loaded: laid now, so this team select shows it (not only the next game).
     if (teams_built && blitz::league_active()) league_lineup_lay(rdram, true, true);
+    if (teams_built) cpu_skill_refresh(rdram);
     if (!teams_built || MEM_W(0, (gpr)(int32_t)first_uniform_part) != 0) return;
     fprintf(stderr, "[e32] team tables were empty at team select: written again\n");
     fflush(stderr);

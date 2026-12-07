@@ -121,7 +121,7 @@ namespace blitz {
         bool league = !o && blitz::league_selected();
         season.update_option_hidden("league", o);
         season.update_option_hidden("rosters", o || league);
-        for (const char* id : {"lineups", "roster_room"}) season.update_option_hidden(id, o || none || league);
+        for (const char* id : {"lineups", "roster_room", "cpu_skill"}) season.update_option_hidden(id, o || none || league);
         blitz::league_lineups_row(o || none || !league);  // a league pak with a current lineup has its own Lineups row
         season.update_option_hidden("season_mode", o || none);
         // Content updates (rosters, uniforms and the posted paks, 1.0.6) mean something in either game: the paks come
@@ -129,6 +129,7 @@ namespace blitz {
         season.update_option_hidden("live_rosters", false);
         recomp::config::Config& rules = recompui::config::get_config("rules");
         for (const char* id : {"uniform_picker", "cpu_uniforms", "pick_crew"}) rules.update_option_hidden(id, o || none);
+        rules.update_option_hidden("team_select_bar", o);  // the original game's team select is as it shipped
         blitz::autopilot_original_game(o);  // Original 1999's Autopilot plays at the teams' own (autopilot.cpp; the row is dev-only too)
     }
 

@@ -217,6 +217,22 @@ namespace {
 #endif
     }
 
+    // Recommended (not Original 1999): Receiver Buttons on and Play Art at First Break (team, 2026-12-06), on top of
+    // the defaults, which stay opt-in for everyone who never chose Recommended.
+    void recommended_rules() {
+        if (original_chosen()) return;
+        try {
+            recomp::config::Config& rules = recompui::config::get_config("rules");
+            rules.update_option_value("receiver_buttons", true);
+            rules.update_option_value("play_art", (uint32_t)1);
+            rules.save_config();
+            fprintf(stderr, "[firstrun] recommended: Receiver Buttons on, Play Art First Break\n");
+        }
+        catch (const std::exception& e) {
+            fprintf(stderr, "[firstrun] recommended rules: %s\n", e.what());
+        }
+    }
+
     void set_game(uint32_t v) {
 #if BLITZ_MODERN
         recomp::config::Config& season = recompui::config::get_config("season");
@@ -873,12 +889,13 @@ namespace {
                 s = base("Set it up for you?",
                          std::string(original_chosen() ? "The recommended setup plays the original game as it was, with hints "
                                                          "the first time you reach each screen."
-                                                       : "The recommended setup plays great out of the box: the game's own "
-                                                         "controls, and hints the first time you reach each screen.") +
-                             "\n\nCustomize opens the house rules (Madden-style Receiver Buttons, the play clock, realism ...) "
+                                                       : "The recommended setup plays great out of the box: Madden-style "
+                                                         "Receiver Buttons (each receiver gets his own button, his route shown "
+                                                         "to its first break), and hints the first time you reach each screen.") +
+                             "\n\nCustomize opens the house rules (the play clock, realism ...) "
                              "and every other setting. Setup goes on when you close them.");
                 s.actions = {
-                    act("Recommended", "recommended", [] { st.customize = false; next(); }),
+                    act("Recommended", "recommended", [] { st.customize = false; recommended_rules(); next(); }),
                     act("Customize", "customize", [] {
                         st.customize = true;
                         go(CustomizeWait);

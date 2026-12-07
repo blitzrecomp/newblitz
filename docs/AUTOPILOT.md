@@ -77,7 +77,8 @@ is good). What the function does (build/research/AUTOPILOT_LOPSIDED.md, build/an
   `0x80283BE8` for four players).
 - **Both sides human** (`0x80324960`): with a gap of 2 or more, the leader gets 5 - gap/4 and the trailer 5 + (gap+2)/4
   (0..10), plus power-ups; No CPU Assistance (`0x80282EA8`) turns that off (both 5).
-- **One human** (`0x80324A8C`): the CPU's base is its drone_base + the player's record bonus (`func_8025F098`) + 1 for
+- **One human** (`0x80324A8C`): the CPU's base is its drone_base + the mode's Difficulty option ({-3, 0, +3}[options & 3], `func_8025A26C`'s options
+  word; docs/CPU_SKILL.md) + 1 for
   `0x80367D84` >= 2 and >= 4, held to 3..11; three thresholds per base level at main `0x80283E48`. Player ahead (or tied):
   the player's side 5 - gap/4 (not under 0), the CPU's base + (gap+2)/4 (to 11, but held at 10 while the gap is under the
   first threshold). CPU ahead: the CPU's base - gap/4 (not under the second threshold), the player's 5 + (gap+2)/4 (not
@@ -101,7 +102,7 @@ team+ take it from there): while Autopilot plays and the human bits are 0, the t
 
 Why a hook and not the game's own path with a faked human bit: faking the leader as human inside the function would
 give the leader the player's flat 5 (not its team's skill), feed the leader's plays into the repeat-play history, add
-the player's record bonus, and set the weak-CPU flag that hands a leading low-skill CPU level 0 and the "player" 10.
+the Difficulty option, and set the weak-CPU flag that hands a leading low-skill CPU level 0 and the "player" 10.
 Rewriting the two levels after the function keeps the game's arithmetic and none of those side effects, and needs no
 address that differs between the engines (it only reads the levels, the scores and the quarter).
 

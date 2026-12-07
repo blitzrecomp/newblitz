@@ -1,0 +1,54 @@
+diff --git a/recompui/include/recompui/recompui.h b/recompui/include/recompui/recompui.h
+index eeac903..80cce34 100644
+--- a/recompui/include/recompui/recompui.h
++++ b/recompui/include/recompui/recompui.h
+@@ -60,6 +60,7 @@ namespace recompui {
+     bool is_context_capturing_mouse();
+     bool is_any_context_shown();
+     ContextId try_close_current_context();
++    ContextId try_get_current_context();  // BlitzRecomp: the one this thread has open, or null
+ 
+     ContextId get_launcher_context_id();
+ 
+diff --git a/recompui/src/core/ui_context.cpp b/recompui/src/core/ui_context.cpp
+index 0fe9832..1173d98 100644
+--- a/recompui/src/core/ui_context.cpp
++++ b/recompui/src/core/ui_context.cpp
+@@ -429,6 +429,11 @@ recompui::ContextId recompui::try_close_current_context() {
+     return ContextId::null();
+ }
+ 
++// BlitzRecomp: the context this thread has open, or null (get_current_context treats none as an error).
++recompui::ContextId recompui::try_get_current_context() {
++    return opened_context_id;
++}
++
+ void recompui::ContextId::process_updates() {
+     // Ensure a context is currently opened by this thread.
+     if (opened_context_id == ContextId::null()) {
+diff --git a/recompui/src/elements/ui_element.cpp b/recompui/src/elements/ui_element.cpp
+index dcba54e..dca5d4a 100644
+--- a/recompui/src/elements/ui_element.cpp
++++ b/recompui/src/elements/ui_element.cpp
+@@ -217,12 +217,20 @@ recompui::MouseButton convert_rml_mouse_button(int button) {
+ }
+ 
+ void Element::ProcessEvent(Rml::Event &event) {
+-    ContextId prev_context = recompui::try_close_current_context();
+     ContextId context = ContextId::null();
+     Rml::ElementDocument* doc = event.GetTargetElement()->GetOwnerDocument();
+     if (doc != nullptr) {
+         context = get_context_from_document(doc);
+     }
++    // BlitzRecomp: an event sent while this thread already has the event's own context open stays inside it. Closing
++    // and reopening it here let go of the UI lock in the middle of RmlUi's own work, and the draw got in: an element
++    // removed while hovered (a tapped crew card, rebuilt) sends Mouseout from Context::OnElementDetach, the draw's
++    // Context::Update swapped the hover chain meanwhile, and OnElementDetach's erase through its now stale iterator ran
++    // memmove with a wild length over the heap (Android: both threads crashed at once).
++    ContextId prev_context = ContextId::null();
++    if (context == ContextId::null() || recompui::try_get_current_context() != context) {
++        prev_context = recompui::try_close_current_context();
++    }
+ 
+     bool did_open = false;
+ 

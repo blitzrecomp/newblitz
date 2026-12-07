@@ -5,7 +5,7 @@
 // which needs no GitHub key (src/game/rosters_live.cpp). Nothing else changes in the app.
 //
 //   PUT  /upload/<path>          the job: a file (manifest.json last), Authorization: Bearer <UPLOAD_SECRET>
-//   GET  /<HUB_KEY>/<path>       a device: manifest.json, players.json, lineups/<name>.json, psp/<name>.txt (the PSP's
+//   GET  /<HUB_KEY>/<path>       a device: manifest.json, players.json, skill.json, lineups/<name>.json, psp/<name>.txt (the PSP's
 //                                pack, docs/PSP_PORT.md §6; the PSP asks over plain http://, workers.dev answers it)
 //   GET  /<HUB_KEY>/status       when the last upload landed, and the manifest's "latest" (alerts, tools)
 //
@@ -41,10 +41,10 @@
 // Kept in the STATS Durable Object (SQLite) when the deployment binds it (wrangler.public.toml); without it, nothing.
 //   GET  /<HUB_KEY>/stats                 the last 60 days: [{day, kind, n}]
 
-const PATH = /^(manifest\.json|players\.json|lineups\/[A-Za-z0-9._-]+\.json|psp\/[A-Za-z0-9._-]+\.txt)$/;
+const PATH = /^(manifest\.json|players\.json|skill\.json|lineups\/[A-Za-z0-9._-]+\.json|psp\/[A-Za-z0-9._-]+\.txt)$/;
 const TEXT = /^psp\//;  // plain text, not JSON
 const PAK = /^[a-z0-9_]+(-[A-Za-z0-9.]+)?\.nbpak$/;
-const PUBLIC_ROSTERS = /^(manifest\.json|players\.json|lineups\/[A-Za-z0-9._-]+\.json)$/;
+const PUBLIC_ROSTERS = /^(manifest\.json|players\.json|skill\.json|lineups\/[A-Za-z0-9._-]+\.json)$/;
 const MAX_PAK = 25 * 1024 * 1024;
 const MAX_REPORT = 256 * 1024;
 const REPORT_DAYS = 30;

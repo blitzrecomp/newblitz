@@ -32,6 +32,8 @@ namespace {
 
     recompui::ContextId context = recompui::ContextId::null();
     bool context_up = false;
+    recompui::Element* stack_box = nullptr;  // the cards' column (lifted over team select's bar)
+    float stack_lift = 0.0f;
     recompui::Element* card = nullptr;
     recompui::Element* content_box = nullptr;  // the panel itself, for taps
     recompui::Label* eyebrow = nullptr;
@@ -140,6 +142,7 @@ namespace {
         root->set_pointer_events(PointerEvents::None);
         // The cards in a column: the offer above the status.
         Element* stack = context.create_element<Element>(root);
+        stack_box = stack;
         stack->set_position(Position::Absolute);
         stack->set_display(Display::Flex);
         stack->set_flex_direction(FlexDirection::Column);
@@ -404,9 +407,21 @@ namespace blitz {
         return true;
     }
 
+    float team_select_bar_height();  // team_select_bar.cpp: its bar along the bottom, while it's up
+
     // Every UI tick: slide in, hold, fade out, then take the context off screen.
     void toast_update() {
         if (context == recompui::ContextId::null()) return;
+        // Team select's bar (team_select_bar.cpp) along the bottom: the cards (bottom right) sit above it.
+        if (!blitz::platform::touch_controls) {
+            float lift = team_select_bar_height();
+            if (lift != stack_lift && stack_box != nullptr) {
+                stack_lift = lift;
+                context.open();
+                stack_box->set_bottom(blitz::ui::px(24) + lift);
+                context.close();
+            }
+        }
         // A click (desktop) or tap on the offer: its action. Not under a menu: that click was the menu's.
         bool clicked = false;
         {

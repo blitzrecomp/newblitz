@@ -97,6 +97,11 @@ namespace blitz::teamdata {
         // The packed state (before lineups and crews), so they can be laid over again.
         void keep_packed() { packed = teams; }
         void restore_packed() { teams = packed; }
+        // A franchise's CPU skill as packed (the game's own values, before the live NFL standings go over them); -1: none.
+        int packed_cpu(const std::string& franchise) const {
+            for (const Team& t : packed) if (t.franchise == franchise) return t.cpu;
+            return -1;
+        }
 
     private:
         std::vector<Team> teams, packed;

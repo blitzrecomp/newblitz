@@ -562,6 +562,16 @@ namespace blitz {
                           "<b>Away</b>, or back to the game's choice (it gives one team its away set when the jerseys "
                           "clash). Your team re-dresses on the spot.",
                           true);
+#if BLITZ_MODERN
+        c.add_bool_option("team_select_bar", "Team Select Bar",
+                          "A bar along the bottom of team select with what its buttons do: <b>△</b> Change Uniform (with the "
+                          "Uniform Picker on), <b>○</b> Random Team (your list jumps to a random team, still yours to pick) and, "
+                          "in a 1-player game against the CPU, <b>R1</b> Change Difficulty: <b>Team's</b> (the CPU team's own "
+                          "skill, the game's way), <b>Even</b> (the CPU plays at your team's skill) or a level from 3 to 11, "
+                          "for the games from that team select (not in Season). Your own buttons are shown if you remapped them. "
+                          "Off: no bar, and ○ and R1 do nothing there.",
+                          true);
+#endif
         blitz::add_receiver_option(c);
         blitz::add_onside_option(c);
         blitz::add_play_art_option(c);

@@ -49,6 +49,7 @@ namespace blitz {
     bool hints_tap(float x, float y);  // hints.cpp: a tap on a hint card puts it away
     bool uniform_picker_listening();   // uniform_picker.cpp: team select, picker on
     bool uniform_picker_season();      // uniform_picker.cpp: that team select is Season's (uniforms, no Pro Bowl)
+    int team_select_bar_touch_items(); // team_select_bar.cpp: RANDOM (1) and DIFFICULTY (2) at team select now
     bool receiver_buttons_on(int port);  // receiver_targets.cpp: the setting, or BLITZ DS's Stylus for player 1
     bool ds_touch_routes_up();           // ds_touch.cpp: play select's bar of buttons on the lower screen
     bool onside_touch_window(int touch_port);  // onside_assist.cpp: after a score, before the kickoff, no play on
@@ -85,7 +86,7 @@ namespace {
     constexpr float hit = 1.35f;
     // The receiver buttons sit around A at 6:00, 4:30 and 3:00, close enough to roll a thumb onto.
     constexpr float a_x = -0.27f, a_y = 0.68f, ring = 0.155f, ring45 = ring * 0.7071f;
-    constexpr std::array<Button, 16> buttons{{
+    constexpr std::array<Button, 18> buttons{{
         {"A", A, Anchor::Right, a_x, a_y, 0.085f, false, Action::None, When::Always, Text::Pass},
         {"B", B, Anchor::Right, -0.45f, 0.84f, 0.070f, false, Action::None, When::Always, Text::Jump},
         {"TURBO", Z, Anchor::Right, -0.42f, 0.50f, 0.070f, false, Action::None, When::NotMenus, Text::Turbo},
@@ -105,6 +106,9 @@ namespace {
         // C-left), R picks Pro Bowl players.
         {"UNIFORM", C_LEFT, Anchor::Right, -0.22f, 0.19f, 0.036f, true, Action::None, When::TeamSelect},
         {"PRO BOWL", R, Anchor::Right, -0.22f, 0.29f, 0.036f, true, Action::None, When::TeamSelect},
+        // The Team Select Bar's (team_select_bar.cpp): ○ a random team (N64 C-right), R1 the CPU's difficulty (C-down).
+        {"RANDOM", C_RIGHT, Anchor::Right, -0.22f, 0.39f, 0.036f, true, Action::None, When::TeamSelect},
+        {"DIFFICULTY", C_DOWN, Anchor::Right, -0.22f, 0.49f, 0.036f, true, Action::None, When::TeamSelect},
         // Onside Assist (onside_assist.cpp): from a score until the kickoff, where team select's UNIFORM sits; a tap calls
         // an onside kick (again: off), lit while it's called.
         {"ONSIDE", 0, Anchor::Right, -0.22f, 0.19f, 0.036f, true, Action::Onside, When::Onside},
@@ -779,6 +783,7 @@ namespace blitz {
         blitz::GameMoment moment = blitz::moment_for(0);
         bool menus = moment == blitz::GameMoment::Menus;
         bool team_select = blitz::uniform_picker_listening();
+        int bar_items = blitz::team_select_bar_touch_items();
         bool receivers_on = blitz::receiver_buttons_on(0);
         std::array<bool, buttons.size()> show{};
         for (size_t i = 0; i < buttons.size(); i++) {
@@ -786,7 +791,11 @@ namespace blitz {
                 case When::Always: show[i] = true; break;
                 case When::NotMenus: show[i] = !menus; break;
                 case When::Offense: show[i] = moment == blitz::GameMoment::Offense && receivers_on && !pad_look.load(); break;
-                case When::TeamSelect: show[i] = team_select && (buttons[i].mask != R || !blitz::uniform_picker_season()); break;  // no Pro Bowl in Season
+                case When::TeamSelect:
+                    if (buttons[i].mask == C_RIGHT) show[i] = (bar_items & 1) != 0;
+                    else if (buttons[i].mask == C_DOWN) show[i] = (bar_items & 2) != 0;
+                    else show[i] = team_select && (buttons[i].mask != R || !blitz::uniform_picker_season());  // no Pro Bowl in Season
+                    break;
                 case When::SaveStates: show[i] = general("savestate_buttons"); break;
                 case When::Redo: show[i] = general("redo_play"); break;  // in the menus: back a step (UNDO)
                 case When::PageOnly: show[i] = false; break;

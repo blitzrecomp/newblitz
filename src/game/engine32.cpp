@@ -332,6 +332,13 @@ extern "C" {
         cur[side] = d == 0 ? team_in(s6) : order[(size_t)((pos_of(was) + d + count()) % count())];
         return cur[side];
     }
+    // A jump straight to a team (team_select_bar.cpp's Random Team): the list's cursor is there, so the next up / down
+    // steps on from it in A-Z order.
+    void blitz_v32_jumped(int32_t side, int32_t team) {
+        if (side >= 0 && side <= 1) cur[side] = team;
+    }
+    // The teams in the list: the store's (32, or a league pak's fewer).
+    int32_t blitz_v32_count() { return ready() ? count() : teams; }
     int32_t blitz_v32_row(uint8_t* rdram, int32_t slot, int32_t dir) {
         (void)rdram;
         if (!ready()) return slot;
@@ -373,6 +380,8 @@ extern "C" {
 extern "C" {
     int32_t blitz_v32_moved(uint8_t*, int32_t, int32_t s6) { return s6; }
     int32_t blitz_v32_row(uint8_t*, int32_t slot, int32_t) { return slot; }
+    void blitz_v32_jumped(int32_t, int32_t) {}
+    int32_t blitz_v32_count() { return 31; }
     int32_t blitz_e32_clash(uint8_t*) { return 0; }
     int32_t blitz_e32_list_name(int32_t team) { return team; }
     int32_t blitz_e32_screen_image(int32_t id) { return id; }

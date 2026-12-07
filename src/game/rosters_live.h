@@ -32,6 +32,15 @@ namespace blitz {
         int skin = -1;       // -1: not picked yet
         int heavy = 0;       // the body away from the always-heavy and never-heavy slots
     };
+    // The NFL's live CPU skill (skill.json, from the daily job's standings): franchise -> 3..11.
+    struct CpuSkill {
+        std::map<std::string, int> skill;
+        int season = 0, week = 0;  // "2026 through week 13"
+        std::string label() const { return std::to_string(season) + " through week " + std::to_string(week); }
+    };
+    // What Settings → Teams → CPU Skill puts on the NFL's teams: null on "1999", in Original 1999, or with no data
+    // downloaded yet (the game's own values stay).
+    std::shared_ptr<const CpuSkill> cpu_skill_live();
     std::filesystem::path rosters_dir();  // <app folder>/rosters
     // The build's or the season pak's roster snapshot into <app folder>/rosters when it's needed (rosters_live.cpp).
     void rosters_seed();

@@ -16,6 +16,7 @@ D holds (default build/rosters; the cloud job runs in the blitz-rosters checkout
   lineups/2026-w07.json   a week's checkpoint: healthy starters for that week's games
   psp/pack.txt            the PSP's copy (docs/PSP_PORT.md §6): the players the 4 latest weeks and full strength use,
                           as one small text file (tools/psp/make_pack.py, vendored in blitz-rosters as tools/psp_pack.py)
+  skill.json              the NFL's CPU skill 3-11 from the standings (tools/cpu_skill.py); older apps ignore it
   manifest.json           what the app downloads: the newest checkpoint and every file's hash
 
 Each run reads all 32 rosters and compares them with the player file: someone on a roster who isn't in the file
@@ -356,7 +357,7 @@ def write_manifest(d, season, latest):
     d = Path(d)
     write_psp_pack(d, latest)
     files = {}
-    for p in sorted([d / "players.json", *(d / "lineups").glob("*.json"), d / PSP_PACK]):
+    for p in sorted([d / "players.json", d / "skill.json", *(d / "lineups").glob("*.json"), d / PSP_PACK]):
         if p.exists():
             files[p.relative_to(d).as_posix()] = hashlib.sha1(p.read_bytes()).hexdigest()
     doc = {"format": FORMAT, "season": season, "updated": now(), "latest": latest, "files": files}
@@ -465,6 +466,16 @@ def cmd_load(a):
     print("\n".join(gaps))
 
 
+def write_skill(d, season):
+    """skill.json (tools/cpu_skill.py): the NFL's CPU skill from the standings. It never holds the rosters back."""
+    try:
+        import cpu_skill
+        changed = cpu_skill.write(d, season)
+        return "skill.json: " + ("updated" if changed else "unchanged")
+    except Exception as e:  # noqa: BLE001
+        return f"skill.json: skipped ({e})"
+
+
 def cmd_week(a):
     d = Path(a.dir)
     fetch, week_now, notes_since, kickoff_of = source()
@@ -513,7 +524,9 @@ def cmd_week(a):
         cp["notes"] = [f"{dt} {t}: {s}" for dt, t, s in notes_since(last)] or read_json(prev_path, {}).get("notes", [])
         write_json(prev_path, cp, stamp="made")
         latest = label
+    skill_note = write_skill(d, season)
     write_manifest(d, season, latest)
+    print(skill_note)
     print(f"{label} ({SOURCE}): {len(players)} players, {len(notes['new'])} new; {len(gaps)} gaps; "
           f"{len(started)} clubs' week frozen at kickoff")
     report(notes, players)

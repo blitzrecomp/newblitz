@@ -33,6 +33,7 @@ namespace blitz {
     bool original_game();
     void add_lineups_option(recomp::config::Config& config);      // rosters_live.cpp
     void add_live_rosters_option(recomp::config::Config& config);
+    void add_cpu_skill_option(recomp::config::Config& config);    // rosters_live.cpp
     void roster_room_open();                                       // roster_room.cpp
     void original_settings_visibility();                           // adv_mode.cpp
     void post_status(const std::string& msg);                      // notices.cpp
@@ -205,6 +206,7 @@ namespace blitz {
             blitz::season_option_changed(opt_rosters, cur, prev, ctx);
         });
         add_lineups_option(c);
+        add_cpu_skill_option(c);
         c.add_enum_option(
             opt_league_lineups,
             "Lineups",

@@ -546,7 +546,7 @@ The rest is host-defined; results, highs and bracket live in the sidecar. HN1 ze
 2. Week builder → 0x802F9508.
 3. CPU skill.
 4. For week ≤ 16: for each of 15 entries, skip byes and the user's opponent.
-5. Call `802FD094(teamA, teamB, simbuf 0x802EA1D0, s2 = difficulty from func_8025A26C / func_8025F098, stack: skillA, skillB from team block +0xE71)`.
+5. Call `802FD094(teamA, teamB, simbuf 0x802EA1D0, s2 = the quarter length (not difficulty; docs/CPU_SKILL.md), stack: skillA, skillB from team block +0xE71)`.
 6. A difficulty-dependent score fudge (+3 / +7 / +10 / +14, 0x802FBE58..0x802FBF34).
 7. `802FE29C`.
 8. Abort checks on 0x8029BFC4 (-0x403C) and 0x8029BFD8 (-0x4028).

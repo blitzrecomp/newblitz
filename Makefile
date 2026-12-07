@@ -223,6 +223,8 @@ dist2026: app2026   ## build/dist/Modern Blitz.app (+ .zip): personal use only (
 # ---- Modern on the original game (32 teams on v1.1's own code, nothing of the Team Extension's; docs/BLITZ2026.md
 # "The original-game engine"). Houston is ours: `make houston` (art and uniforms from build/, personal use).
 
+# (A git worktree needs build/engine32 as a folder of its own, not a link to the main copy's: this rule empties
+# build/engine32/RecompiledFuncs and writes this branch's code there, under any other copy's build. 2026-12-06.)
 recomp-modern: syms build/n64recomp/N64Recomp   ## build/engine32/RecompiledFuncs: v1.1 with the team tables moved to 32-team copies and Modern's hooks
 	rm -rf build/engine32/RecompiledFuncs
 	$(PY) tools/engine32_toml.py
@@ -359,6 +361,7 @@ WIN_CMAKE = cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_TOOLCHAIN_F
 
 win-classic: recomp rsp patches   ## build/win_classic: Classic Blitz for Windows x64 (a folder with the .exe, DLLs and assets)
 	@[ -f build/xwin/redist/vcruntime140.dll ] || bash tools/windows/fetch_vc_runtime.sh
+	@[ -f build/windows/sdl2/SDL2-2.32.10/lib/x64/SDL2.dll ] || bash tools/windows/fetch_sdl2.sh
 	$(call SS_CODE,build/savestate/RecompiledFuncs,build/RecompiledFuncs)
 	$(WIN_CMAKE) -S . -B build/win_classic -DBLITZ_FLAVOUR=classic $(SS_FLAG)
 	cmake --build build/win_classic --target BlitzRecompiled
@@ -370,7 +373,7 @@ win-classic: recomp rsp patches   ## build/win_classic: Classic Blitz for Window
 # owner/name), when there, so every device the build goes to downloads new rosters by itself. build/ is never
 # committed. A public build carries none of this (BLITZ_CONTENT=public). $(call roster_snapshot,<folder>)
 roster_snapshot = if [ -f build/blitz-rosters/manifest.json ]; then rm -rf $(1)/rosters && mkdir -p $(1)/rosters && \
-	cp build/blitz-rosters/manifest.json build/blitz-rosters/players.json $(1)/rosters/ && cp -R build/blitz-rosters/lineups $(1)/rosters/ && \
+	cp build/blitz-rosters/manifest.json build/blitz-rosters/players.json $(1)/rosters/ && cp -R build/blitz-rosters/lineups $(1)/rosters/ && { [ ! -f build/blitz-rosters/skill.json ] || cp build/blitz-rosters/skill.json $(1)/rosters/; } && \
 	if [ -d build/roster_faces ]; then mkdir -p $(1)/rosters/faces && cp build/roster_faces/*.jpg $(1)/rosters/faces/; \
 	else echo "no build/roster_faces: no headshots in the app (tools/roster_headshots.py)"; fi; \
 	else echo "no build/blitz-rosters: the app ships without a roster snapshot (tools/rosters_publish.sh clones it)"; fi; \
@@ -403,6 +406,7 @@ modern_content = R=$(1); C=$(SEASON_APP_FOLDER); \
 
 win-modern: recomp-modern rsp patches   ## build/win_modern: Modern Blitz for Windows x64, with Modern's content from <app folder> (APP_FOLDER=<dir>)
 	@[ -f build/xwin/redist/vcruntime140.dll ] || bash tools/windows/fetch_vc_runtime.sh
+	@[ -f build/windows/sdl2/SDL2-2.32.10/lib/x64/SDL2.dll ] || bash tools/windows/fetch_sdl2.sh
 	$(call SS_CODE,build/engine32/savestate/RecompiledFuncs,build/engine32/RecompiledFuncs)
 	$(WIN_CMAKE) -S . -B build/win_modern -DBLITZ_FLAVOUR=modern -DBLITZ_CONTENT=$(BLITZ_CONTENT) $(SS_FLAG)
 	cmake --build build/win_modern --target BlitzRecompiled

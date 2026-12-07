@@ -710,6 +710,7 @@ namespace blitz {
     }
 
     void pregame_input_filter(int port, uint16_t* buttons);  // season_pregame.cpp
+    void tsbar_input_filter(int port, uint16_t* buttons);    // team_select_bar.cpp
 
     // Returning false makes the runtime report "no response" for the port, as for an empty one.
     void receiver_targets_filter(int port, uint16_t* buttons, float* x, float* y);  // receiver_targets.cpp
@@ -746,6 +747,7 @@ namespace blitz {
         blitz::autopilot_input_first(controller_num, buttons, x, y);  // Autopilot: the game gets nothing (Start asks to stop)
         if (live_mode) dev_hang(controller_num);
         pregame_input_filter(controller_num, buttons);  // season_pregame.cpp: what closed that screen stays its own
+        tsbar_input_filter(controller_num, buttons);    // team_select_bar.cpp: the same for the Difficulty popup
         st[1] = *buttons;
         if (controller_num >= 0 && controller_num < 4) {
             std::lock_guard lock{inject_mutex};

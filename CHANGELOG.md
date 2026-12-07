@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.0.11 (2026-12-06)
+
+Change the difficulty at team select, the CPU plays like this season's NFL teams, Receiver Buttons in the recommended
+setup, and an N64 ROM from any computer or an Android phone.
+
+### Team select
+
+- **A button bar along the bottom of team select:** **Change Uniform** (△), **Random Team** (○: your list jumps to a
+  random team, and you still pick it) and, in a 1-player game against the CPU, **Change Difficulty** (R1): **Team's** (the
+  CPU team's own skill, as before), **Even** (the CPU plays at your team's skill) or a level from 3 to 11, for the games
+  from that team select; the bar then says which. Your own buttons are drawn if you remapped them; on a phone, RANDOM and
+  DIFFICULTY buttons join UNIFORM. Arcade and Tournament (Season keeps its own skills). Settings -> Rules -> **Team Select
+  Bar** turns it off.
+
+### Export ROM
+
+- **A computer whose graphics can't run New Blitz can still make an N64 ROM.** When the graphics fail at startup
+  ("Unable to initialize Vulkan" on an older PC), New Blitz offers **Make a ROM**: it asks for your ROM if it has
+  none yet, then which kind (Lite: Arcade, Lite: Season or Full), and saves the cart to Downloads, all without a window.
+  From a command line too: `--export-rom arcade|season|full|ask` (with `--import-rom <file>` the first time).
+- **Export ROM on Android:** Add-Ons -> **N64 or Emulator** makes the cart on the phone and saves it in Downloads -> New
+  Blitz, for a flash cart's SD card or an emulator app.
+
+### Teams
+
+- **The NFL's CPU skill follows the real standings.** Settings -> Teams -> **CPU Skill**: **2026 (Live)** (the default)
+  sets how hard each NFL team plays when the computer has it (3 to 11) from this season's results, updated daily with the
+  rosters: the best club plays at 11, the worst at 4. **1999** keeps the levels the original game shipped with. Original
+  1999 and the league paks keep their own.
+
+### Setup
+
+- **Recommended now turns on Receiver Buttons**, with Play Art at **First Break** (each receiver's route to its first
+  cut while you hold Turbo before the snap). Chosen in first-time setup or Blitz Builder's "Set it up for you?" step; the
+  settings themselves stay as they were for everyone else (Settings -> Rules).
+
+### Fixes
+
+- **Steam Deck / Linux:** when the display went away (switching modes), New Blitz could crash on its way out instead of
+  just closing (a crash report on 2026-12-05).
+- **Windows: unplugging and replugging a controller** (a PS5 pad) could crash New Blitz. Windows now ships SDL 2.32.10,
+  which handles controllers coming and going.
+- **A PC with no Vulkan driver at all** no longer closes without a word: it shows the graphics error, with the offer to
+  make a ROM.
+- **Pick Your Crew and other menus:** a crash when a button under your finger or mouse was replaced (a tapped crew card
+  rebuilt) is fixed (crash reports from Android 1.0.9).
+
 ## 1.0.10 (2026-12-04)
 
 A Cheerleaders switch for playing with the family, and two small fixes.

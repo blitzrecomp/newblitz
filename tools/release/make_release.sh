@@ -47,8 +47,25 @@ fi
 # The Android kit must be signed with the release key, or Android won't update a copy installed from an earlier release
 # (2026-11-24: 1.0.3's first run was a plain `make release` and its APK came out with this Mac's debug key). Checked
 # before the long build. RELEASE_NO_ANDROID=1 leaves Android out instead.
+# The key and its password come from this Mac when they aren't set: the key file in ~/Keys, the password from the
+# Keychain item the team made 2026-12-05 (`security add-generic-password -a newblitz -s newblitz-release-keystore -w`), so a
+# release signs without anyone at the keyboard. The password is never printed; keytool checks it opens the key.
+if [ -z "${RELEASE_NO_ANDROID:-}" ]; then
+    if [ -z "${BLITZ_ANDROID_KEYSTORE:-}" ] && [ -f "$HOME/Keys/newblitz-release.jks" ]; then
+        export BLITZ_ANDROID_KEYSTORE="$HOME/Keys/newblitz-release.jks" BLITZ_ANDROID_KEYSTORE_ALIAS="${BLITZ_ANDROID_KEYSTORE_ALIAS:-newblitz}"
+    fi
+    if [ -z "${BLITZ_ANDROID_KEYSTORE_PASS:-}" ]; then
+        BLITZ_ANDROID_KEYSTORE_PASS=$(security find-generic-password -a newblitz -s newblitz-release-keystore -w 2>/dev/null) \
+            && export BLITZ_ANDROID_KEYSTORE_PASS || unset BLITZ_ANDROID_KEYSTORE_PASS
+    fi
+    if [ -n "${BLITZ_ANDROID_KEYSTORE:-}" ] && [ -n "${BLITZ_ANDROID_KEYSTORE_PASS:-}" ] && \
+       ! "$(/usr/libexec/java_home 2>/dev/null || echo /usr)/bin/keytool" -list -keystore "$BLITZ_ANDROID_KEYSTORE" \
+            -storepass:env BLITZ_ANDROID_KEYSTORE_PASS >/dev/null 2>&1; then
+        echo "the Android keystore password doesn't open $BLITZ_ANDROID_KEYSTORE (Keychain item newblitz-release-keystore?)"; exit 1
+    fi
+fi
 if [ -z "${RELEASE_NO_ANDROID:-}" ] && { [ -z "${BLITZ_ANDROID_KEYSTORE:-}" ] || [ -z "${BLITZ_ANDROID_KEYSTORE_PASS:-}" ]; }; then
-    echo "no Android release key: run the read -rs line in docs/RELEASE.md (it sets BLITZ_ANDROID_KEYSTORE and its password)"
+    echo "no Android release key: make the Keychain item or run the read -rs line in docs/RELEASE.md (it sets BLITZ_ANDROID_KEYSTORE and its password)"
     echo "and make release from it, or RELEASE_NO_ANDROID=1 to leave Android out"; exit 1
 fi
 

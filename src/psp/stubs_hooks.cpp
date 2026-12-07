@@ -129,6 +129,13 @@ namespace blitz {
     void open_in_file_browser(const std::filesystem::path&) {}
 }
 
+// ---- team_select_bar.cpp (RmlUi: the bar and the Difficulty popup): no bar, no Random Team, the teams' own skill ----
+namespace blitz {
+    void tsbar_reset() {}
+    void tsbar_frame(uint8_t*, recomp_context*) {}
+    void tsbar_kickoff(uint8_t*, int32_t, int32_t) {}
+}
+
 #if BLITZ_MODERN
 // ---- Modern (M8): the hooks of sources the PSP leaves out, feature off ----
 #include <atomic>

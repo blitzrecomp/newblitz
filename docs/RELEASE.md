@@ -72,7 +72,16 @@ Every computer's app carries the same device kits for Blitz Builder (`Resources/
 executable elsewhere): the PS5 title and launch payload, the Android APK and the iPhone app as an **unsigned**
 `NewBlitz.ipa` (Save the iPhone app (.ipa); docs/IOS_SIDELOAD.md §3). A team-signed iPhone kit (`DEVICE_KITS_IOS=1`) is
 refused. The APK is signed with `BLITZ_ANDROID_KEYSTORE`, else this Mac's debug key: keep the same key for every release,
-or Android won't update an installed copy. The release key (2026-11-14) is `~/Keys/newblitz-release.jks`, alias `newblitz`:
+or Android won't update an installed copy. The release key (2026-11-14) is `~/Keys/newblitz-release.jks`, alias `newblitz`.
+Its password is in this Mac's Keychain (since 2026-12-05), and `make release` reads it from there when
+`BLITZ_ANDROID_KEYSTORE_PASS` isn't set, so a plain `make release VERSION=<v>` signs with the release key. To make the
+item again (the person types the password; it's never printed):
+
+```
+security add-generic-password -a newblitz -s newblitz-release-keystore -w
+```
+
+Without the Keychain item, set it for one shell:
 
 ```
 read -rs "BLITZ_ANDROID_KEYSTORE_PASS?Keystore password: " && echo && export BLITZ_ANDROID_KEYSTORE_PASS \

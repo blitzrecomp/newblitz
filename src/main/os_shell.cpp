@@ -8,6 +8,12 @@
 
 #include "blitz_platform.h"
 
+#ifdef __ANDROID__
+namespace blitz {
+    std::filesystem::path rom_drop_folder();  // platform_android.cpp: Android/data/<package>/files
+}
+#endif
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -57,6 +63,10 @@ namespace blitz {
 #elif defined(__PROSPERO__)
         // BRANDING: PS5 export folder name
         return "/data/blitzrecomp/exports";
+#elif defined(__ANDROID__)
+        // Written here first (the app's own files: Android/data/<package>/files/Exports), then copied to the phone's
+        // Downloads → New Blitz by export_rom.cpp (android_add_to_downloads).
+        return blitz::rom_drop_folder() / "Exports";
 #else
         const char* home = getenv("HOME");
         return std::filesystem::path(home ? home : "/tmp") / "Downloads";

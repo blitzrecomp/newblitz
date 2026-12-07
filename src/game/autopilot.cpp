@@ -50,6 +50,7 @@ namespace blitz {
     void post_status(const std::string& msg);  // notices.cpp: a toast
     uint8_t* monitor_rdram();                  // dev_monitor.cpp
     bool original_game();                      // adv_mode.cpp: Original 1999
+    void tsbar_skill_exit(uint8_t* rdram);     // team_select_bar.cpp: the CPU difficulty's log line
 }
 extern "C" int blitz_opp_choosing_side(void);  // opponent_select.cpp: the CPU side whose list is open, or -1
 extern "C" int64_t blitz_landmark_age_ms(int which);  // gfx_ext.cpp: 0 the title, 1 the main menu, 2 the Controller Pak menu
@@ -466,6 +467,7 @@ extern "C" {
     // With no humans (0x802EA418 = 0) the game has just set each side's level to its own team's drone_base (0x80324A58:
     // the team copies' +0x0C) and skipped its catch-up, so the two levels here are the teams' own.
     void blitz_autopilot_skill(uint8_t* rdram) {
+        blitz::tsbar_skill_exit(rdram);
         if (!engaged.load() || rd(rdram, humans) != 0) return;
         int a = rd(rdram, level), b = rd(rdram, level + 4);
         bool original = blitz::original_game();

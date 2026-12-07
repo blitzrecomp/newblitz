@@ -78,7 +78,7 @@ namespace {
         Moment moment;
         Corner corner;        // where the card sits: no one spot is free on every screen
         const char* title;
-        const char* body;     // {A} {B} {Z} {START} {CLEFT} {NR} {MENU} {BACK} {TABL} {TABR} {HOTKEY} {L1} {R1} {DUP} {DDOWN} {MOVE} {CREATOR}
+        const char* body;     // {A} {B} {Z} {START} {CLEFT} {CRIGHT} {CDOWN} {NR} {MENU} {BACK} {TABL} {TABR} {HOTKEY} {L1} {R1} {DUP} {DDOWN} {MOVE} {CREATOR}
         int max_seconds;      // 0: as long as the moment lasts
         int nth = 1;          // the moment's nth occurrence (Redo Play: the third play select)
         Moment also = Moment::None;  // a second moment it may show in
@@ -92,7 +92,7 @@ namespace {
             {"side", Moment::Menus, Corner::BottomRight, "Choosing your side",
              "Arcade, then Play. At Controller Select, push {MOVE} left or right to pick a team's side, then {A}.", 14},
             {"team", Moment::TeamSelect, Corner::TopRight, "Pick your team",
-             "Push {MOVE} up or down to choose, {A} to pick. {CLEFT} changes the uniform. {NR} makes a Pro Bowl crew of the league's best.", 16},
+             "Push {MOVE} up or down to choose, {A} to pick. {CLEFT} changes the uniform, {CRIGHT} jumps to a random team, {CDOWN} sets the CPU's difficulty. {NR} makes a Pro Bowl crew of the league's best.", 18},
             {"play", Moment::PlaySelect, Corner::TopRight, "Pick a play",
              "Move to a play and press {A}. {B} flips it to the other side; {Z} turns the page.", 14},
             {"offense", Moment::Offense, Corner::BottomRight, "On offense",
@@ -126,9 +126,9 @@ namespace {
             return "Arcade, then Play. At Controller Select, drag the stick (the left of the screen) left or right to pick a "
                    "team's side, then tap OK.";
         if (id == "team")
-            return season ? "Drag the stick up or down to choose, tap OK to pick. UNIFORM changes the uniform. PRO BOWL makes a "
-                            "Pro Bowl crew of the league's best."
-                          : "Drag the stick up or down to choose, tap OK to pick.";
+            return season ? "Drag the stick up or down to choose, tap OK to pick. UNIFORM changes the uniform, RANDOM jumps to a "
+                            "random team, DIFFICULTY sets the CPU's. PRO BOWL makes a Pro Bowl crew of the league's best."
+                          : "Drag the stick up or down to choose, tap OK to pick. RANDOM jumps to a random team.";
         if (id == "play") return "Drag the stick to a play and tap PICK. FLIP flips it to the other side; PAGE turns the page.";
         if (id == "offense") return "Hold TURBO to run faster. PASS passes. JUMP jumps, or spins with turbo. TURBO + PASS stiff-arms.";
         if (id == "defense") return "SWITCH switches to the player nearest the ball. TACKLE tackles, or dives with turbo. Hold TURBO to run faster.";
@@ -256,6 +256,8 @@ namespace {
         if (token == "Z") return {bound(GI::Z, "Turbo")};
         if (token == "START") return {bound(GI::START, "Start")};
         if (token == "CLEFT") return {bound(GI::C_LEFT, "C-Left")};
+        if (token == "CRIGHT") return {bound(GI::C_RIGHT, "C-Right")};  // team select: Random Team (team_select_bar.cpp)
+        if (token == "CDOWN") return {bound(GI::C_DOWN, "C-Down")};     //   and the CPU's Difficulty
         if (token == "NR") return {bound(GI::R, "R")};
         if (token == "MENU") return kb ? std::vector<Piece>{key(SDL_SCANCODE_ESCAPE)} : std::vector<Piece>{bound(GI::TOGGLE_MENU, "Menu")};
         if (token == "BACK") return {kb ? key(SDL_SCANCODE_BACKSPACE) : bound(GI::BACK_MENU, "Back")};
@@ -422,7 +424,7 @@ namespace {
         // Team select's extras (uniform sets, Pro Bowl) come with the 2026 Season (season_pak.h): without it, only how
         // to pick (2026-11-13).
         season = blitz::season_content();
-        if (std::string(h.id) == "team" && !season) text = "Push {MOVE} up or down to choose, {A} to pick.";
+        if (std::string(h.id) == "team" && !season) text = "Push {MOVE} up or down to choose, {A} to pick. {CRIGHT} jumps to a random team.";
 #endif
         if (blitz::ui::touch_only()) {
             if (const char* t = touch_body(h.id, season)) text = t;
@@ -516,6 +518,13 @@ namespace blitz {
     std::string hint_token_glyph(const std::string& token, bool& glyph) {
         std::vector<Piece> p = resolve(token);
         glyph = !p.empty() && p[0].glyph;
+        return p.empty() ? token : p[0].text;
+    }
+    // The same, and whether PromptFont draws it small (shoulders, triggers: a row draws those a size up).
+    std::string hint_token_glyph(const std::string& token, bool& glyph, bool& small) {
+        std::vector<Piece> p = resolve(token);
+        glyph = !p.empty() && p[0].glyph;
+        small = !p.empty() && p[0].small;
         return p.empty() ? token : p[0].text;
     }
 

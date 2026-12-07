@@ -65,6 +65,8 @@ namespace blitz {
     void post_status(const std::string& msg);  // notices.cpp: a toast
     void hints_mark_team_select();             // hints.cpp
     void autopilot_team_select_frame();        // autopilot.cpp
+    void tsbar_frame(uint8_t* rdram, recomp_context* ctx);  // team_select_bar.cpp: Random Team, Difficulty
+    void tsbar_kickoff(uint8_t* rdram, int32_t team0, int32_t team1);
     uint8_t* monitor_rdram();                  // dev_monitor.cpp
 #if BLITZ_MODERN
     bool fs_register_file(const std::string& name, std::vector<uint8_t> data);  // art_dropin.cpp: added game files
@@ -694,6 +696,7 @@ extern "C" {
         bool season = MEM_W(0, (gpr)(int32_t)game_mode) == 2;
 #if BLITZ_MODERN
         if (blitz::original_game()) return;  // the original game: no uniform sets, crews or Pro Bowl (nor the hint naming them)
+        blitz::tsbar_frame(rdram, ctx);  // the Team Select Bar's buttons: a Random Team jump moves the cursor (r22) first
         blitz::crew_hover((int32_t)ctx->r21, (int32_t)ctx->r22);  // Pick Your Crew's faces, fetched while the cursor rests
 #endif
         if (!season) blitz::hints_mark_team_select();
@@ -863,6 +866,7 @@ extern "C" {
 #if BLITZ_MODERN
         // Pick Your Crew's players and Pro Bowl crews (the game's own sets so far: a crew dresses opposite a team).
         blitz_crew_kickoff(rdram, (int32_t)ctx->r4, (int32_t)ctx->r6, (int32_t)ctx->r5, (int32_t)ctx->r7);
+        blitz::tsbar_kickoff(rdram, (int32_t)ctx->r4, (int32_t)ctx->r6);  // the Team Select Bar's CPU difficulty
 #endif
         bool picker = enabled();
         // A pick holds for the team it was made for: Season reaches team select only at a new season, so next week the

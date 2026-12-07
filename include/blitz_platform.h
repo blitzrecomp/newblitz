@@ -9,7 +9,7 @@
 //   local browser          x      x       x                             (else the Roster Room shows a LAN address)
 //   file browser           x      x       x                             (Open Folder, Reveal; phones' Add-Ons Open Folder
 //                                                                        opens the Files app instead, blitz_host.h)
-//   Export ROM             x      x       x
+//   Export ROM             x      x       x           x                (Android: saved to Downloads → New Blitz)
 //   Restart                x      x       x
 //   engine switch          x      x                                     (Classic <-> Modern in one install)
 //   screenshots (F12)      x      x                                     (phones and consoles have their own)
@@ -82,8 +82,6 @@ namespace blitz::platform {
 #else
     inline constexpr bool phone = false;
 #endif
-    // Export ROM (a .z64 for a cart or an emulator): only where the file is any use, a computer (team, 2026-10-21).
-    inline constexpr bool export_rom = desktop;
     // Restart (the Settings header, Add-Ons, a restored pak): a computer relaunches its process (team, 2026-10-21); a phone
     // boots the game again inside the app (soft_restart; 1.0.6, 2026-11-27: "add the restart button back to all
     // versions"). The PS5 closes with a note instead (untested there: restarting in place would be the same code).
@@ -94,6 +92,10 @@ namespace blitz::platform {
 #else
     inline constexpr bool android = false;
 #endif
+    // Export ROM (a .z64 for a cart or an emulator): a computer (team, 2026-10-21), and Android since 1.0.11 (team,
+    // 2026-12-05: "many people have Android phones"; the file goes to Downloads → New Blitz, for a flash cart's SD card
+    // or an emulator).
+    inline constexpr bool export_rom = desktop || android;
     // The whole app started again (Reset Data, which clears the folder the settings came from): a computer relaunches its
     // process, Android its launcher (blitz::relaunch_app). An iPhone can't start itself; it closes and says so.
     inline constexpr bool app_restart = desktop || android;

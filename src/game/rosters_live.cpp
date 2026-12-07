@@ -48,6 +48,7 @@
 
 namespace blitz {
     void post_status(const std::string& msg);  // notices.cpp
+    bool original_game();                      // adv_mode.cpp: Original 1999
 }
 
 namespace {
@@ -105,7 +106,7 @@ namespace {
     // --- Download -------------------------------------------------------------------------------------------------
 
     bool safe_path(const std::string& p) {
-        return (p == "players.json" || p.rfind("lineups/", 0) == 0) && p.find("..") == std::string::npos && p.find('\\') == std::string::npos;
+        return (p == "players.json" || p == "skill.json" || p.rfind("lineups/", 0) == 0) && p.find("..") == std::string::npos && p.find('\\') == std::string::npos;
     }
 
     struct Source {
@@ -373,10 +374,48 @@ namespace {
     uint32_t choice() {
         return std::get<uint32_t>(recompui::config::get_config("season").get_option_value(opt_lineups));
     }
+
+    // Settings → Teams → CPU Skill: the NFL's live values (skill.json) or 1999's own.
+    constexpr const char* opt_cpu_skill = "cpu_skill";
+    enum SkillChoice : uint32_t { SkillLive = 0, Skill1999 = 1 };
+
+    // skill.json (tools/cpu_skill.py), parsed once per download: nothing if it's missing, or not what's expected. Mutex held.
+    std::shared_ptr<const blitz::CpuSkill> load_cpu_skill() {
+        static std::shared_ptr<const blitz::CpuSkill> cached;
+        static int cached_generation = -1;
+        if (cached_generation == generation) return cached;
+        cached_generation = generation;
+        cached = nullptr;
+        try {
+            json doc = json::parse(read_file(dir() / "skill.json"), nullptr, false);
+            if (!doc.is_object() || doc.value("format", "") != "blitz-skill/1" || !doc.contains("teams") || !doc["teams"].is_object()) return cached;
+            auto out = std::make_shared<blitz::CpuSkill>();
+            out->season = int_at(doc, "season", 0);
+            out->week = int_at(doc, "through_week", 0);
+            for (auto& [franchise, t] : doc["teams"].items()) {
+                if (!t.is_object()) continue;
+                int v = int_at(t, "skill", 0);
+                if (v >= 3 && v <= 11) out->skill[franchise] = v;
+            }
+            if (out->skill.size() >= 30) cached = out;  // all the clubs, or it isn't a standings table
+        }
+        catch (const std::exception& e) {
+            fprintf(stderr, "[skill] skill.json: %s\n", e.what());
+        }
+        return cached;
+    }
 }
 
 namespace blitz {
     std::filesystem::path rosters_dir() { return dir(); }
+
+    std::shared_ptr<const CpuSkill> cpu_skill_live() {
+        if (original_game()) return nullptr;  // Original 1999 keeps 1999's values
+        uint32_t pick = std::get<uint32_t>(recompui::config::get_config("season").get_option_value(opt_cpu_skill));
+        if (pick != SkillLive) return nullptr;
+        std::lock_guard lock{mutex};
+        return load_cpu_skill();
+    }
 
     // Which roster day this device has, and where it follows (Copy Debug Info, Save Logs; config.cpp): "2026-w08,
     // updated 2026-10-28 05:01Z, from the post office".
@@ -456,7 +495,8 @@ namespace blitz {
             if (have && !(updated(snapshot) > updated(dir()))) return;  // what's here is as new (ISO times compare as text)
             std::lock_guard lock{mutex};
             fs::create_directories(dir() / "lineups", ec);
-            for (const char* f : {"manifest.json", "players.json"}) fs::copy_file(snapshot / f, dir() / f, fs::copy_options::overwrite_existing, ec);
+            for (const char* f : {"manifest.json", "players.json", "skill.json"}) fs::copy_file(snapshot / f, dir() / f, fs::copy_options::overwrite_existing, ec);
+            ec.clear();  // (an old snapshot has no skill.json: not an error)
             for (fs::directory_iterator it{snapshot / "lineups", ec}, end; !ec && it != end; it.increment(ec)) {
                 fs::copy_file(it->path(), dir() / "lineups" / it->path().filename(), fs::copy_options::overwrite_existing, ec);
             }
@@ -549,6 +589,23 @@ namespace blitz {
             "<br /><br />"
             "Takes effect from the next game.",
             {{Current, "week", current}, {Full, "full", "All Starters (Healthy)"}}, Current);
+    }
+
+    // Settings → Teams → CPU Skill (season_settings.cpp), after Lineups.
+    void add_cpu_skill_option(recomp::config::Config& config) {
+        config.add_enum_option(
+            opt_cpu_skill,
+            "CPU Skill",
+            "How hard each NFL team plays when the computer has it: a hidden level from 3 (easiest) to 11 (hardest)."
+            "<br /><br />"
+            "<b>2026 (Live)</b>: from this season's standings (win rate and points scored against points allowed), "
+            "updated as the season goes. It downloads with the rosters (<b>Keep Rosters and Uniforms Up to Date</b>); "
+            "until something has downloaded, the 1999 levels stay."
+            "<br /><br />"
+            "<b>1999</b>: the levels the original game shipped with. League paks keep their own, and so does Original 1999."
+            "<br /><br />"
+            "Takes effect from the next team select.",
+            {{SkillLive, "live", "2026 (Live)"}, {Skill1999, "1999", "1999"}}, SkillLive);
     }
 
     // Settings → Teams → Roster Updates (season_settings.cpp), after Lineups.

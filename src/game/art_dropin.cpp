@@ -885,9 +885,18 @@ namespace blitz {
 
     // The number of TOC entries the running game loaded (its fs_init header in RDRAM), or 0. A save state
     // made before files were added carries the shorter TOC: an added index past it must not be used.
+    // The file count the game has in RAM. A scratch RDRAM with no table in it (Export ROM's copy, made with no game running
+    // at all by --export-rom) gets the ROM image's own table's count (0x150C40, after fs_commit_files), which is what the
+    // game reads in: without it a league's art and extra uniform sets were left off a cart made with no game.
     uint32_t fs_ram_count(uint8_t* rdram) {
         uint32_t hdr = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8005BD88);
-        if (hdr < 0x80000000u || hdr >= 0x80800000u) return 0;
+        if (hdr < 0x80000000u || hdr >= 0x80800000u) {
+            if (!fs_committed) return 0;
+            auto rom = recomp::get_rom();
+            constexpr size_t at = 0x150C40 + 12;
+            if (rom.size() < at + 4) return 0;
+            return (uint32_t)rom[at] << 24 | (uint32_t)rom[at + 1] << 16 | (uint32_t)rom[at + 2] << 8 | rom[at + 3];
+        }
         return (uint32_t)MEM_W(0xC, (gpr)(int32_t)hdr);
     }
 
