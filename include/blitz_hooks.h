@@ -32,6 +32,10 @@ int blitz_force_color_clear(void);
 void blitz_ws_cull_begin(void);
 uint32_t blitz_ws_draw_flags(uint8_t* rdram, int32_t player, uint32_t flags);
 #ifdef __RECOMP_H__
+// Co-op Season (src/game/season_coop.cpp): called at the return of the pre-game setup
+// function func_8001D040; unlocks the second controller for a season game when the
+// Co-op Season setting is on.
+void blitz_season_coop_apply(uint8_t* rdram, recomp_context* ctx);
 void blitz_ws_cull_test(uint8_t* rdram, recomp_context* ctx);
 void blitz_ws_cull_hidden(recomp_context* ctx);
 void blitz_ws_cull_done(uint8_t* rdram, recomp_context* ctx);
