@@ -29,6 +29,7 @@
 namespace blitz {
 #if BLITZ_MODERN
     void add_season_mode_option(recomp::config::Config& config);  // adv_mode.cpp
+    void add_season_coop_option(recomp::config::Config& config);  // season_coop.cpp
     void add_game_option(recomp::config::Config& config);         // adv_mode.cpp: New Blitz / Original 1999
     bool original_game();
     void add_lineups_option(recomp::config::Config& config);      // rosters_live.cpp
@@ -231,6 +232,7 @@ namespace blitz {
             blitz::roster_room_open();
         });
         add_season_mode_option(c);
+        add_season_coop_option(c);
         // A hidden mark: the next new season isn't asked "Standard or Advanced?" (that answer just restarted the game).
         c.add_bool_option("season_ask_skip", "", "", false, true);
         c.set_load_callback([] {
