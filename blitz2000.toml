@@ -129,6 +129,14 @@ func = "func_80255E58"
 before_vram = 0x80255E88
 text = "    ctx->r3 = (gpr)(int32_t)blitz_ws_draw_flags(rdram, (int32_t)ctx->r16, (uint32_t)ctx->r3);"
 
+# Co-op Season (src/game/season_coop.cpp): at the return of the pre-game setup function
+# at 0x8001D040 (the syms name it guPositionF), unlock the second controller for a
+# season game when the setting is on.
+[[patches.hook]]
+func = "guPositionF"
+before_vram = 0x8001D11C
+text = "    blitz_season_coop_apply(rdram, ctx);"
+
 # Content packs (src/game/content_pack.cpp). At 0x80001748 dma_read has finished (both the loop exit
 # and the size-0 branch land here): s3 = ROM end, s2 = RDRAM end. When the transfer was ovl_b (ROM
 # ..0x129A90 -> RDRAM ..0x8033B5B0), its team table and rosters are fresh from ROM: apply the active
