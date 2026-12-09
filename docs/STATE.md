@@ -131,14 +131,18 @@ All on the private repo; nothing below is merged into main (= 1.0.7). Check with
 
 ## Known issues and open follow-ups
 
-- **Audio busy on reopen (Android):** reopening New Blitz too quickly after closing it can abort with the audio
-  device still busy. Queued for after the 1.0.6 launch; cause not found. Waiting a moment before reopening avoids it.
-- **League paks' low-detail models:** two of the six player models (the low-detail ones) have no cap table, so they
-  keep the stock shoulders when a league set overrides them (cosmetic; which two models: `tools/uvo_check.py`).
+- **Audio busy on reopen (Android): fixed in 1.0.8 (285d165, with the re-entry check at main's start); no report since.**
+  Cause: reopening the app before its process had ended ran main() a second time in the same process. The first run's
+  SDL audio device was still open and SDL allows one default output ("Audio device already open"), then the settings
+  load aborted ("Configurations have already been loaded"); all 4 reports are builds up to 1.0.7. Now the activity ends
+  the process when the game has ended, and a second main() starts the app again in a new process instead.
+- **League paks' low-detail models:** two of the six player models ("normal low" and "big low", the farthest-away
+  bodies; names in `tools/uvo_check.py`) have no cap table, so they keep the stock shoulders when a league set overrides
+  them (cosmetic, by design in uv_overrides.cpp; fixing it means writing two more tables per league pak).
 - **Cart gaps (league and season carts):**
-  - the attract demo's self-matchup on a league cart (a team can meet itself; unverified details);
+  - the attract demo's self-matchup on a league cart: fixed 2026-12-09 (export_rom.cpp install_league_demo: the demo's three `rand % 30` become `% n`; Pac-12 demo checked in Ares: two different schools, but the next demo's pick wasn't compared with the unpatched ROM beyond one run; the app itself still has the %30 demo);
   - the mirrored right VS helmet after a random pick: 18cb148 fixes it for league carts with team select over the
-    league's teams (checked in ares, Pac-12); whether any other path still shows it is (unverified);
+    league's teams (checked in ares, Pac-12); whether any other path still shows it is (unverified; the Pac-12 cart's player helmets show plain grey in the demo with and without the 12-09 changes: looks like the pak's cart helmet art, not checked further);
   - no announcer calls for a league's team names (the announcer files are the season pak's).
 - **The City stadium's wide-top patch:** seen once on the City stadium's wide view; not reproduced since 1.0.5. If seen, save a mark (`MARK save`) and note the camera.
 - **Pac-12 and CFL fidelity:** the art and rosters were produced by a design agent in another app; checked in game
@@ -150,10 +154,13 @@ All on the private repo; nothing below is merged into main (= 1.0.7). Check with
   --current`).
 - **CFL Rules not seen live:** a real single (a kick downed in the end zone), an end-zone interception, a kickoff
   touchback; seen only with the test switch (BLITZ_TEST_SINGLE) or in code.
-- **A pak added by hand is replaced** by the catalog's version on Check or auto-update, and a waiting download is dropped
-  if Keep Rosters and Uniforms Up to Date is off; removing a league pak resets League to NFL 2026.
-- **Classic builds fail** on every platform (art_dropin.cpp:958 XXH64_state_t, since November); Classic isn't a release
-  target. **PSP links fail** on stubs missing since 1.0.4-1.0.5 (savesync, crew_hover, capture, DS hooks).
+- **Classic and PSP build again** (a Classic Mac build compiles and links; both PSP EBOOTs link); Classic is still not a release target.
+- **A waiting download is dropped** if Keep Rosters and Uniforms Up to Date is off; removing a league pak resets League
+  to NFL 2026. (A pak added by hand, with Add... or by putting its folder in paks/, is left alone by Check and automatic
+  updates; remove it and Get it to switch to the server's.)
+- **Older small items:** the "reversed jersey numbers" of 10-18 were fixed in 1.0.5 (467b462). The Mac "magenta flicker" of
+  10-18 has never been reproduced (window events are logged, Ctrl+Shift+F12 saves a bug report); the Metal magenta
+  causes found since (new color targets, panels after the iPhone's background) are fixed.
 - **Regress baselines** were re-recorded on 1.0.6 on this Mac only (build/regress/base is gitignored); another Mac
   must re-record before trusting `make regress`.
 - **Tournament with a league pak** was never played to the end live (only the menus and an ares kickoff).

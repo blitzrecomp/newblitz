@@ -36,6 +36,12 @@ endif()
 # logs) and debug info name sources relative to the checkout ("./src/...") instead of the builder's home folder, and a
 # Windows .exe names its .pdb without a folder. tools/release_scan.sh checks the results.
 option(BLITZ_RELEASE "A build to publish: no build-machine paths inside" OFF)
+# The tester edition (make TESTER=1; docs/TESTERS.md): the release's app that sends its logs to us with a tester code
+# (src/main/crash_report.cpp). Same app id and data folder as the release.
+option(BLITZ_TESTER "The tester edition: logs go to the season server with a tester code" OFF)
+if (BLITZ_TESTER)
+    add_compile_definitions(BLITZ_TESTER=1)
+endif()
 if (BLITZ_RELEASE)
     set(BLITZ_PREFIX_MAPS "${CMAKE_SOURCE_DIR}=." "${CMAKE_BINARY_DIR}=./build")
     if (DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
@@ -496,6 +502,8 @@ elseif (APPLE)
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/macos_support.mm)
 elseif (WIN32)
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/platform_windows.cpp)
+    # Software graphics (Mesa's lavapipe, downloaded on request) for a PC with no working Vulkan driver (1.0.12).
+    target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/software_gfx_windows.cpp)
     # The in-game recorder's encoder (recorder_backend.h): Media Foundation's Sink Writer, H.264 + AAC into an .mp4.
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/recorder_windows.cpp)
     target_link_libraries(BlitzRecompiled PRIVATE mfplat mfreadwrite mfuuid strmiids ole32)

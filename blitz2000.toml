@@ -349,11 +349,11 @@ text = "    blitz_camera_tag(rdram, (int32_t)ctx->r19, (int32_t)ctx->r29 + 0x28)
 [[patches.hook]]
 func = "func_8027139C"
 before_vram = 0x80271DDC
-text = "    blitz_player_tag(rdram, (int32_t)ctx->r16);"
+text = "    blitz_player_tag(rdram, (int32_t)ctx->r16, 0);"
 [[patches.hook]]
 func = "func_8027139C"
 before_vram = 0x802723E8
-text = "    blitz_player_tag(rdram, (int32_t)ctx->r16); blitz_uvo_player(rdram, (int32_t)ctx->r16); blitz_mixed_body(rdram, (int32_t)ctx->r16);"
+text = "    blitz_player_tag(rdram, (int32_t)ctx->r16, 1); blitz_uvo_player(rdram, (int32_t)ctx->r16); blitz_mixed_body(rdram, (int32_t)ctx->r16);"
 # Per-set texture coordinates (src/game/uv_overrides.cpp): which set a side is dressed in, read where the uniform
 # builder (side, team, set) starts; each player's body then gets segment 15 (above, before his jersey load).
 [[patches.hook]]
@@ -363,23 +363,23 @@ text = "    blitz_uvo_dress(rdram, (int32_t)ctx->r4, (int32_t)ctx->r5, (int32_t)
 [[patches.hook]]
 func = "func_8027139C"
 before_vram = 0x802726F8
-text = "    blitz_player_tag(rdram, (int32_t)ctx->r16); blitz_mixed_helmet(rdram, (int32_t)ctx->r16);"
+text = "    blitz_player_tag(rdram, (int32_t)ctx->r16, 2); blitz_mixed_helmet(rdram, (int32_t)ctx->r16);"
 [[patches.hook]]
 func = "func_8027139C"
 before_vram = 0x8027283C
-text = "    blitz_player_tag(rdram, (int32_t)ctx->r16);"
+text = "    blitz_player_tag(rdram, (int32_t)ctx->r16, 3);"
 [[patches.hook]]
 func = "func_8027139C"
 before_vram = 0x80272E74
-text = "    blitz_player_tag(rdram, (int32_t)ctx->r16);"
+text = "    blitz_player_tag(rdram, (int32_t)ctx->r16, 4);"
 [[patches.hook]]
 func = "func_8027139C"
 before_vram = 0x80272FDC
-text = "    blitz_player_tag(rdram, (int32_t)ctx->r16);"
+text = "    blitz_player_tag(rdram, (int32_t)ctx->r16, 5);"
 [[patches.hook]]
 func = "func_80273084"
 before_vram = 0x80273468
-text = "    blitz_player_tag(rdram, (int32_t)ctx->r16);"
+text = "    blitz_player_tag(rdram, (int32_t)ctx->r16, 6);"
 # ...and back to the scene's group after the player passes.
 [[patches.hook]]
 func = "func_8027139C"

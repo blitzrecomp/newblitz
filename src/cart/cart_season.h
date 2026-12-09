@@ -14,7 +14,8 @@
 #define CS_SEEDS 7
 
 #define CS_BASE 0x800E4700u      /* where the boot loader puts the code (engine32_layout.h cart::season) */
-#define CS_LEAGUE 0x800E4740u    /* CartLeague, filled by the export */
+#define CS_LEAGUE 0x800E4740u    /* CartLeague at Lite: Season's base + 0x40 (the host test's; Full's is at 0x80400040, so the
+                                  * engine reads it through season.c's cs_league_space, never this) */
 #define CS_LEAGUE_MAGIC 0x425A4C47u  /* "BZLG" */
 
 typedef struct {

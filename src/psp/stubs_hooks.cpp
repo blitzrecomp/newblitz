@@ -27,7 +27,7 @@ namespace blitz {
 
 // ---- gfx_ext.cpp (RT64's extended GBI): emits nothing ----
 extern "C" void blitz_camera_tag(uint8_t*, int32_t, int32_t) {}
-extern "C" void blitz_player_tag(uint8_t*, int32_t) {}
+extern "C" void blitz_player_tag(uint8_t*, int32_t, int32_t) {}
 extern "C" void blitz_player_tags_end(uint8_t*) {}
 extern "C" void blitz_gfx_frame_begin(void) {}
 extern "C" void blitz_gfx_scissor_reset(void) {}
@@ -212,5 +212,34 @@ namespace blitz {
     void roster_room_open() {}
     // dev_input.cpp: a press the picker sends (the Pro Bowl code prompt, which is off here)
     void inject_press(int, uint16_t, int) {}
+}
+#endif
+
+// ---- Hooks added since 1.0.4 whose sources don't build here (the link failed on all of them): each is "feature off" ----
+#include "save_sync_core.h"
+// save_sync_core.cpp (Save Sync's staged import): nothing is ever staged on the PSP.
+namespace blitz::savesync {
+    Applied apply_staged(const fs::path&, const PakWriter&, std::string*) { return Applied::Nothing; }
+    int restore_replaced_seasons(const fs::path&, const std::vector<uint8_t>&) { return 0; }
+}
+// main/capture.cpp (Creator Mode's recorder marks) and ds_view.cpp (the drive summary): off.
+extern "C" void blitz_capture_event(const char*) {}
+extern "C" void blitz_ds_drive_end(const char*) {}
+// cheerleaders.cpp: no cheerleaders art on the PSP (the file table is the kit's).
+namespace blitz {
+    void cheerleaders_register() {}
+}
+#if BLITZ_MODERN
+#include "rosters_live.h"
+namespace blitz {
+    // crew.cpp: no Pick Your Crew here, so no faces to fetch.
+    void crew_hover(int, int) {}
+    // rosters_live.cpp: no live CPU skill (the game's own levels). The same option (id and default) as the desktop, so
+    // rules/season.json is the same file.
+    std::shared_ptr<const CpuSkill> cpu_skill_live() { return nullptr; }
+    void add_cpu_skill_option(recomp::config::Config& c) {
+        c.add_enum_option("cpu_skill", "CPU Skill", "Off on the PSP: the game's own levels.",
+                          {{0u, "live", "2026 (Live)"}, {1u, "1999", "1999"}}, 0u);
+    }
 }
 #endif

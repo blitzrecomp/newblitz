@@ -137,7 +137,7 @@ class TeamsRows(unittest.TestCase):
 
     def test_nfl_rows_hide_for_a_league(self):
         self.assertIn('season.update_option_hidden("rosters", o || league)', self.adv)
-        self.assertRegex(self.adv, r'\{"lineups", "roster_room"\}\) season\.update_option_hidden\(id, o \|\| none \|\| league\)')
+        self.assertRegex(self.adv, r'\{"lineups", "roster_room", "cpu_skill"\}\) season\.update_option_hidden\(id, o \|\| none \|\| league\)')
 
     def test_restart_watch(self):
         # What the game reads only as it starts asks to restart; Lineups is read by every game, so it doesn't.

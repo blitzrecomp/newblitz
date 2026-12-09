@@ -1,0 +1,27 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -11,10 +11,15 @@
+ endif()
+ # BlitzRecomp: Metal shader libraries for the target's SDK (an iPhone needs iphoneos metallibs).
+ # (A cache entry: the frontend builds its shaders with these functions from its own directory.)
++# The language version is pinned: without it the metal compiler uses its SDK's newest (4.1 with macOS 27's), and a Mac
++# on macOS 26 refuses the library at the first pipeline and aborts (2026-12-08, an M3 on 26.6.2). SPIRV-Cross writes
++# MSL 2.1, so 3.0 (macOS 13, iOS 16) changes nothing in the shaders.
+ if (IOS)
+     set(RT64_METAL_SDK iphoneos CACHE INTERNAL "")
++    set(RT64_METAL_FLAGS -std=metal3.0 -mios-version-min=16.0 CACHE INTERNAL "")
+ else()
+     set(RT64_METAL_SDK macosx CACHE INTERNAL "")
++    set(RT64_METAL_FLAGS -std=metal3.0 -mmacosx-version-min=13.0 CACHE INTERNAL "")
+ endif()
+ 
+ option(RT64_STATIC "Build RT64 as a static library" OFF)
+@@ -178,7 +183,7 @@
+             COMMAND spirv_cross_msl ${OUTNAME}.spv ${OUTNAME}.metal
+             DEPENDS ${OUTNAME}.spv spirv_cross_msl)
+     add_custom_command(OUTPUT ${OUTNAME}.ir
+-            COMMAND xcrun -sdk ${RT64_METAL_SDK} metal -o ${OUTNAME}.ir -c ${OUTNAME}.metal $<$<CONFIG:Debug>:-frecord-sources>
++            COMMAND xcrun -sdk ${RT64_METAL_SDK} metal ${RT64_METAL_FLAGS} -o ${OUTNAME}.ir -c ${OUTNAME}.metal $<$<CONFIG:Debug>:-frecord-sources>
+             DEPENDS ${OUTNAME}.metal)
+     add_custom_command(OUTPUT ${OUTNAME}.metallib
+             COMMAND xcrun -sdk ${RT64_METAL_SDK} metallib ${OUTNAME}.ir -o ${OUTNAME}.metallib

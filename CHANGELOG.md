@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.0.12 (unreleased)
+
+A fix release: Macs on macOS 26 start again, smoother players at high frame rates, Full ROMs play the 2026 season, and
+Make a ROM can make a league's cart.
+
+- **Mac: New Blitz opens again on macOS 26.** 1.0.11 closed as soon as it opened on macOS 26: its graphics shaders had
+  been built for a newer macOS than the one it was running on. They're built for macOS 13 and later again. (Thanks for
+  the debug log.)
+- **Smoother players at high frame rates.** With Settings -> Graphics -> Framerate above the original 30 (Display or
+  Manual), the players could look jittery: in many frames their limbs weren't given in-between positions, so they
+  stepped at 30 fps while the camera and field moved smoothly, and in pileups a limb could be blended with a lookalike
+  one. Each player's limbs are now paired with the same limbs in the last frame (the same replayed play: 99% of limbs smooth,
+  up from 92%, and no frame with most of them stepping, from 16 in 12 seconds). A player who's put somewhere else (a new formation) is shown
+  there at once instead of sliding. Original is unchanged.
+
+- **Windows: Try Software Graphics.** A PC whose graphics can't run New Blitz ("Unable to initialize Vulkan") can now
+  play anyway: the "can't start" box offers **Try Software Graphics**, which downloads a 21 MB driver once and draws the
+  game on the processor (slower, at the original resolution). The graphics card is still tried first at every launch.
+- **A pak you put into the paks folder yourself is left alone.** Add-Ons' Check and the automatic updates replaced it
+  with the server's version of the same pak; now only paks New Blitz installed itself are kept up to date (a pak added
+  with Add... already was). To switch such a pak to the server's, remove it and Get it.
+- **PSP:** the Classic and Modern builds link again after the 1.0.4-1.0.5 additions (no change to what they do).
+- **A graphics driver that gives up no longer leaves a frozen game.** When the driver loses the graphics device
+  (VK_ERROR_DEVICE_LOST: two players' reports, an RX 9070 XT on Windows and a Mali handheld on Android), New Blitz now says
+  so and closes, with what to try (a driver update, a lower Resolution, or Potato Mode on Android), instead of a frozen
+  picture and then a crash in the driver. With Send Crash Reports on, the next start sends what led up to it.
+- **Android: no crash when the screen's surface can't be taken.** If Android refused New Blitz its window for a moment
+  (seen on a Surface Duo), the game crashed; now it waits a frame and tries again.
+- **Full ROMs play the 2026 season.** A Full export now plays the 2026 season (8 divisions, 18 weeks) on a real N64 with an
+  Expansion Pak and in emulators; it had been starting the 1999 season. Lite: Season was fine. (Thanks for the report
+  and the diagnosis.)
+- **Make a ROM: pick whose.** When New Blitz can't start its graphics, "Make a ROM" now asks whether to make the NFL 2026
+  cart or one of your installed league paks (Pac-12, CFL ...). From a command line, `--export-rom arcade --league pac12`
+  (or `nfl`) does it without asking. The Export ROM screen (Android's Add-Ons, N64 or Emulator included) has a League
+  row for the same choice.
+- **League ROMs: the demo no longer plays a team against itself.** The title-screen demo on a league cart picks two
+  different teams.
+
 ## 1.0.11 (2026-12-06)
 
 Change the difficulty at team select, the CPU plays like this season's NFL teams, Receiver Buttons in the recommended

@@ -21,7 +21,10 @@ typedef uint16_t u16;
 typedef int32_t s32;
 typedef uint32_t u32;
 
-#define LEAGUE ((const CartLeague*)CS_LEAGUE)
+/* The league block at +0x40 wherever the season is linked (Lite: Season's 0x800E4740, Full's 0x80400040): the
+ * symbol, never a fixed address (Full read Lite's place, found no league and left the game's own Season). */
+extern u8 cs_league_space[] __attribute__((aligned(8)));
+#define LEAGUE ((const CartLeague*)cs_league_space)
 
 /* ---- the game ---- */
 #define REC 0x802EF6F0u

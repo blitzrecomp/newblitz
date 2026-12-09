@@ -144,6 +144,9 @@ namespace {
             return o;
         }
         if (blitz::file_exists(copy_file(id))) o.sha256 = sha_of(read_file(copy_file(id)));
+        // No origin file and no kept copy of the season's zip: nothing here was installed by the app (a folder put into paks/
+        // by hand). Its own, left alone: before, the catalog's version replaced it on the next Check or automatic update.
+        else if (fs::exists(blitz::paks_dir() / id)) o.from = "file";
         return o;
     }
 

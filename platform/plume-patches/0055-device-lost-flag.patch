@@ -1,0 +1,35 @@
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index a1afe61..a31823a 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -4254,12 +4254,18 @@ namespace plume {
+     // BlitzRecomp (2026-12-02): once the device is lost (VK_ERROR_DEVICE_LOST) every submit and wait fails, and a line for
+     // each filled a player's whole crash report (RX 9070 XT, AMD's Windows driver, 1.0.8: 200 lines of them), pushing out
+     // the lines from before the loss that could say what led to it. The loss is said once, then counted at 2, 4, 8, ...
++    // BlitzRecomp (2026-12-09): the call where the device was first lost, for the app (plume_device_lost below). Nothing can be
++    // drawn after a loss, and both players' reports (amdvlk64 on Windows, Mali on Android) ended in the driver itself crashing
++    // some seconds later; the app closes with a word instead.
++    static std::atomic<const char *> deviceLostAt{nullptr};
++
+     static void logSubmitFailure(const char *call, VkResult res) {
+         static std::atomic<uint32_t> lostCalls{0};
+         if (res == VK_ERROR_DEVICE_LOST) {
+             const uint32_t n = ++lostCalls;
+             if (n == 1) {
+                 fprintf(stderr, "[vulkan] device lost at %s (VK_ERROR_DEVICE_LOST): the GPU driver gave up this device; every later submit fails\n", call);
++                deviceLostAt.store(call);
+             }
+             else if ((n & (n - 1)) == 0) {
+                 fprintf(stderr, "[vulkan] device lost: %u failed submits and waits so far (%s)\n", n, call);
+@@ -5585,6 +5591,11 @@ extern "C" int plume_narrow_barriers_on() {
+     return plume::narrowBarriers.load() ? 1 : 0;
+ }
+ 
++// BlitzRecomp: where the Vulkan device was first lost ("vkQueueSubmit", "vkWaitForFences"), or nullptr while it's fine.
++extern "C" const char *plume_device_lost() {
++    return plume::deviceLostAt.load();
++}
++
+ extern "C" void plume_save_pipeline_cache() {
+     const std::scoped_lock cacheLock(plume::savedCacheMutex);
+     if (plume::savedCacheDevice != nullptr) {

@@ -29,8 +29,8 @@ namespace blitz {
     // answers 200. Rosters at launch (rosters_live.cpp), headshots (crew.cpp).
     bool http_get(const std::string& url, const std::string& bearer, const std::string& accept, std::string& body, int& status);
     // The same for a download that shows its progress (Add-Ons' paks, season_pak.cpp): progress(got, total) on the calling
-    // thread as it reads (total 0 when the server doesn't say). Macs and iPhones (NSURLSession) and Android
-    // (HttpURLConnection) report as they go; Windows, Linux and the PS5 once, at the end.
+    // thread as it reads (total 0 when the server doesn't say). Macs and iPhones (NSURLSession), Android
+    // (HttpURLConnection) and Windows (WinHTTP, 1.0.12) report as they go; Linux and the PS5 once, at the end.
     bool http_get_progress(const std::string& url, std::string& body, int& status, const std::function<void(uint64_t got, uint64_t total)>& progress);
     // The connection costs by the byte as far as the system can tell: Android's metered network (mobile data, a hotspot),
     // an Apple device's expensive or Low Data path. False where it can't be told (computers' wired and Wi-Fi, the PS5).

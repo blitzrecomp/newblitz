@@ -648,6 +648,34 @@ namespace {
         return last ? "Arcade and Tournament only" : "Arcade only";
     }
 
+    // The attract demo picks its two teams by slot, `rand % 30` each (main func_80249268, the second re-rolled until its slot
+    // differs), but a league cart repeats its n teams through the slots, so a slot 5 apart (or n apart) was the same team
+    // and the demo played a team against itself. Its three modulos become `% n`: slots 0..n-1 are n different teams.
+    // Each was the divide-by-30 multiply (mult, sra, mfhi ... subu); now an addiu, a div and a mfhi, the rest nops (the
+    // words the game kept in between stay). A ROM that isn't the game's here is left alone.
+    bool install_league_demo(std::vector<uint8_t>& rom, int n) {
+        Rom r{rom};
+        constexpr uint32_t mult_s0 = 0x00500018, mult_s1 = 0x00510018, nop = 0;
+        struct Site { uint32_t first, mult_at, mult, last, div_at; };  // the modulo's words first..last (subu v0,v0,v1 last)
+        const Site sites[] = {{0x80249290, 0x80249290, mult_s0, 0x802492BC, 0x8024929C},
+                              {0x802492CC, 0x802492CC, mult_s0, 0x802492F4, 0x802492D0},
+                              {0x80249318, 0x80249318, mult_s1, 0x80249340, 0x8024931C}};
+        if (n < 2 || n > 30) return false;
+        for (const Site& s : sites)
+            if (r.get(r.at(s.mult_at)) != s.mult || r.get(r.at(s.last)) != 0x00431023) return false;
+        // Words inside a modulo the game still needs: s1's address (first), the first pick reloaded (second), the re-roll's
+        // other slot (third).
+        const uint32_t keep[] = {0x80249294, 0x80249298, 0x802492EC, 0x80249338};
+        for (const Site& s : sites) {
+            for (uint32_t a = s.first; a <= s.last; a += 4)
+                if (std::find(std::begin(keep), std::end(keep), a) == std::end(keep)) r.put(r.at(a), nop);
+            r.put(r.at(s.first), 0x24050000u | (uint32_t)n);  // addiu a1, zero, n
+            r.put(r.at(s.div_at), 0x0045001Au);                // div zero, v0, a1
+            r.put(r.at(s.div_at + 4), 0x00001010u);            // mfhi v0
+        }
+        return true;
+    }
+
     // Team select in name order on the original game's ROM (tools/rom_picker/order_orig.asm), after patch_options
     // (Choose CPU Opponent's reset may be at the team select start site: ours goes on to it).
     bool install_order(std::vector<uint8_t>& rom, const std::vector<int>& order) {
@@ -871,6 +899,7 @@ namespace {
         if (league) {
             std::string modes = install_league_menu(rom);
             if (!modes.empty()) extras.push_back(modes);
+            if (install_league_demo(rom, (int)order.size())) extras.push_back("an attract demo of two different teams");
         }
         int picker_sets = 0;
         if (opt("export_picker")) {

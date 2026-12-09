@@ -15,7 +15,8 @@
 // "DUMP" writes an RDRAM dump (see BLITZ_DUMP_RDRAM_AT), "PAD -2" / "PAD +2" unplugs / plugs in
 // virtual controller 2 (BLITZ_VIRTUAL_PADS), "RESTART" does what Settings → Restart does, and "HANG [seconds]" stops the
 // game's thread at its next controller read, for good or for that long (the freeze rescue's tests, savestate.cpp).
-// "SHOT" takes a screenshot as F12 does (capture.cpp).
+// "SHOT" takes a screenshot as F12 does (capture.cpp). "PASSDUMP <count> <dir>" writes the next count passes RT64 shows, its
+// in-between frames included, as PPMs (rt64_blitz_record.cpp; for checking interpolation frame by frame, docs/ENHANCEMENTS.md item 9).
 // "RECORD start|stop|status|pause|resume|mute|unmute|camoff|camon|discard|hold|settings|back" runs the hidden in-game recorder (recorder.cpp, docs/RECORDER.md).
 // On a PS5 the live file is /data/blitzrecomp/live.txt, if it's there when the title starts (lines appended over FTP).
 #include <atomic>
@@ -58,6 +59,7 @@ extern "C" void blitz_rt64_fast_filter(int mode);     // rt64_framebuffer_render
 extern "C" void blitz_rt64_present_skip(int rule);    // rt64_present_queue.cpp (BLITZ_PRESENT_SKIP)
 extern "C" void blitz_rt64_picture_first(int on);     // rt64_present_queue.cpp (BLITZ_DS_PICTURE_FIRST)
 extern "C" void blitz_rt64_ui_every(int every);       // rt64_present_queue.cpp (BLITZ_DS_UI_EVERY)
+extern "C" void blitz_rt64_pass_dump(int count, const char* dir, uint32_t max_edge);  // rt64_blitz_record.cpp: PASSDUMP
 
 #include <cstring>
 extern "C" int blitz_play_mode(void);  // savestate.cpp: the input trace says which screen
@@ -269,6 +271,16 @@ namespace {
         }
         if (word == "SHOT") {  // as F12 or hotkey + ×: a screenshot of the game's picture (capture.cpp; BLITZ_SHOTS_DIR=<dir> for tests)
             blitz::capture_screenshot();
+            return true;
+        }
+        if (word == "PASSDUMP") {  // "PASSDUMP 240 <dir> [edge]": the next 240 passes RT64 shows, its in-between frames included, as PPMs in <dir>
+            int count = 0;
+            unsigned edge = 0;  // the pictures' longer side (default 960)
+            std::string dir;
+            ss >> count >> dir >> edge;
+            std::error_code ec;
+            if (!dir.empty()) std::filesystem::create_directories(dir, ec);
+            blitz_rt64_pass_dump(count, dir.empty() ? "." : dir.c_str(), edge);
             return true;
         }
         if (word == "DUMP") {

@@ -6,6 +6,9 @@
 // 30 asset indices (uniform parts, logos, title boxes, endzones, win text, VS helmets) are taken
 // from that ROM's matching team block (content_pack_tp.cpp applies them after each ovl_b load).
 // Code, team order, rosters and everything else stay ours. Nothing is written to disk.
+// fs_names_hash (the end of the file) is in every build, so xxHash is too: Classic stopped compiling here in November.
+#define XXH_INLINE_ALL
+#include "xxHash/xxhash.h"
 #if BLITZ_MODERN
 #include <algorithm>
 #include <array>
@@ -25,8 +28,6 @@
 #include "util/file.h"
 #include "librecomp/game.hpp"
 #if BLITZ_MODERN
-#define XXH_INLINE_ALL
-#include "xxHash/xxhash.h"
 #include "season_pak.h"
 #endif
 

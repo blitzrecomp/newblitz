@@ -21,6 +21,10 @@
 // the only part in the source. Couldn't connect: it tries again at the next start, three times at most.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <random>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -51,6 +55,10 @@
 #include "../game/season_pak.h"
 #include "recompui/config.h"
 #include "util/file.h"
+
+namespace blitz {
+    std::string tester_code();  // below: the tester edition's code
+}
 
 namespace {
     namespace fs = std::filesystem;
@@ -83,14 +91,14 @@ namespace {
         return out;
     }
 
-    std::string endpoint() {
-        if (const char* e = getenv("BLITZ_CRASH_REPORT_URL"); e != nullptr) return e;
+    std::string endpoint(const char* route = crash_report_route, const char* env = "BLITZ_CRASH_REPORT_URL") {
+        if (const char* e = getenv(env); e != nullptr) return e;
         std::string server = blitz::pak_server();  // ".../paks/"
         if (server.empty()) return {};
         const std::string tail = "paks/";
         if (server.size() >= tail.size() && server.compare(server.size() - tail.size(), tail.size(), tail) == 0)
             server.resize(server.size() - tail.size());
-        return server + crash_report_route;
+        return server + route;
     }
 
     void replace_all(std::string& s, const std::string& from, const std::string& to) {
@@ -255,6 +263,69 @@ namespace {
         if (!block.empty()) out.push_back(block);
         return out;
     }
+
+    // --- The tester edition (make TESTER=1; docs/TESTERS.md) -------------------------------------------------------
+    // Testers agreed to it by installing it, so it sends without asking: the last run's whole log at the next start,
+    // this run's log when the graphics can't start (the "can't start here" box), and this run's log from Settings →
+    // General → Send Log. Each with the tester code (tester/code.txt, made on the first run), which the tester posts
+    // with a report on Discord. The same cleaning as a crash report (scrub: no home folder, account name, ROM or pak file
+    // names, addresses); never a ROM, save or settings file. To the season server's POST /reports/tester
+    // (tools/rosters_hub_worker), at most 1 MB: the log's first lines, then as much of its end as fits.
+    constexpr const char* tester_route = "reports/tester";
+    constexpr size_t max_tester = 1024 * 1024;
+    constexpr size_t tester_head_lines = 400;
+
+    fs::path tester_folder() { return recompui::file::get_app_folder_path() / "tester"; }
+
+    std::string tester_log(const std::string& log, const std::string& why) {
+        bool crash = false;
+        // The crash report's summary (app, system, graphics, any crash block, the first run's lines), without its tail.
+        std::string summary = build_report(log, crash);
+        summary = summary.substr(summary.find('\n') + 1);
+        if (size_t tail = summary.find("--- log, last lines ---"); tail != std::string::npos) summary.resize(tail);
+        if (!crash) {
+            if (size_t ex = summary.find("--- crash ---\n"); ex != std::string::npos) {
+                size_t end = summary.find("--- first run ---", ex);
+                summary.erase(ex, end == std::string::npos ? std::string::npos : end - ex);
+            }
+        }
+        // BRANDING: the tester log's first line
+        std::string out = "New Blitz tester log\ncode: " + blitz::tester_code() + "\nwhy: " + why + "\n" + summary;
+        std::vector<std::string> lines = lines_of(log);
+        std::string head, tail;
+        size_t head_n = std::min(lines.size(), tester_head_lines);
+        for (size_t i = 0; i < head_n; i++) head += scrub(lines[i]) + "\n";
+        size_t room = max_tester > out.size() + head.size() + 200 ? max_tester - out.size() - head.size() - 200 : 0;
+        size_t from = lines.size();
+        while (from > head_n) {
+            std::string l = scrub(lines[from - 1]) + "\n";
+            if (tail.size() + l.size() > room) break;
+            tail.insert(0, l);
+            from--;
+        }
+        out += "--- log (" + std::to_string(lines.size()) + " lines) ---\n" + head;
+        if (from > head_n) out += "[... " + std::to_string(from - head_n) + " lines left out ...]\n";
+        out += tail;
+        if (out.size() > max_tester) out.resize(max_tester);
+        return out;
+    }
+
+    // One send at a time; true when the server took it.
+    std::mutex tester_lock;
+    bool tester_post(const std::string& body, const char* what) {
+        std::lock_guard<std::mutex> hold{tester_lock};
+        std::string url = endpoint(tester_route, "BLITZ_TESTER_URL");
+        int status = 0;
+        bool ok = !url.empty() && blitz::http_post(url, "text/plain; charset=utf-8", body, status);
+        fprintf(stderr, "[tester] %s: %s (%zu bytes%s)\n", what, ok ? "sent" : "not sent", body.size(),
+                ok ? "" : (", HTTP " + std::to_string(status)).c_str());
+        return ok;
+    }
+
+    // Which log a sent one was: its size and the hash of its first 4 KB (blitz.prev.log is renamed, not rewritten).
+    std::string log_identity(const std::string& log) {
+        return std::to_string(log.size()) + ":" + std::to_string(std::hash<std::string>{}(log.substr(0, 4096)));
+    }
 }
 
 namespace blitz {
@@ -304,5 +375,71 @@ namespace blitz {
         if (sent) return blocks_of(read_file(sent_file()));
         bool crash = false;
         return blocks_of(build_report(read_file(recompui::file::get_app_folder_path() / "blitz.log"), crash));
+    }
+
+    bool tester_edition() {
+#if defined(BLITZ_TESTER) && !defined(BLITZ_PLATFORM_PS5)
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    // Six letters and digits a tester can read out (no 0/O, 1/I/L), made once and kept in the app folder.
+    std::string tester_code() {
+        static std::mutex lock;
+        static std::string code;
+        std::lock_guard<std::mutex> hold{lock};
+        if (!code.empty()) return code;
+        std::error_code ec;
+        fs::path file = tester_folder() / "code.txt";
+        std::string saved = read_file(file);
+        while (!saved.empty() && (saved.back() == '\n' || saved.back() == '\r' || saved.back() == ' ')) saved.pop_back();
+        if (saved.size() == 6) return code = saved;
+        static const char alphabet[] = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+        std::random_device rd;
+        for (int i = 0; i < 6; i++) code += alphabet[rd() % (sizeof(alphabet) - 1)];
+        fs::create_directories(tester_folder(), ec);
+        std::ofstream(file) << code << "\n";
+        return code;
+    }
+
+    // main.cpp, beside crash_report_at_start: the last run's log, once, in the background.
+    void tester_at_start() {
+        if (!tester_edition()) return;
+        fprintf(stderr, "[tester] tester edition, code %s\n", tester_code().c_str());
+        std::thread([] {
+            std::error_code ec;
+            std::string log = read_file(recompui::file::get_app_folder_path() / "blitz.prev.log");
+            if (log.empty()) return;
+            std::string id = log_identity(log);
+            fs::path sent = tester_folder() / "sent_prev.txt";
+            if (read_file(sent) == id) return;
+            if (tester_post(tester_log(log, "the last run's log"), "the last run's log")) {
+                fs::create_directories(tester_folder(), ec);
+                std::ofstream(sent) << id;
+            }
+        }).detach();
+    }
+
+    // This run's log now: Settings → General → Send Log (done gets whether it went), or the can't-start box.
+    void tester_send_now(const char* why, std::function<void(bool)> done) {
+        if (!tester_edition()) return;
+        fflush(stdout);
+        fflush(stderr);
+        std::string w = why;
+        std::thread([w, done] {
+            std::string log = read_file(recompui::file::get_app_folder_path() / "blitz.log");
+            bool ok = !log.empty() && tester_post(tester_log(log, w), w.c_str());
+            if (done) done(ok);
+        }).detach();
+    }
+
+    // The same, waiting up to wait_ms for it to go (the app is about to close).
+    void tester_send_and_wait(const char* why, int wait_ms) {
+        if (!tester_edition()) return;
+        auto flag = std::make_shared<std::atomic<bool>>(false);
+        tester_send_now(why, [flag](bool) { *flag = true; });
+        for (int waited = 0; waited < wait_ms && !*flag; waited += 50) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 }

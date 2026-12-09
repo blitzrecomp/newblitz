@@ -1,0 +1,18 @@
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index 0536e7b..8721426 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -414,9 +414,11 @@ namespace RT64 {
+             }
+         }
+ 
+-        // Create the framebuffers if necessary.
++        // Create the framebuffers if necessary. BlitzRecomp (2026-12-09): never from a chain that failed to resize, whose
++        // textures may have no views left (Adreno's vkCreateFramebuffer read null+0xe0: crash report, Adreno 640, 1.0.5); its
++        // frames aren't presented anyway (presentFrame below), and the next good resize builds them.
+         const bool firstChainNew = swapChainFramebuffers.empty();  // BLITZ_DS_UI_EVERY: a new or resized chain is drawn
+-        if (swapChainFramebuffers.empty()) {
++        if (swapChainFramebuffers.empty() && swapChainValid) {
+             uint32_t textureCount = ext.swapChain->getTextureCount();
+             swapChainFramebuffers.resize(textureCount);
+             for (uint32_t i = 0; i < textureCount; i++) {

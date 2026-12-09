@@ -208,9 +208,12 @@ namespace {
 // camera cut is smeared across one displayed frame, and identical players can be matched to each
 // other in a pileup. The camera gets an id that changes on every cut (eye or look-at jumping more than
 // 50 units, the view turning more than 20 degrees, or another camera taking over), so RT64 snaps
-// instead; each player's matrices get an id per player slot. Measured: normal camera motion stays
-// under ~23 units a frame, cuts are 105+ (build/analysis/camcut). BLITZ_NO_INTERP_TAGS=1 turns it off;
-// BLITZ_INTERP_LOG=1 logs each cut.
+// instead; each player's matrices get an id per player slot and draw pass, paired in order (see blitz_player_tag).
+// Measured: normal camera motion stays under ~23 units a frame (swoops up to 29 and 12 degrees, 2026-12-09), cuts are
+// 105+ (build/analysis/camcut). BLITZ_NO_INTERP_TAGS=1 turns it off; BLITZ_INTERP_LOG=1 logs each cut and each camera
+// move close to one; BLITZ_INTERP_STATS=1 (rt64 patch 0060) counts what RT64 paired, and the live PASSDUMP command with
+// tools/interp_check.py shows it frame by frame. Original framerate draws no in-between frames: the tags change nothing
+// there (checked byte for byte, 2026-12-09).
 namespace {
 #ifndef G_MTX_PROJECTION
     constexpr uint8_t G_MTX_PROJECTION = 0x04, G_MTX_MODELVIEW = 0x00;
@@ -226,7 +229,10 @@ namespace {
     float last_eye[3], last_at[3];
     uint32_t last_callback = 0;
 
-    void group(uint8_t* rdram, int32_t gp, uint32_t id, bool projection) {
+    // BLITZ_INTERP_PLAYERS_AUTO=1: players' limbs paired by RT64's nearest match, as before 1.0.12 (comparisons).
+    const bool players_auto = getenv("BLITZ_INTERP_PLAYERS_AUTO") != nullptr;
+
+    void group(uint8_t* rdram, int32_t gp, uint32_t id, bool projection, uint8_t order = G_EX_ORDER_AUTO) {
         GfxCommand cmd[2];
         if (projection) {
             gEXMatrixGroup(cmd, id, G_EX_INTERPOLATE_SIMPLE, G_EX_NOPUSH, G_MTX_PROJECTION,
@@ -238,7 +244,7 @@ namespace {
         else {
             gEXMatrixGroup(cmd, id, G_EX_INTERPOLATE_DECOMPOSE, G_EX_NOPUSH, G_MTX_MODELVIEW,
                            G_EX_COMPONENT_AUTO, G_EX_COMPONENT_AUTO, G_EX_COMPONENT_AUTO, G_EX_COMPONENT_AUTO,
-                           G_EX_COMPONENT_AUTO, G_EX_COMPONENT_SKIP, G_EX_COMPONENT_AUTO, G_EX_ORDER_AUTO,
+                           G_EX_COMPONENT_AUTO, G_EX_COMPONENT_SKIP, G_EX_COMPONENT_AUTO, order,
                            G_EX_EDIT_NONE, G_EX_ASPECT_AUTO, G_EX_COMPONENT_SKIP, G_EX_COMPONENT_AUTO);
         }
         emit(rdram, gp, cmd, 2);
@@ -281,6 +287,9 @@ extern "C" void blitz_camera_tag(uint8_t* rdram, int32_t gp, int32_t cam) {
             }
             float cosang = (n0 > 0 && n1 > 0) ? dot / std::sqrt(n0 * n1) : 1.0f;
             cut = de > 50.0f * 50.0f || da > 50.0f * 50.0f || cosang < 0.9397f;  // cos 20 degrees
+            if (!cut && (de > 20.0f * 20.0f || da > 20.0f * 20.0f || cosang < 0.985f) && getenv("BLITZ_INTERP_LOG"))
+                fprintf(stderr, "[interp] camera moved, not a cut: eye %.1f at %.1f, %.1f degrees\n", std::sqrt(de), std::sqrt(da),
+                        std::acos(std::min(1.0f, cosang)) * 57.2958f);
         }
         if (cut) {
             epoch++;
@@ -296,12 +305,20 @@ extern "C" void blitz_camera_tag(uint8_t* rdram, int32_t gp, int32_t cam) {
     blitz_play_art_camera(rdram, gp, cam, call);  // Play Art: at the players' load, after the field
 }
 
-// func_8027139C / func_80273084, before each player's draw pass (s0 = the player's record).
-extern "C" void blitz_player_tag(uint8_t* rdram, int32_t record) {
+// func_8027139C / func_80273084, before each player's draw pass (s0 = the player's record; pass = which of the seven
+// hook sites). An id per player per pass, its matrices in the order they're loaded: RT64 pairs each limb with the same
+// limb last frame (rt64 patch 0059; it shows a player as he is when his count of limbs changed or he jumped). Paired by
+// nearest match instead (before 1.0.12), lookalike limbs and players got swapped and a pass whose draw calls changed
+// at all wasn't interpolated: the players stepped at 30 fps while the camera moved smoothly.
+extern "C" void blitz_player_tag(uint8_t* rdram, int32_t record, int32_t pass) {
     if (!tags_on) return;
     int32_t slot = (record - player_records) / player_record_size;
     if (slot < 0 || slot >= 16 || slot >= MEM_W(0, player_count) || (record - player_records) % player_record_size != 0) return;
-    group(rdram, play_cursor, 0xB2000000u | ((epoch & 0xFFFF) << 4) | (uint32_t)slot, false);
+    if (players_auto) {
+        group(rdram, play_cursor, 0xB2000000u | ((epoch & 0xFFFF) << 4) | (uint32_t)slot, false, G_EX_ORDER_AUTO);
+        return;
+    }
+    group(rdram, play_cursor, 0xB2000000u | ((epoch & 0xFFF) << 8) | ((uint32_t)(pass & 15) << 4) | (uint32_t)slot, false, G_EX_ORDER_LINEAR);
 }
 
 // After the player passes: back to the scene's group.

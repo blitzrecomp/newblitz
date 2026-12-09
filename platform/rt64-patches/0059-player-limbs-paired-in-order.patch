@@ -1,0 +1,70 @@
+diff --git a/src/hle/rt64_game_frame.cpp b/src/hle/rt64_game_frame.cpp
+index 87392d0..8f61047 100644
+--- a/src/hle/rt64_game_frame.cpp
++++ b/src/hle/rt64_game_frame.cpp
+@@ -9,6 +9,9 @@
+ 
+ #include "xxHash/xxh3.h"
+ 
++#include <cstdlib>
++#include <iterator>
++
+ namespace RT64 {
+     // GameFrame
+     
+@@ -252,6 +255,36 @@ namespace RT64 {
+         return matchResult;
+     }
+ 
++    // Blitz (the game's interpolation tags, its gfx_ext.cpp): the players' limbs are tagged with an id per player in linear
++    // order. Paired in order only when the id has as many transforms as last frame, and none of them moved further than
++    // BLITZ_INTERP_TELEPORT units (default 120; a running player's limb moves up to about 35 a frame, a player put back in
++    // a formation several hundred). Counted for BLITZ_INTERP_STATS.
++    static uint64_t linearCountChanged = 0, linearTeleported = 0;
++
++    static bool linearIdPairs(const Workload &cur, const Workload &prev, uint32_t id) {
++        auto curRange = cur.transformIdMap.equal_range(id);
++        auto prevRange = prev.transformIdMap.equal_range(id);
++        if (std::distance(curRange.first, curRange.second) != std::distance(prevRange.first, prevRange.second)) {
++            linearCountChanged++;
++            return false;
++        }
++
++        static const float teleport = []() { const char *v = getenv("BLITZ_INTERP_TELEPORT"); return (v != nullptr) ? float(atof(v)) : 120.0f; }();
++        if (teleport > 0.0f) {
++            for (auto c = curRange.first, p = prevRange.first; (c != curRange.second) && (p != prevRange.second); c++, p++) {
++                const hlslpp::float4x4 &curT = cur.drawData.worldTransforms[c->second];
++                const hlslpp::float4x4 &prevT = prev.drawData.worldTransforms[p->second];
++                const hlslpp::float3 d = curT[3].xyz - prevT[3].xyz;
++                if (float(hlslpp::length(d)) > teleport) {
++                    linearTeleported++;
++                    return false;
++                }
++            }
++        }
++
++        return true;
++    }
++
+     void GameFrame::match(RenderWorker *worker, WorkloadQueue &workloadQueue, const GameFrame &prevFrame, BufferUploader *velocityUploader, bool &velocityUploaderUsed, bool &tileInterpolationUsed, bool &lookAtInterpolationUsed) {
+         tileInterpolationUsed = false;
+         lookAtInterpolationUsed = false;
+@@ -308,6 +341,18 @@ namespace RT64 {
+                 else if (curIt->first > prevIt->first) {
+                     prevIt++;
+                 }
++                else if (!linearIdPairs(curWorkload, prevWorkload, curIt->first)) {
++                    // Blitz: an id that can't be paired in order (a player with one limb more or fewer than last frame) or
++                    // that jumped (a player put somewhere else: a new play's formation): shown as it is this frame.
++                    const uint32_t id = curIt->first;
++                    while ((curIt != curWorkload.transformIdMap.end()) && (curIt->first == id)) {
++                        curIt++;
++                    }
++
++                    while ((prevIt != prevWorkload.transformIdMap.end()) && (prevIt->first == id)) {
++                        prevIt++;
++                    }
++                }
+                 else {
+                     matchTransform(curWorkload, prevWorkload, curWorkloadMap, prevWorkloadMap, curIt->second, prevIt->second, modifiedBuffers);
+                     curIt++;

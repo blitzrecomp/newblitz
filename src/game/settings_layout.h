@@ -75,7 +75,7 @@ namespace blitz::settings_layout {
     // General's own rows that stay on General (app-wide things). With the placements above, every General option.
     inline constexpr const char* general_kept[] = {
         "debug_mode", "main_menu", "blitz_builder", "change_rom", "switch_engine", "volume", "about", "hints", "hints_reset",
-        "settings_freeze", "copy_debug_info", "save_logs", "send_logs", "crash_reports", "crash_report_view",
+        "settings_freeze", "copy_debug_info", "save_logs", "send_tester_log", "send_logs", "crash_reports", "crash_report_view",
         // Hidden: kept for what they store.
         "welcomed", "setup_season_asked", "setup_updates_asked", "setup_ask_updates", "setup_started", "hints_seen",
         "install_notice_day", "phone_controllers", "launcher_at_start", "gyro_sensitivity", "mouse_sensitivity",

@@ -91,6 +91,28 @@ check("a bad id is 404", (await call("GET", "/secretkey123/reports/not-an-id")).
 env.ROSTERS.m.set(`reports:count:${new Date().toISOString().slice(0, 10)}`, "300");
 check("at most 300 a day", (await call("POST", "/reports/crash", report)).status === 429);
 
+// Tester logs (the tester edition): the same rules, with the code in the list and a filter by code.
+const tlog = "New Blitz tester log\ncode: ABC234\nwhy: Send Log\napp: 1.0.11 build 1150 (abc)\nsystem: Windows 10.0 build 26100\n--- log ---\nhi\n";
+check("a tester log needs POST", (await call("GET", "/reports/tester")).status === 404);
+check("not a tester log is refused", (await call("POST", "/reports/tester", report)).status === 400);
+check("a bad code is refused", (await call("POST", "/reports/tester", tlog.replace("ABC234", "abc"))).status === 400);
+check("a big tester log is refused", (await call("POST", "/reports/tester", tlog + "x".repeat(1024 * 1024))).status === 413);
+r = await call("POST", "/reports/tester", tlog + "x".repeat(300 * 1024), null, { "cf-connecting-ip": "203.0.113.9" });
+const tsent = JSON.parse(await r.text());
+check("a tester log over 256 KB is kept", r.status === 201 && /^[0-9TZ:.-]+-[0-9a-f]{8}$/.test(tsent.id));
+check("tester logs need the key", (await call("GET", "/testers")).status === 404);
+r = await call("GET", "/secretkey123/testers");
+let trows = JSON.parse(await r.text());
+check("the tester list with the key", r.status === 200 && trows.length === 1 && trows[0].code === "ABC234" &&
+      trows[0].why === "Send Log" && trows[0].system.startsWith("Windows"));
+r = await call("GET", "/secretkey123/testers?code=abc234");
+check("by code", JSON.parse(await r.text()).length === 1);
+r = await call("GET", "/secretkey123/testers?code=ZZZ999");
+check("another code: none", JSON.parse(await r.text()).length === 0);
+r = await call("GET", `/secretkey123/testers/${tsent.id}`);
+check("one tester log", r.status === 200 && (await r.text()).startsWith("New Blitz tester log\ncode: ABC234"));
+check("crash reports don't list tester logs", JSON.parse(await (await call("GET", "/secretkey123/reports")).text()).length === 1);
+
 
 // Daily counts: only with a STATS binding, after the response, never anything about the sender.
 {

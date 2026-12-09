@@ -1,0 +1,28 @@
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index ad7afe5..a1afe61 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -2895,7 +2895,22 @@ namespace plume {
+ 
+         VkResult res = vkCreateSwapchainKHR(commandQueue->device->vk, &createInfo, nullptr, &vk);
+         if (res != VK_SUCCESS) {
+-            fprintf(stderr, "vkCreateSwapchainKHR failed with error code 0x%X.\n", res);
++            // BlitzRecomp (2026-12-09): the old chain is retired even when the new one fails, and its image views are gone
++            // (releaseImageViews above), yet vk and the textures still named it: isEmpty() said no, so RT64 built framebuffers
++            // on views that no longer existed and Adreno's vkCreateFramebuffer read null+0xe0 (crash report, Adreno 640, 1.0.5,
++            // after VK_ERROR_NATIVE_WINDOW_IN_USE_KHR). Now no chain at all: nothing is drawn, and the next frame tries again.
++            // Said once, then counted, as a failing chain is asked again every frame.
++            static std::atomic<uint32_t> failedCreates{0};
++            const uint32_t n = ++failedCreates;
++            if ((n & (n - 1)) == 0) {
++                fprintf(stderr, "vkCreateSwapchainKHR failed with error code 0x%X (%u time%s so far).\n", res, n, (n == 1) ? "" : "s");
++            }
++
++            if (createInfo.oldSwapchain != VK_NULL_HANDLE) {
++                vkDestroySwapchainKHR(commandQueue->device->vk, createInfo.oldSwapchain, nullptr);
++            }
++
++            vk = VK_NULL_HANDLE;  // isEmpty() and needsResize() say so; the textures keep their (released) views until then
+             return false;
+         }
+ #   if defined(__PROSPERO__)

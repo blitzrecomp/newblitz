@@ -75,6 +75,7 @@ namespace {
     struct Pack {
         std::string id, title;
         std::string current;  // the label of its current lineup ("as of Nov 28"), "" when the pak has none
+        int league_teams = 0;  // a league pak's team count (0: not a league pak)
     };
     std::mutex packs_mutex;
     std::vector<Pack> packs;
@@ -102,7 +103,8 @@ namespace {
                 try {
                     nlohmann::json j = nlohmann::json::parse(in);
                     if (j.value("format", "") != "blitz-pack/2") continue;
-                    out.push_back({id, j.value("title", id), ""});
+                    int league_teams = j.contains("league") && j.contains("teams") && j["teams"].is_array() ? (int)j["teams"].size() : 0;
+                    out.push_back({id, j.value("title", id), "", league_teams});
                 }
                 catch (...) {
                 }
@@ -298,6 +300,18 @@ namespace blitz {
         packs_fresh();
         std::vector<recompui::config::CycleChoice> out{{"", nfl_label}};
         for (const Pack& p : packs) out.push_back({p.id, p.title});
+        return out;
+    }
+
+    // What Export ROM can make a cart of (export_rom.cpp: a league pak's 2-30 teams through the game's 31 slots; the NFL
+    // season always): NFL 2026 first (id ""), then each installed league pak that can. The League row's choices, less a
+    // pak the export would refuse (a team-edit pack, a league of one or of more than 30).
+    std::vector<recompui::config::CycleChoice> export_leagues() {
+        std::lock_guard lock{packs_mutex};
+        packs_generation = -1;
+        packs_fresh();
+        std::vector<recompui::config::CycleChoice> out{{"", nfl_label}};
+        for (const Pack& p : packs) if (p.league_teams >= 2 && p.league_teams <= 30) out.push_back({p.id, p.title});
         return out;
     }
 

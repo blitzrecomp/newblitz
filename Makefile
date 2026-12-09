@@ -154,7 +154,7 @@ endif
 # Release builds (make release; tools/release/make_release.sh): VERSION=x.y.z sets the apps' version (CMakeLists.txt's
 # BLITZ_VERSION otherwise; -U drops a release's number from a build folder's cache), RELEASE=1 builds with no
 # build-machine paths inside (BLITZ_RELEASE). Every app's CMake gets them.
-REL_FLAGS = $(if $(VERSION),-DBLITZ_VERSION=$(VERSION),-UBLITZ_VERSION) -DBLITZ_RELEASE=$(if $(filter 1,$(RELEASE)),ON,OFF)
+REL_FLAGS = $(if $(VERSION),-DBLITZ_VERSION=$(VERSION),-UBLITZ_VERSION) -DBLITZ_RELEASE=$(if $(filter 1,$(RELEASE)),ON,OFF) -DBLITZ_TESTER=$(if $(filter 1,$(TESTER)),ON,OFF)
 
 app: recomp rsp patches   ## Configure and build build/app/BlitzRecompiled.app
 	@if [ "$(SAVESTATES)" = 1 ]; then $(PY) tools/savestate/resumable.py --in build/RecompiledFuncs --out build/savestate/RecompiledFuncs --rom build/baserom.z64 --sinks sleep,recv > /dev/null; fi

@@ -487,4 +487,12 @@ extern "C" void blitz_on_dma_done(uint8_t* rdram, uint32_t rom_end, int32_t ram_
         fprintf(stderr, "[pack] applied '%s' to the ovl_b team tables (%zu writes)\n", active->title.c_str(), active->writes.size());
     }
 }
+
+// What Modern's sources answer and the shared ones ask (Classic stopped linking in November without them): Classic is the
+// original game, with no league paks and no 32-team slot map, and its team select hook (blitz2000.toml) has nothing to refill.
+extern "C" void blitz_e32_team_select(uint8_t*) {}
+namespace blitz {
+    bool original_game() { return true; }   // adv_mode.cpp in Modern
+    bool league_active() { return false; }  // content_pack_tp.cpp in Modern
+}
 #endif

@@ -25,6 +25,12 @@ namespace blitz {
     bool season_content();  // content_dirs.cpp: the 2026 Season is here
     void export_rom_go();  // export_rom.cpp: Export now, or once the game has started
     void roster_room_open();  // roster_room.cpp (Modern; Classic has a stub)
+#if BLITZ_MODERN
+    std::vector<recompui::config::CycleChoice> export_leagues();  // season_settings.cpp: NFL 2026 ("") and each installed league pak that can export
+    std::string league_id();                                       // season_settings.cpp
+    std::string league_title(const std::string& id);               // season_settings.cpp
+    void set_league(const std::string& id);                        // season_settings.cpp
+#endif
     bool export_applying = false;  // a shortcut is setting the toggles (export_rom.cpp's callbacks wait)
 }
 
@@ -112,6 +118,9 @@ namespace {
         std::vector<std::pair<Button*, uint32_t>> rosters;
         std::vector<std::pair<Button*, const Shortcut*>> cuts;
         Element* rosters_row = nullptr;
+        Element* league_row = nullptr;
+        Button* league_button = nullptr;
+        Label* league_name = nullptr;
         struct Row { Button* button; Label* state; const Extra* extra; };
         std::vector<Row> rows;
         Label* about = nullptr;
@@ -138,6 +147,15 @@ namespace {
 #if BLITZ_MODERN
         uint32_t ro = std::get<uint32_t>(cfg().get_option_value("export_rosters"));
         for (auto& [b, v] : sc.rosters) mark(b, v == ro);
+#endif
+#if BLITZ_MODERN
+        if (sc.league_name != nullptr) {
+            auto choices = blitz::export_leagues();
+            bool one = choices.size() < 2;  // nothing to choose: the row stays out of the way
+            if (sc.league_row) sc.league_row->set_display(one ? Display::None : Display::Flex);
+            sc.league_name->set_text(blitz::league_title(blitz::league_id()));
+            if (sc.league_button) mark(sc.league_button, !blitz::league_id().empty());
+        }
 #endif
         for (auto& r : sc.rows) {
             bool v = on(r.extra->id);
@@ -315,6 +333,35 @@ namespace {
             b->set_focus_callback([rp](bool f) { if (f) sc.about->set_text(rp->about); });
             sc.rosters.push_back({b, rp->value});
         }
+#endif
+
+#if BLITZ_MODERN
+        // Whose cart (1.0.12): NFL 2026 or an installed league pak, the Settings → League choice (a league pak's cart is
+        // Lite: Arcade's kind: Arcade and Tournament, its own teams). Hidden while no league pak is installed.
+        Element* lg = row(content, 6);
+        sc.league_row = lg;
+        lg->set_align_items(AlignItems::Center);
+        Label* ll = text(lg, "LEAGUE", theme::Typography::LabelXS, 11, Color{143, 239, 245, 255});
+        ll->set_width(blitz::ui::px(110));
+        Button* lb = sc.context.create_element<Button>(lg, "", ButtonStyle::Secondary, ButtonSize::Small);
+        lb->hide_focus_ring();
+        lb->set_flex(1.0f, 1.0f, 0.0f, Unit::Dp);
+        lb->set_display(Display::Flex);
+        lb->set_justify_content(JustifyContent::Center);
+        sc.league_name = text(lb, "", theme::Typography::Body, 13, Color{242, 242, 242, 255});
+        sc.league_button = lb;
+        lb->add_pressed_callback([] {  // the next choice, wrapping
+            auto choices = blitz::export_leagues();
+            if (choices.size() < 2) return;
+            std::string now = blitz::league_id();
+            size_t at = 0;
+            for (size_t i = 0; i < choices.size(); i++) if (choices[i].value == now) at = i;
+            blitz::set_league(choices[(at + 1) % choices.size()].value);
+            restyle();
+            sc.about->set_text(blitz::league_id().empty() ? "NFL 2026: the season, Arcade and Tournament, with the kinds above."
+                                                          : "A league pak's cart: its teams in Arcade and Tournament, in Lite: Arcade's room.");
+        });
+        lb->set_focus_callback([](bool f) { if (f) sc.about->set_text("Whose cart: NFL 2026 or a league pak you've installed (the same as Settings → League)."); });
 #endif
 
         text(content, "WHAT GOES IN", theme::Typography::LabelXS, 11, Color{143, 239, 245, 255});

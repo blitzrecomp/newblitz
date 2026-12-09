@@ -1,0 +1,322 @@
+diff --git a/src/hle/rt64_blitz_record.cpp b/src/hle/rt64_blitz_record.cpp
+index 4a3b26d..1a54808 100644
+--- a/src/hle/rt64_blitz_record.cpp
++++ b/src/hle/rt64_blitz_record.cpp
+@@ -25,6 +25,7 @@
+ #include <cstring>
+ #include <memory>
+ #include <mutex>
++#include <string>
+ #include <unordered_map>
+ #include <vector>
+ 
+@@ -287,8 +288,14 @@ namespace RT64 {
+             return *s;
+         }
+ 
+-        void shotFrame(RenderDevice *device, RenderCommandList *commandList, const VIRenderer::RenderParams &p) {
+-            Shot &s = shot();
++        // The pass dump (a developer's tool, the live PASSDUMP): every pass of the next presents, RT64's in-between frames
++        // included, through a Shot of its own that stays requested until its count runs out.
++        Shot &passShot() {
++            static Shot *s = new Shot();
++            return *s;
++        }
++
++        void shotFrameOn(Shot &s, RenderDevice *device, RenderCommandList *commandList, const VIRenderer::RenderParams &p) {
+             std::unique_lock<std::mutex> lock(s.mutex);
+             if (s.device != device) {
+                 if (s.texture != nullptr) {
+@@ -381,8 +388,13 @@ namespace RT64 {
+             s.pending = true;
+         }
+ 
+-        void shotAfterWait() {
+-            Shot &s = shot();
++        void shotFrame(RenderDevice *device, RenderCommandList *commandList, const VIRenderer::RenderParams &p) {
++            shotFrameOn(shot(), device, commandList, p);
++        }
++
++        std::atomic<int> passDumpLeft{0};
++
++        void shotAfterWaitOn(Shot &s, bool keep) {
+             std::unique_lock<std::mutex> lock(s.mutex);
+             if (!s.pending) {
+                 return;
+@@ -396,9 +408,11 @@ namespace RT64 {
+                     s.done(s.user, mapped, s.width, s.height, s.rowBytes);
+                     const RenderRange nothingWritten(0, 0);
+                     s.readBuffer->unmap(0, &nothingWritten);
+-                    s.requested = false;
+-                    s.done = nullptr;
+-                    s.user = nullptr;
++                    if (!keep || (passDumpLeft.fetch_sub(1) <= 1)) {
++                        s.requested = false;
++                        s.done = nullptr;
++                        s.user = nullptr;
++                    }
+                 }
+             }
+ 
+@@ -408,6 +422,70 @@ namespace RT64 {
+         }
+     }
+ 
++    namespace {
++        void shotAfterWait() {
++            shotAfterWaitOn(shot(), false);
++        }
++
++        struct PassDumpMeta {
++            std::string dir;
++            uint32_t seq = 0;
++            uint64_t workloadId = 0;
++            int pass = 0, passes = 0;
++        };
++
++        PassDumpMeta &passDumpMeta() {
++            static PassDumpMeta *m = new PassDumpMeta();
++            return *m;
++        }
++
++        // A pass, as a PPM: <dir>/p<seq>_w<workload>_<pass>of<passes>.ppm (pass 0 is the game's own frame, the rest RT64's).
++        void passDumpWrite(void *, const uint8_t *bgra, uint32_t width, uint32_t height, uint32_t stride) {
++            PassDumpMeta &m = passDumpMeta();
++            char name[512];
++            snprintf(name, sizeof(name), "%s/p%05u_w%06llu_%dof%d.ppm", m.dir.c_str(), m.seq++, (unsigned long long)m.workloadId, m.pass, m.passes);
++            FILE *f = fopen(name, "wb");
++            if (f == nullptr) {
++                return;
++            }
++
++            fprintf(f, "P6\n%u %u\n255\n", width, height);
++            std::vector<uint8_t> row(size_t(width) * 3);
++            for (uint32_t y = 0; y < height; y++) {
++                const uint8_t *src = bgra + size_t(y) * stride;
++                for (uint32_t x = 0; x < width; x++) {
++                    row[x * 3 + 0] = src[x * 4 + 2];
++                    row[x * 3 + 1] = src[x * 4 + 1];
++                    row[x * 3 + 2] = src[x * 4 + 0];
++                }
++
++                fwrite(row.data(), 1, row.size(), f);
++            }
++
++            fclose(f);
++        }
++    }
++
++    void blitzPassDumpFrame(RenderDevice *device, RenderCommandList *commandList, const VIRenderer::RenderParams &p, uint64_t workloadId, int pass, int passes) {
++        if (passDumpLeft.load(std::memory_order_relaxed) <= 0) {
++            return;
++        }
++
++        PassDumpMeta &m = passDumpMeta();
++        m.workloadId = workloadId;
++        m.pass = pass;
++        m.passes = passes;
++        shotFrameOn(passShot(), device, commandList, p);
++    }
++
++    void blitzPassDumpAfterWait() {
++        if (passDumpLeft.load(std::memory_order_relaxed) <= 0) {
++            return;
++        }
++
++        shotAfterWaitOn(passShot(), true);
++    }
++
+     std::atomic<bool> blitzRecordOn{false};
+ 
+     bool blitzRecordActive() {
+@@ -844,6 +922,20 @@ extern "C" {
+         // Our textures go on the present thread's next frame (blitzRecordFrame), where the GPU's known to be done with them.
+     }
+ 
++    // The pass dump (the game's live PASSDUMP <count> <dir> [edge]): the next count passes, in-between frames included, as
++    // PPMs in dir, the longer side at most max_edge (0: 960). A developer's tool for checking RT64's interpolation.
++    void blitz_rt64_pass_dump(int count, const char *dir, uint32_t max_edge) {
++        RT64::Shot &s = RT64::passShot();
++        std::scoped_lock lock(s.mutex);
++        RT64::passDumpMeta().dir = (dir != nullptr) ? dir : ".";
++        RT64::passDumpMeta().seq = 0;
++        RT64::passDumpLeft.store(count);
++        s.requested = (count > 0);
++        s.maxEdge = (max_edge > 0) ? max_edge : 960;
++        s.done = (count > 0) ? RT64::passDumpWrite : nullptr;
++        s.user = nullptr;
++    }
++
+     void blitz_rt64_shot_request(uint32_t max_edge, BlitzShotDone done, void *user) {
+         RT64::Shot &s = RT64::shot();
+         std::scoped_lock lock(s.mutex);
+diff --git a/src/hle/rt64_blitz_record.h b/src/hle/rt64_blitz_record.h
+index a61ecd7..8adc5f1 100644
+--- a/src/hle/rt64_blitz_record.h
++++ b/src/hle/rt64_blitz_record.h
+@@ -28,6 +28,11 @@ namespace RT64 {
+     void blitzRecordWindow(RenderDevice *device, RenderCommandList *commandList, const ShaderLibrary *shaderLibrary, const RenderSwapChain *swapChain,
+         RenderTexture *texture, bool secondWindow);
+ 
++    // The pass dump (blitz_rt64_pass_dump, a developer's tool): every pass of a present, the in-between ones included, drawn
++    // and read back as the screenshot is (pass of passes; 0 is the game's own frame), then written out after the wait.
++    void blitzPassDumpFrame(RenderDevice *device, RenderCommandList *commandList, const VIRenderer::RenderParams &p, uint64_t workloadId, int pass, int passes);
++    void blitzPassDumpAfterWait();
++
+     // A clip is being recorded (a sink is set). The present thread's skip rule reads it: while recording, a present is
+     // dropped only when two newer ones wait, so the clip gets every game frame (RT64's rule drops one whenever one newer
+     // waits, which the window's in-between frames hide and a 30 fps clip doesn't).
+diff --git a/src/hle/rt64_game_frame.cpp b/src/hle/rt64_game_frame.cpp
+index 8f61047..9c4d022 100644
+--- a/src/hle/rt64_game_frame.cpp
++++ b/src/hle/rt64_game_frame.cpp
+@@ -9,8 +9,10 @@
+ 
+ #include "xxHash/xxh3.h"
+ 
++#include <cstdio>
+ #include <cstdlib>
+ #include <iterator>
++#include <unordered_map>
+ 
+ namespace RT64 {
+     // GameFrame
+@@ -420,6 +422,92 @@ namespace RT64 {
+         matchScenes(perspectiveScenes, prevFrame.perspectiveScenes);
+         matchScenes(orthographicScenes, prevFrame.orthographicScenes);
+ 
++        // BLITZ_INTERP_STATS=1 (a developer's check of the game's interpolation tags, docs/ENHANCEMENTS.md item 9): how many of
++        // each kind of transform found a match in the previous frame, and how many of a tagged group's found one that wasn't
++        // at the same place in its group's order (a limb matched to another limb, or to another player's); per frame with =2.
++        static const int interpStats = []() { const char *v = getenv("BLITZ_INTERP_STATS"); return (v != nullptr) ? atoi(v) : 0; }();
++        if (interpStats > 0) {
++            static uint64_t statFrames = 0, statTotal[4] = {}, statMatched[4] = {}, statCrossed[4] = {}, statSnaps = 0;
++            uint64_t frameTotal[4] = {}, frameMatched[4] = {}, frameCrossed[4] = {};
++            bool frameSnap = false;
++            uint64_t frameWorkloadId = 0, frameFar = 0;
++            float frameMaxMove = 0.0f;
++            static const float farLimit = []() { const char *v = getenv("BLITZ_INTERP_FAR"); return (v != nullptr) ? float(atof(v)) : 30.0f; }();
++            static uint64_t statFar = 0;
++            auto kindOf = [](uint32_t id) { return ((id >> 24) == 0xB2) ? 0 : ((id >> 24) == 0xB3) ? 1 : (id == G_EX_ID_AUTO) ? 2 : 3; };
++            for (uint32_t w = 0; w < workloads.size(); w++) {
++                const GameFrameMap::WorkloadMap &map = frameMap.workloads[workloads[w]];
++                const Workload &cur = workloadQueue.workloads[workloads[w]];
++                frameWorkloadId = cur.workloadId;
++                if (!map.mapped) {
++                    frameSnap = true;
++                    continue;
++                }
++
++                const Workload &prev = workloadQueue.workloads[map.prevWorkloadIndex];
++                std::unordered_map<uint32_t, uint32_t> curOrdinalCount, prevOrdinalCount;
++                std::vector<uint32_t> prevOrdinal(prev.drawData.worldTransformGroups.size(), 0);
++                for (uint32_t t = 0; t < prev.drawData.worldTransformGroups.size(); t++) {
++                    prevOrdinal[t] = prevOrdinalCount[prev.drawData.transformGroups[prev.drawData.worldTransformGroups[t]].matrixId]++;
++                }
++
++                for (uint32_t t = 0; (t < cur.drawData.worldTransformGroups.size()) && (t < map.transforms.size()); t++) {
++                    const uint32_t id = cur.drawData.transformGroups[cur.drawData.worldTransformGroups[t]].matrixId;
++                    const uint32_t ordinal = curOrdinalCount[id]++;
++                    const int kind = kindOf(id);
++                    frameTotal[kind]++;
++                    if (map.transforms[t].mapped) {
++                        frameMatched[kind]++;
++                        const uint32_t prevIndex = map.transforms[t].prevTransformIndex;
++                        if ((prevIndex < prevOrdinal.size()) && (prevOrdinal[prevIndex] != ordinal)) {
++                            frameCrossed[kind]++;
++                        }
++
++                        // A player's limb that moved further than a player runs in a frame: matched to the wrong one.
++                        if ((kind == 0) && (prevIndex < prev.drawData.worldTransforms.size())) {
++                            const hlslpp::float4x4 &curT = cur.drawData.worldTransforms[t];
++                            const hlslpp::float4x4 &prevT = prev.drawData.worldTransforms[prevIndex];
++                            const hlslpp::float3 d = curT[3].xyz - prevT[3].xyz;
++                            const float len = hlslpp::length(d);
++                            frameFar += (len > farLimit) ? 1 : 0;
++                            frameMaxMove = std::max(frameMaxMove, len);
++                        }
++                    }
++                }
++
++                for (uint32_t v = 0; (v < map.viewProjections.size()) && (v < cur.drawData.viewProjTransformGroups.size()); v++) {
++                    const uint32_t id = cur.drawData.transformGroups[cur.drawData.viewProjTransformGroups[v]].matrixId;
++                    frameSnap = frameSnap || (((id >> 24) == 0xB1) && !map.viewProjections[v].mapped);  // the game's camera
++                }
++            }
++
++            statFrames++;
++            statSnaps += frameSnap ? 1 : 0;
++            statFar += frameFar;
++            for (int k = 0; k < 4; k++) {
++                statTotal[k] += frameTotal[k];
++                statMatched[k] += frameMatched[k];
++                statCrossed[k] += frameCrossed[k];
++            }
++
++            if (interpStats >= 2) {
++                fprintf(stderr, "[interp-frame] w%llu snap=%d players %llu/%llu x%llu far %llu max %.1f scene %llu/%llu x%llu auto %llu/%llu x%llu\n", (unsigned long long)frameWorkloadId, frameSnap ? 1 : 0,
++                    (unsigned long long)frameMatched[0], (unsigned long long)frameTotal[0], (unsigned long long)frameCrossed[0],
++                    (unsigned long long)frameFar, frameMaxMove,
++                    (unsigned long long)frameMatched[1], (unsigned long long)frameTotal[1], (unsigned long long)frameCrossed[1],
++                    (unsigned long long)frameMatched[2], (unsigned long long)frameTotal[2], (unsigned long long)frameCrossed[2]);
++            }
++
++            if ((statFrames % 300) == 0) {
++                fprintf(stderr, "[interp] %llu ids not paired for a changed count, %llu for a jump; %llu frames, %llu with a camera not matched; players %llu/%llu matched, %llu out of order, %llu moved too far; scene %llu/%llu, %llu; untagged %llu/%llu, %llu; other %llu/%llu, %llu\n",
++                    (unsigned long long)linearCountChanged, (unsigned long long)linearTeleported, (unsigned long long)statFrames, (unsigned long long)statSnaps,
++                    (unsigned long long)statMatched[0], (unsigned long long)statTotal[0], (unsigned long long)statCrossed[0], (unsigned long long)statFar,
++                    (unsigned long long)statMatched[1], (unsigned long long)statTotal[1], (unsigned long long)statCrossed[1],
++                    (unsigned long long)statMatched[2], (unsigned long long)statTotal[2], (unsigned long long)statCrossed[2],
++                    (unsigned long long)statMatched[3], (unsigned long long)statTotal[3], (unsigned long long)statCrossed[3]);
++            }
++        }
++
+         if (!workloadsModified.empty()) {
+             thread_local std::vector<BufferUploader::Upload> uploads;
+             uploads.clear();
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index 0536e7b..b8a5bbe 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -431,6 +431,7 @@ namespace RT64 {
+ 
+         // The recorder (rt64_blitz_record.cpp) takes the first pass of each present: interpolated frames are left out.
+         bool recordPass = false;
++        int32_t dumpPass = 0, dumpPasses = 0;  // the pass dump (blitz_rt64_pass_dump): this pass, of how many
+         const char *recordApi = (ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::Metal) ? "Metal" :
+             (ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::Vulkan) ? "Vulkan" :
+             (ext.createdGraphicsAPI == UserConfiguration::GraphicsAPI::D3D12) ? "D3D12" : "?";
+@@ -483,6 +484,8 @@ namespace RT64 {
+             if (recordPass) {
+                 blitzRecordFrame(ext.device, recordApi, commandList, renderParams, present.screenVI.fbAddress(), present.workloadId);
+             }
++
++            blitzPassDumpFrame(ext.device, commandList, renderParams, present.workloadId, dumpPass, dumpPasses);
+         };
+ 
+         int pictureFirstOn = blitz_ds_picture_first.load(std::memory_order_relaxed);
+@@ -496,6 +499,8 @@ namespace RT64 {
+ 
+         for (int32_t i = 0; i < framesToPresent; i++) {
+             recordPass = (i == 0);
++            dumpPass = i;
++            dumpPasses = framesToPresent;
+             uint32_t frameCountersNextPresented = 0;
+             if ((framesToPresent > 1) && (usingMSAA || (i > 0))) {
+                 // Stall until the interpolated color target is available.
+@@ -575,6 +580,7 @@ namespace RT64 {
+                     blitzPhase(BlitzWatchPresent, "replay");
+                     blitzReplayRead(ext.presentGraphicsWorker);
+                     blitzRecordAfterWait(ext.presentGraphicsWorker);
++                    blitzPassDumpAfterWait();
+                     blitzPhase(BlitzWatchPresent, "frame");
+                     releaseWorkload();
+                     firstSkipped = uiSkip(firstChainNew);
+@@ -666,6 +672,7 @@ namespace RT64 {
+                     blitzPhase(BlitzWatchPresent, "replay");
+                     blitzReplayRead(ext.presentGraphicsWorker);
+                     blitzRecordAfterWait(ext.presentGraphicsWorker);
++                    blitzPassDumpAfterWait();
+ 
+                     // Also reached with no game frame to show (renderParams without a VI): the hook still draws.
+                     blitzPhase(BlitzWatchPresent, "second");

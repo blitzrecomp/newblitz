@@ -64,7 +64,7 @@ int blitz_tall_2d(void);
 float blitz_tall_window_y(float picture_y, int w, int h);
 uint32_t blitz_tall_fov(uint32_t fov_bits);
 int32_t blitz_tall_far(int32_t far_units);
-void blitz_player_tag(uint8_t* rdram, int32_t record);
+void blitz_player_tag(uint8_t* rdram, int32_t record, int32_t pass);  // pass: which of the draw passes (hook site, 0-6)
 void blitz_player_tags_end(uint8_t* rdram);
 
 // Settings → Rules (src/game/house_rules.cpp).

@@ -372,8 +372,62 @@ namespace blitz {
     void ui_step(const char* step);    //   ... and where in the tick the UI thread is (the PS5's stall line names it)
 }
 
+#ifdef _WIN32
+// Software graphics (Mesa's lavapipe) for a PC with no working Vulkan driver, 1.0.12: software_gfx_windows.cpp.
+namespace blitz::swgfx {
+    bool visual_styles();                  // common controls 6 for the offer's message boxes (task dialogs)
+    bool active();                         // this run is drawn by lavapipe (BLITZ_SOFTWARE_GFX=1)
+    bool ready();                          // <app folder>/lavapipe/ is there and checks out
+    bool install(std::string& problem);    // download (with a progress window), check, unpack
+    bool relaunch(bool same_args);         // start again with the Vulkan loader pointed at it; false if that failed
+    void startup_log();
+    void hold_config();                    // the original resolution and no anti-aliasing while active
+}
+#endif
+
+extern "C" const char* plume_device_lost();  // lib/rt64's Plume: where the Vulkan device was first lost, or nullptr
+namespace blitz {
+    void log_shutdown();  // app_log.cpp
+}
+
+// The GPU driver gave up the device (VK_ERROR_DEVICE_LOST): nothing can be drawn again in this run, and the driver itself
+// crashed some seconds later in both players' reports (amdvlk64.dll+0x16fc08 on an RX 9070 XT, 1.0.8; libGLES_mali.so on a
+// Mali-G52 handheld, 1.0.11), after a frozen picture. Close with a word instead. The [crash] line makes the next start send
+// a crash report (when they're on) holding the lines from before the loss. Not the PS5, whose exits go through its system
+// service. BLITZ_TEST_DEVICE_LOST=<s> acts as if the device were lost that many seconds in (dev tests, every platform).
+static void gpu_lost_check() {
+#if !defined(__PROSPERO__)
+    static bool done = false;
+    if (done) return;
+    const char* at = plume_device_lost();
+    static const double test_after = [] {
+        const char* e = getenv("BLITZ_TEST_DEVICE_LOST");
+        return (e != nullptr && *e != '\0') ? atof(e) : -1.0;
+    }();
+    if (at == nullptr && test_after >= 0.0) {
+        static const Uint64 start = SDL_GetTicks64();
+        if ((double)(SDL_GetTicks64() - start) >= test_after * 1000.0) at = "a test (BLITZ_TEST_DEVICE_LOST)";
+    }
+    if (at == nullptr) return;
+    done = true;
+    fprintf(stderr, "[crash] the GPU driver lost the graphics device (VK_ERROR_DEVICE_LOST at %s): New Blitz closes\n", at);
+    blitz::log_shutdown();
+    static const bool quiet = getenv("BLITZ_QUIET_NOTICES") != nullptr;
+    if (!quiet) {
+        recompui::message_box(blitz::platform::android
+            ? "The graphics driver stopped working, so New Blitz has to close.\n\nOpen it again to carry on. If it keeps "
+              "happening, try Potato Mode (Settings → General) or a lower Resolution (Settings → Graphics)."
+            : "The graphics driver stopped working, so New Blitz has to close.\n\nOpen it again to carry on. If it keeps "
+              "happening, update your graphics driver, or try a lower Resolution or MS Anti-Aliasing (Settings → Graphics).");
+    }
+    blitz::log_shutdown();
+    std::_Exit(1);
+#endif
+}
+
 // Main thread, about every millisecond (recomp.cpp's loop).
 void update_gfx(void*) {
+    gpu_lost_check();
     blitz::ui_tick();
     blitz::ui_step("events (SDL pump)");
     recompinput::handle_events();
@@ -406,6 +460,9 @@ void update_gfx(void*) {
             blitz::season_pregame_update();
 #endif
             blitz::team_select_bar_update();
+#ifdef _WIN32
+            blitz::swgfx::hold_config();
+#endif
         }
     }
     blitz::ui_step("toasts, replay, screens");
@@ -970,6 +1027,11 @@ static recomp::RomValidationError import_rom(const std::filesystem::path& path, 
 namespace blitz {
     std::string export_rom_headless(uint32_t kind, std::string& detail, std::string& path);  // export_rom.cpp
     bool league_active();  // content_pack_tp.cpp
+#if BLITZ_MODERN
+    std::vector<recompui::config::CycleChoice> export_leagues();  // season_settings.cpp: NFL 2026 ("") and each installed league pak that can export
+    std::string league_id();                                       // season_settings.cpp: League's pack id ("" the NFL)
+    void set_league(const std::string& id);                        // season_settings.cpp
+#endif
 }
 
 // `--export-rom <arcade|season|full|ask>` (1.0.11): an N64 ROM with no window and no graphics (export_rom.cpp's
@@ -978,6 +1040,9 @@ namespace blitz {
 // boxes: the ROM file when none is stored, then the kind; the others only print. Your settings (League, Rules, Rosters,
 // Settings → Export's extras) go in as in the app's own Export.
 static const char* export_rom_kind = nullptr;
+// `--league <id>` (1.0.12): whose cart, an installed league pak's id (pac12, cfl ...) or nfl. Without it the League
+// setting decides, as in the app; "ask" and the offer ask when a league pak is installed.
+static const char* export_league_arg = nullptr;
 
 // A message box's text in lines of at most `width` characters (SDL's Windows box doesn't wrap a long line: the export's
 // result ran off the screen).
@@ -1009,23 +1074,68 @@ static int headless_export(const char* kind_arg) {
         if (ask) SDL_ShowSimpleMessageBox(error ? SDL_MESSAGEBOX_ERROR : SDL_MESSAGEBOX_INFORMATION, title.c_str(),
                                           wrap_lines(text).c_str(), nullptr);
     };
+#ifdef _WIN32
+    // Task dialogs for these boxes: buttons sized to their words (software_gfx_windows.cpp); SDL's own box if not.
+    const bool task_dialogs = ask && blitz::swgfx::visual_styles();
+#else
+    const bool task_dialogs = false;
+#endif
     if (offer) {
         const SDL_MessageBoxButtonData buttons[] = {
-            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Make a ROM"},  // longer was cut off in its button on Windows
+            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Make a ROM"},  // longer was cut off in SDL's own box on Windows
+            {0, 2, task_dialogs ? "Try Software Graphics" : "Software"},
             {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"},
         };
         const char* error = getenv("BLITZ_STARTUP_ERROR");
+        std::string text = std::string(error != nullptr ? error : "New Blitz's graphics couldn't start.");
+        // Windows (1.0.12): software graphics, Mesa's lavapipe, downloaded on request (software_gfx_windows.cpp). Not
+        // offered again when they're what just failed.
+#ifdef _WIN32
+        const bool software = !blitz::swgfx::active();
+#else
+        const bool software = false;
+#endif
         // BRANDING: the app's name in the no-graphics offer
-        const std::string text = wrap_lines(std::string(error != nullptr ? error : "New Blitz's graphics couldn't start.") +
-                                            "\n\nThis computer's graphics can't run New Blitz. It can still make an N64 ROM "
-                                            "with your rosters and uniforms, for a flash cart or an emulator.");
+        if (software)
+            text += std::string("\n\nThis computer's graphics can't run New Blitz. Two ways on:\n\n") + buttons[1].text +
+                    ": the game is drawn by the computer's processor instead. It's slower, and it downloads a 21 MB file, "
+                    "once.\n\nMake a ROM: an N64 ROM with your rosters and uniforms, for a flash cart or an emulator.";
+        else
+            text += "\n\nThis computer's graphics can't run New Blitz"
+#ifdef _WIN32
+                    ", and software graphics didn't start either"
+#endif
+                    ". It can still make an N64 ROM with your rosters and uniforms, for a flash cart or an emulator.";
+        text = wrap_lines(text);
+        const SDL_MessageBoxButtonData rom_buttons[] = {buttons[0], buttons[2]};
         const SDL_MessageBoxData box{SDL_MESSAGEBOX_WARNING | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT, nullptr,
-                                     "New Blitz can't start here", text.c_str(), 2, buttons, nullptr};
+                                     "New Blitz can't start here", text.c_str(), software ? 3 : 2,
+                                     software ? buttons : rom_buttons, nullptr};
         int chosen = 0;
-        if (SDL_ShowMessageBox(&box, &chosen) != 0 || chosen != 1) {
+        if (SDL_ShowMessageBox(&box, &chosen) != 0 || chosen == 0) {
             fprintf(stderr, "[export] the offer: Quit\n");
             return 1;
         }
+#ifdef _WIN32
+        if (chosen == 2) {
+            fprintf(stderr, "[export] the offer: Try Software Graphics\n");
+            std::string problem;
+            if (blitz::swgfx::install(problem)) {
+                if (blitz::swgfx::relaunch(false)) return 0;
+                problem = "Software graphics are ready, but New Blitz couldn't start again with them.";
+            }
+            // The download or its check failed: say so, and the ROM is still there to make.
+            const std::string failed = wrap_lines(problem + "\n\nNew Blitz can still make an N64 ROM with your rosters and "
+                                                            "uniforms, for a flash cart or an emulator.");
+            const SDL_MessageBoxData fail_box{SDL_MESSAGEBOX_ERROR | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT, nullptr,
+                                              "Software graphics didn't download", failed.c_str(), 2, rom_buttons, nullptr};
+            chosen = 0;
+            if (SDL_ShowMessageBox(&fail_box, &chosen) != 0 || chosen != 1) {
+                fprintf(stderr, "[export] software graphics failed: Quit\n");
+                return 1;
+            }
+        }
+#endif
     }
     std::error_code ec;
     const std::filesystem::path stored = recomp::get_config_path() / (std::u8string(blitz::game_id) + u8".z64");
@@ -1057,6 +1167,58 @@ static int headless_export(const char* kind_arg) {
                                 "to pick it).");
         return 1;
     }
+#if BLITZ_MODERN
+    // Whose cart (1.0.12): NFL 2026 or an installed league pak, the League setting's choices that Export ROM can make.
+    // --league <id>, or the question when "ask" and a league pak is installed; else League as it's set (the app's Export).
+    const std::string league_before = blitz::league_id();
+    std::string league_pick = league_before;
+    {
+        const auto choices = blitz::export_leagues();
+        auto lower = [](std::string t) { for (char& c : t) c = (char)std::tolower((unsigned char)c); return t; };
+        if (export_league_arg != nullptr) {
+            const std::string want = lower(export_league_arg);
+            const bool nfl = want.empty() || want == "nfl" || want == "nfl2026" || want == "none";
+            const recompui::config::CycleChoice* found = nullptr;
+            for (const auto& c : choices) if (nfl ? c.value.empty() : (lower(c.value) == want || lower(c.label) == want)) found = &c;
+            if (found == nullptr) {
+                std::string have;
+                for (const auto& c : choices) have += (have.empty() ? "" : ", ") + (c.value.empty() ? std::string("nfl") : c.value);
+                say(true, "No such league", std::string("--league \"") + export_league_arg + "\" isn't one this app can make a ROM of. "
+                                            "Installed: " + have + ".");
+                return 2;
+            }
+            league_pick = found->value;
+        }
+        else if (ask && choices.size() > 1) {
+            // One button per league (the NFL first), the one League is set to as the default; Cancel last.
+            std::vector<SDL_MessageBoxButtonData> buttons;
+            for (size_t i = 0; i < choices.size(); i++)
+                buttons.push_back({(Uint32)(choices[i].value == league_before ? SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : 0), (int)i,
+                                   choices[i].label.c_str()});
+            buttons.push_back({SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, -1, "Cancel"});
+            const SDL_MessageBoxData box{SDL_MESSAGEBOX_INFORMATION | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT, nullptr, "Whose ROM?",
+                                         "Make a cart of the NFL 2026 season, or of a league pak you've installed. A league "
+                                         "pak's cart plays its teams in Arcade and Tournament.",
+                                         (int)buttons.size(), buttons.data(), nullptr};
+            int chosen = -1;
+            if (SDL_ShowMessageBox(&box, &chosen) != 0 || chosen < 0) {
+                fprintf(stderr, "[export] cancelled\n");
+                return 1;
+            }
+            league_pick = choices[(size_t)chosen].value;
+        }
+        if (league_pick != league_before) {
+            fprintf(stderr, "[export] League: %s for this ROM\n", league_pick.empty() ? "NFL 2026" : league_pick.c_str());
+            blitz::set_league(league_pick);
+        }
+    }
+    // A league pak's cart is one kind (the app's Export does the same): Arcade and Tournament, Lite: Arcade's room.
+    const bool league_cart = !league_pick.empty();
+#else
+    const bool league_cart = false;
+    const std::string league_before;
+    const std::string league_pick;
+#endif
     uint32_t kind = 3;  // Lite: Arcade: any N64 or emulator
     if (strcmp(kind_arg, "season") == 0 || strcmp(kind_arg, "lite") == 0) kind = 1;
     else if (strcmp(kind_arg, "full") == 0) kind = 0;
@@ -1065,7 +1227,7 @@ static int headless_export(const char* kind_arg) {
         fprintf(stderr, "[export] --export-rom takes arcade, season, full or ask (not \"%s\")\n", kind_arg);
         return 2;
     }
-    if (ask) {
+    if (ask && !league_cart) {
         const bool league = blitz::league_active();
         const SDL_MessageBoxButtonData buttons[] = {
             {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 3, "Lite: Arcade"},
@@ -1090,8 +1252,13 @@ static int headless_export(const char* kind_arg) {
         }
         kind = (uint32_t)chosen;
     }
+    if (league_cart && kind != 3 && !ask) fprintf(stderr, "[export] a league pak's cart is Lite: Arcade's kind (not %s)\n", kind_arg);
+    if (league_cart) kind = 3;
     std::string detail, path;
     std::string problem = blitz::export_rom_headless(kind, detail, path);
+#if BLITZ_MODERN
+    if (league_pick != league_before) blitz::set_league(league_before);  // League stays as the player had it
+#endif
     if (!problem.empty()) {
         say(true, "Couldn't export", "The ROM wasn't saved: " + problem + ".");
         return 1;
@@ -1104,7 +1271,24 @@ static int headless_export(const char* kind_arg) {
 // graphics device" ...), so the app can't run here. It can still make an N64 ROM: this program starts again as
 // --export-rom offer (a fresh process: none of this one's half-started state), which shows the error with the offer, and
 // this one ends. Returns only if that couldn't start: the usual error box follows.
+namespace blitz {
+    void tester_send_and_wait(const char* why, int wait_ms);  // crash_report.cpp
+}
+
 static void offer_export_instead(const char* msg) {
+    // The tester edition: this run's log (the graphics' failure in it) goes before anything starts again.
+    blitz::tester_send_and_wait("the graphics couldn't start", 6000);
+#ifdef _WIN32
+    // Software graphics downloaded on an earlier run (software_gfx_windows.cpp): straight to them, no questions. The GPU was
+    // tried first, as on every launch, so a PC that gets a working driver later uses it.
+    if (!blitz::swgfx::active() && blitz::swgfx::ready()) {
+        fprintf(stderr, "[gfx] the graphics failed; software graphics (lavapipe) are installed: starting again with them\n");
+        if (blitz::swgfx::relaunch(true)) {
+            blitz::log_shutdown();
+            std::_Exit(0);
+        }
+    }
+#endif
     if (!blitz::export_available || getenv("BLITZ_NO_EXPORT_OFFER") != nullptr) return;
 #ifdef _WIN32
     _putenv_s("BLITZ_STARTUP_ERROR", msg);
@@ -1115,6 +1299,8 @@ static void offer_export_instead(const char* msg) {
 #ifdef _WIN32
     wchar_t exe_w[MAX_PATH];
     if (GetModuleFileNameW(nullptr, exe_w, MAX_PATH) != 0) {
+        // It waits for this one to end, which holds blitz.log (kept as blitz.prev.log then, with the failure's lines).
+        _putenv_s("BLITZ_WAIT_PID", std::to_string(GetCurrentProcessId()).c_str());
         std::wstring cmd = L"\"" + std::wstring(exe_w) + L"\" --export-rom offer";
         STARTUPINFOW si{};
         si.cb = sizeof(si);
@@ -1218,6 +1404,7 @@ namespace blitz {
 
 namespace blitz {
     void crash_report_at_start();  // crash_report.cpp
+    void tester_at_start();        // crash_report.cpp: the tester edition (make TESTER=1)
     void dev_input_early();        // dev_input.cpp
     void log_init(const std::filesystem::path& app_folder, const std::string& version);  // app_log.cpp
     void firstrun_app_up(const std::filesystem::path& app_folder, const std::string& version);  // firstrun.cpp
@@ -1453,13 +1640,14 @@ int main(int argc, char** argv) {
             _wputenv_s(L"BLITZ_RESOURCES", std::filesystem::path(exe_w).parent_path().wstring().c_str());
     }
     // A virtual machine without a Vulkan driver (Parallels on a Mac): a Mesa driver folder beside the .exe is used
-    // instead, "dozen" (Vulkan on Direct3D 12: the VM's GPU, or Windows' WARP with DZN_DEBUG=warp) before "lavapipe"
-    // (software Vulkan); BLITZ_VULKAN_DRIVER=<folder> picks one. Each holds the driver DLL and its .json.
+    // instead, "dozen" (Vulkan on Direct3D 12: the VM's GPU, or Windows' WARP with DZN_DEBUG=warp); BLITZ_VULKAN_DRIVER=
+    // <folder> picks one ("lavapipe", software Vulkan, only so since 1.0.12: that folder is now software graphics'
+    // download, used only after the GPU has failed, software_gfx_windows.cpp). Each holds the driver DLL and its .json.
     if (getenv("VK_DRIVER_FILES") == nullptr) {
         wchar_t exe_w[MAX_PATH];
         if (GetModuleFileNameW(nullptr, exe_w, MAX_PATH) != 0) {
             std::filesystem::path dir = std::filesystem::path(exe_w).parent_path();
-            std::vector<std::string> folders{"dozen", "lavapipe"};
+            std::vector<std::string> folders{"dozen"};
             if (const char* pick = getenv("BLITZ_VULKAN_DRIVER")) folders.insert(folders.begin(), pick);
             std::error_code ec;
             for (const std::string& folder : folders) {
@@ -1515,6 +1703,7 @@ int main(int argc, char** argv) {
 #if defined(BLITZ_PLATFORM_DESKTOP)
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--export-rom") == 0) export_rom_kind = i + 1 < argc && argv[i + 1][0] != '-' ? argv[i + 1] : "ask";
+        if (strcmp(argv[i], "--league") == 0 && i + 1 < argc) export_league_arg = argv[i + 1];
     }
 #endif
 
@@ -1534,6 +1723,9 @@ int main(int argc, char** argv) {
     BOOT_CRUMB("before log_init");
     blitz::log_init(recompui::file::get_app_folder_path(), version_string);
     BOOT_CRUMB("after log_init");
+#ifdef _WIN32
+    blitz::swgfx::startup_log();  // [gfx] software graphics (lavapipe): ... when this run uses them
+#endif
 #if defined(BLITZ_PLATFORM_DESKTOP)
     // A library's exit() (Xlib's when the display goes: a Steam Deck switching modes, 2026-12-05's crash report) ran the
     // static destructors under the game's running threads and crashed on the way out. Ended here instead, as main's own
@@ -1791,6 +1983,7 @@ int main(int argc, char** argv) {
     blitz::dev_input_early();           // dev: live commands reach the launcher and setup (tools/live.sh)
     blitz::recorder::startup();         // BLITZ_RECORD=1: the in-game recorder from the start (recorder.cpp)
     blitz::crash_report_at_start();     // the last run crashed and reports are on: one goes, in the background
+    blitz::tester_at_start();           // the tester edition: the last run's log, once, in the background
     if (blitz::restart_available) recompui::config::set_restart_callback(blitz::request_restart);  // the header's Restart
     recomp::set_soft_reset_callbacks(blitz::soft_reset_between, blitz::soft_reset_failed);  // restart in place
     // A game in progress: offer to save it (save states), else Resume Interrupted Games (experimental).
@@ -1815,6 +2008,9 @@ int main(int argc, char** argv) {
             // setup throw (bad_alloc) instead of failing, and the process aborted without a word. The startup error
             // instead (the runtime's own words), which offers an N64 ROM (offer_export_instead), then out.
             try {
+#ifdef _WIN32
+                blitz::swgfx::hold_config();  // software graphics: the original resolution, no anti-aliasing
+#endif
                 return recompui::renderer::create_render_context(rdram, window_handle, presentation_mode, developer_mode);
             }
             catch (const std::exception& e) {

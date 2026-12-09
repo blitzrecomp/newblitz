@@ -7,6 +7,7 @@
 #include <wincrypt.h>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <vector>
 #pragma comment(lib, "winhttp.lib")
@@ -39,8 +40,10 @@ namespace blitz {
     void install_app_menu(const std::string&) {}
 
     // A blocking HTTP GET (call it off the main thread): true with the body when the server answers 200.
-    // Rosters at launch (rosters_live.cpp). WinHTTP, with Windows' own certificate store for HTTPS.
-    bool http_get(const std::string& url, const std::string& bearer, const std::string& accept, std::string& body, int& status) {
+    // Rosters at launch (rosters_live.cpp). WinHTTP, with Windows' own certificate store for HTTPS. progress(got, total)
+    // as it reads, when given (total 0 when the server doesn't say).
+    static bool http_get_impl(const std::string& url, const std::string& bearer, const std::string& accept, std::string& body,
+                              int& status, const std::function<void(uint64_t, uint64_t)>* progress) {
         body.clear();
         status = 0;
         std::wstring wurl = widen(url);
@@ -76,7 +79,17 @@ namespace blitz {
         WinHttpQueryHeaders(request.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &size,
                             WINHTTP_NO_HEADER_INDEX);
         status = (int)code;
+        uint64_t total = 0;
+        if (progress != nullptr) {
+            wchar_t length[32];
+            DWORD length_size = sizeof(length);
+            if (WinHttpQueryHeaders(request.h, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, length, &length_size,
+                                    WINHTTP_NO_HEADER_INDEX))
+                total = _wcstoui64(length, nullptr, 10);
+            if (total > 0 && total < (1ull << 31)) body.reserve((size_t)total);
+        }
         std::string got;
+        got.swap(body);
         for (;;) {
             DWORD available = 0;
             if (!WinHttpQueryDataAvailable(request.h, &available) || available == 0) break;
@@ -84,10 +97,15 @@ namespace blitz {
             DWORD read = 0;
             if (!WinHttpReadData(request.h, buf.data(), available, &read) || read == 0) break;
             got.append(buf.data(), read);
+            if (progress != nullptr && code == 200) (*progress)(got.size(), total);
         }
         if (code != 200) return false;
         body = std::move(got);
         return true;
+    }
+
+    bool http_get(const std::string& url, const std::string& bearer, const std::string& accept, std::string& body, int& status) {
+        return http_get_impl(url, bearer, accept, body, status, nullptr);
     }
 }
 
@@ -132,9 +150,9 @@ namespace blitz {
     // A computer has file dialogs: no drop folder.
     std::filesystem::path rom_drop_folder() { return {}; }
     void open_app_folder_in_files(std::function<void(bool)> done) { if (done) done(false); }  // Explorer: os_shell.cpp
-    // No progress from WinHTTP's one call: once, at the end. Metered connections aren't asked about.
+    // Progress as it reads (1.0.12: software graphics' 21 MB download; Add-Ons' paks too). Metered connections aren't asked about.
     bool http_get_progress(const std::string& url, std::string& body, int& status, const std::function<void(uint64_t, uint64_t)>& progress) {
-        bool ok = http_get(url, "", "", body, status);
+        bool ok = http_get_impl(url, "", "", body, status, progress ? &progress : nullptr);
         if (ok && progress) progress(body.size(), body.size());
         return ok;
     }

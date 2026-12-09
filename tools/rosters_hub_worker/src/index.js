@@ -34,6 +34,15 @@
 //   GET  /<HUB_KEY>/reports               the newest 100: id, when, size, first crash line
 //   GET  /<HUB_KEY>/reports/<id>          one report's text
 //
+// Tester logs (2026-12-09; the tester edition, make TESTER=1, src/main/crash_report.cpp, docs/TESTERS.md): a tester
+// edition sends its last run's log at each start, and this run's from Settings → General → Send Log or when the graphics
+// can't start. Cleaned like a crash report in the app; the tester code (6 letters and digits) is the only link to a
+// person, and only because the tester posts it on Discord.
+//   POST /reports/tester                  the app: plain text that starts "New Blitz tester log\ncode: <code>\n", at most
+//                                         1 MiB. Kept 30 days; nothing about the sender. At most 300 a day.
+//   GET  /<HUB_KEY>/testers[?code=<code>] the newest 200: id, when, size, code, why, app line, system line
+//   GET  /<HUB_KEY>/testers/<id>          one log's text
+//
 // Daily counts (2026-11-15 night): totals per day (Pacific time) of what the public routes served, so we can see that
 // people use it without tracking anyone. Only a number per day and kind is kept: no address, header, id or anything
 // about who asked. Kinds: roster_checks (GET /paks/rosters/manifest.json, which an installed copy asks for at start
@@ -50,6 +59,8 @@ const MAX_REPORT = 256 * 1024;
 const REPORT_DAYS = 30;
 const REPORTS_PER_DAY = 300;
 const REPORT_ID = /^[0-9TZ:.-]+-[0-9a-f]{8}$/;
+const MAX_TESTER = 1024 * 1024;
+const TESTER_CODE = /^[A-Z0-9]{6}$/;
 
 // POST /reports/crash: checked, then kept with an expiry. The id is the arrival time and a random tag.
 async function report_crash(request, env) {
@@ -71,6 +82,47 @@ async function report_crash(request, env) {
     metadata: { bytes: body.length, crash },
   });
   return json({ ok: true, id }, 201);
+}
+
+// POST /reports/tester: checked, then kept with an expiry, its code and first lines in the key's metadata.
+async function report_tester(request, env) {
+  const length = Number(request.headers.get("content-length") || "0");
+  if (length > MAX_TESTER) return json({ error: "too big" }, 413);
+  const body = await request.text();
+  if (body.length > MAX_TESTER) return json({ error: "too big" }, 413);
+  const lines = body.split("\n", 8);
+  const code = (lines[1] || "").startsWith("code: ") ? lines[1].slice(6) : "";
+  if (lines[0] !== "New Blitz tester log" || !TESTER_CODE.test(code)) return json({ error: "not a tester log" }, 400);
+  const day = new Date().toISOString().slice(0, 10);
+  const count_key = `testers:count:${day}`;
+  const count = Number((await env.ROSTERS.get(count_key)) || "0");
+  if (count >= REPORTS_PER_DAY) return json({ error: "enough for today" }, 429);
+  await env.ROSTERS.put(count_key, String(count + 1), { expirationTtl: 2 * 86400 });
+  const tag = [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const id = `${new Date().toISOString()}-${tag}`;
+  const line = (prefix) => (lines.find((l) => l.startsWith(prefix)) || "").slice(prefix.length, prefix.length + 120);
+  await env.ROSTERS.put(`tester:${id}`, body, {
+    expirationTtl: REPORT_DAYS * 86400,
+    metadata: { bytes: body.length, code, why: line("why: "), app: line("app: "), system: line("system: ") },
+  });
+  return json({ ok: true, id }, 201);
+}
+
+// GET /<HUB_KEY>/testers[/<id>][?code=]
+async function read_testers(path, url, env) {
+  if (path === "testers") {
+    const code = url.searchParams.get("code");
+    const list = await env.ROSTERS.list({ prefix: "tester:", limit: 1000 });
+    let rows = list.keys.map((k) => ({ id: k.name.slice("tester:".length), ...(k.metadata || {}) }));
+    if (code) rows = rows.filter((r) => r.code === code.toUpperCase());
+    rows.sort((a, b) => (a.id < b.id ? 1 : -1));
+    return json(rows.slice(0, 200));
+  }
+  const id = path.slice("testers/".length);
+  if (!REPORT_ID.test(id)) return new Response("Not found", { status: 404 });
+  const body = await env.ROSTERS.get(`tester:${id}`);
+  if (body === null) return new Response("Not found", { status: 404 });
+  return new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 }
 
 // GET /<HUB_KEY>/reports[/<id>]
@@ -184,7 +236,7 @@ export class Stats {
   }
 }
 
-const STAT_KINDS = ["roster_checks", "season_catalog", "season_downloads", "crash_reports"];
+const STAT_KINDS = ["roster_checks", "season_catalog", "season_downloads", "crash_reports", "tester_logs"];
 
 // YYYY-MM-DD in Pacific time (the team's day).
 function today(ms = Date.now()) {
@@ -198,7 +250,8 @@ function stat_kind(request, head, path, status) {
     if (path === "catalog.json") return "season_catalog";
     if (PAK.test(path)) return "season_downloads";
   }
-  if (head === "reports" && status === 201) return "crash_reports";
+  if (head === "reports" && path === "crash" && status === 201) return "crash_reports";
+  if (head === "reports" && path === "tester" && status === 201) return "tester_logs";
   return null;
 }
 
@@ -234,7 +287,9 @@ export default {
 async function handle(request, env, head, path) {
 
   if (head === "reports") {  // public: the app's crash reports, in only (above)
-    if (path !== "crash" || request.method !== "POST") return new Response("Not found", { status: 404 });
+    if (request.method !== "POST") return new Response("Not found", { status: 404 });
+    if (path === "tester") return report_tester(request, env);
+    if (path !== "crash") return new Response("Not found", { status: 404 });
     return report_crash(request, env);
   }
 
@@ -268,6 +323,7 @@ async function handle(request, env, head, path) {
 
   if (!env.HUB_KEY || head !== env.HUB_KEY || request.method !== "GET") return new Response("Not found", { status: 404 });
   if (path === "reports" || path.startsWith("reports/")) return read_reports(path, env);
+  if (path === "testers" || path.startsWith("testers/")) return read_testers(path, new URL(request.url), env);
   if (path === "stats") {
     if (!env.STATS) return new Response("Not found", { status: 404 });
     return env.STATS.get(env.STATS.idFromName("stats")).fetch("https://stats/counts");

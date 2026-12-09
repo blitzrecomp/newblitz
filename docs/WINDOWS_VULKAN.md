@@ -19,6 +19,20 @@ startup and needs the Visual C++ runtime, which ships beside the .exe (`tools/wi
 redistributable package from the same Visual Studio manifest xwin uses). The .exe carries a manifest making UTF-8 its
 code page (paths with any characters) and SDL makes it per-monitor DPI aware.
 
+**No Vulkan driver at all: software graphics (1.0.12).** When the GPU can't start ("Unable to initialize Vulkan", an
+old laptop's Intel HD 3000), the "New Blitz can't start here" box offers **Try Software Graphics** beside **Make a
+ROM** and **Quit**. It downloads Mesa's lavapipe (a CPU Vulkan driver) once, 21 MB, from the project's GitHub release
+`lavapipe-26.3.1` (size and SHA-256 pinned in `src/main/software_gfx_windows.cpp`), unpacks it into
+`<app folder>\lavapipe\` and starts again with `VK_DRIVER_FILES`/`VK_ICD_FILENAMES` pointing at its
+`lvp_icd.x86_64.json` and `BLITZ_SOFTWARE_GFX=1`, which holds the original resolution and no MSAA for that run (Auto
+was 12-15 fps on the i7-3770 test PC, original ~28-29 with 8 threads; `graphics.json` isn't changed). Every launch
+still tries the GPU first; when that fails and the folder checks out, it goes straight to software graphics (log:
+`[gfx] the graphics failed; software graphics (lavapipe) are installed`). Test with `VK_DRIVER_FILES` and
+`VK_ICD_FILENAMES` set to a missing .json; `BLITZ_LAVAPIPE_URL` overrides the download address (the pinned size and
+hash still apply). A `lavapipe` folder beside the .exe is no longer picked up at startup on its own (it is this
+download's folder in a portable install); `BLITZ_VULKAN_DRIVER=lavapipe` still forces it. The offer's boxes are task
+dialogs (common controls 6 through an activation context), so the longer button isn't cut off at 150% scaling.
+
 The audit below is the original note.
 
 ## First run on a real PC (2026-10-22): parked here

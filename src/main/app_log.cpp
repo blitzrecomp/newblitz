@@ -144,6 +144,7 @@ namespace blitz {
 }
 #else
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #include "backtrace_compat.h"
 #ifdef __ANDROID__
@@ -163,6 +164,8 @@ namespace {
     constexpr size_t log_cap = 8 * 1024 * 1024;
     int log_fd = -1;
     int terminal_fd = -1;
+    int pipe_read_fd = -1;
+    std::atomic<bool> pumping{false};  // the pump holds a chunk it has read and not yet written
     std::atomic<size_t> written{0};
     std::atomic<bool> log_up{false};  // stderr reaches blitz.log
 
@@ -212,6 +215,8 @@ namespace {
             ssize_t n = ::read(read_fd, buf, sizeof(buf));
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) return;
+            pumping = true;
+            struct PumpDone { ~PumpDone() { pumping = false; } } pump_done;
 #ifdef __ANDROID__
             if (log_over_budget((size_t)n)) continue;
 #endif
@@ -307,6 +312,7 @@ namespace blitz {
         ::close(pipe_fds[1]);
 #endif
         LOG_CRUMB("log_init: starting the pump thread");
+        pipe_read_fd = pipe_fds[0];
         std::thread(pump, pipe_fds[0]).detach();
         LOG_CRUMB("log_init: pump thread started");
 
@@ -335,10 +341,19 @@ namespace blitz {
 
     // Before replacing the process (Settings → Restart): stdout and stderr back to the terminal, since
     // the pipe's reader thread doesn't survive execv. The relaunched copy opens a new log.
+    // It also waits (half a second at most) for the pump to write out what's still in the pipe: the process ends straight
+    // after (std::_Exit), and the last lines, the ones that say why, were lost from blitz.log (2026-12-09, found testing the
+    // device-lost close: its [crash] line reached the terminal but not the log, so no crash report).
     void log_shutdown() {
         if (terminal_fd < 0) return;
         fflush(stdout);
         fflush(stderr);
+        for (int waited = 0; waited < 500 && pipe_read_fd >= 0; waited++) {
+            int pending = 0;
+            if (::ioctl(pipe_read_fd, FIONREAD, &pending) != 0) break;
+            if (pending == 0 && !pumping.load()) break;
+            usleep(1000);
+        }
         ::dup2(terminal_fd, STDOUT_FILENO);
         ::dup2(terminal_fd, STDERR_FILENO);
     }

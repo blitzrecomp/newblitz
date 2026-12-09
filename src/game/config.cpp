@@ -273,6 +273,9 @@ extern "C" void blitz_hitch_log_set(int on);  // dev_monitor.cpp
 namespace blitz {
     void post_status(const std::string& msg);  // notices.cpp: a toast
     void show_development(bool on);            // below
+    bool tester_edition();                     // crash_report.cpp: make TESTER=1
+    std::string tester_code();
+    void tester_send_now(const char* why, std::function<void(bool)> done);
     void autopilot_rows_visible(bool on);      // autopilot.cpp
     // Two-Screen Sharpness's option, renamed when its default went up (2026-11-15) so installs that saved 1x get the new one.
     constexpr const char* potato_sharpness_id = "potato_two_screen_sharpness";
@@ -665,6 +668,7 @@ namespace blitz {
         out += "Classic Blitz";
 #endif
         out += " " BLITZ_VERSION " (build " BLITZ_BUILD ", " BLITZ_COMMIT ")\n";
+        if (tester_edition()) out += "Tester edition, code " + tester_code() + "\n";
         out += "macOS " + sys("kern.osproductversion") + " (" + sys("kern.osversion") + "), " + sys("hw.model") + ", " + sys("machdep.cpu.brand_string") + "\n";
         std::string rom = stored_rom_display_name();
         out += "ROM: " + (rom.empty() ? std::string("not a known release (or none loaded)") : rom) + "\n";
@@ -1283,6 +1287,24 @@ void blitz::init_config() {
         });
     });
 #endif
+    // The tester edition (make TESTER=1; crash_report.cpp, docs/TESTERS.md): this run's log to us now, with the code.
+    if (blitz::tester_edition()) {
+        general.add_bool_option("send_tester_log", "Send Log",
+            "Tester edition: sends this run's log to Blitz Recomp now (the last run's goes by itself at each start). "
+            "Your tester code is <b>" + blitz::tester_code() + "</b>: put it in your report on Discord so we can find your log.",
+            false);
+        recompui::config::set_option_action("general", "send_tester_log", "Send");
+        general.add_option_change_callback("send_tester_log", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                                 recomp::config::OptionChangeContext ctx) {
+            if (ctx != recomp::config::OptionChangeContext::Permanent || !std::get<bool>(cur)) return;
+            recompui::config::get_config("general").update_option_value("send_tester_log", false);
+            blitz::post_status("Sending your log...");
+            blitz::tester_send_now("Send Log", [](bool ok) {
+                blitz::post_status(ok ? "Log sent. Your tester code: " + blitz::tester_code()
+                                      : std::string("Couldn't send the log: check the internet connection and try again"));
+            });
+        });
+    }
     general.add_bool_option(
         "save_logs",
         "Save Logs",
