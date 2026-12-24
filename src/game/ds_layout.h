@@ -7,7 +7,10 @@
 //   - Play select is always on the bottom screen, where a thumb picks (Both, Companion and Stylus), unless Game Screen is
 //     Bottom, which has the whole game there anyway.
 //   - Both: during a play the tall picture spans the two screens.
-//   - Companion: the drive board on the screen the game isn't on.
+//   - Companion: the drive board on the screen the game isn't on. Settings → DS → Companion Screen (2026-12-23, the team's Duo:
+//     "I don't like having to switch my eyes"): Always Bottom keeps the game, play select included, on the top screen and
+//     the board on the bottom at every moment; Follows Play Select is the 1.0.9 rule (play select moves to the bottom, the
+//     board to the top). Auto: Always Bottom where the first window is the upper screen (the Duo), Follows elsewhere.
 //   - Stylus: the touch part (the wheel and its tiles) always on the bottom screen, like a DS or a 3DS: the game always on
 //     the top. Game Screen doesn't move it. On a device whose game window is the upper screen (the Duo), the wheel is drawn
 //     on the second window (stylus_second).
@@ -22,6 +25,12 @@
 
 namespace blitz::ds_layout {
     enum Mode { Both = 0, Companion = 1, Stylus = 2, Controller = 3 };
+    enum CompanionScreen { CompanionAuto = 0, CompanionAlwaysBottom = 1, CompanionFollows = 2 };
+
+    // Companion Screen's answer for this device: the board always on the bottom (the game never moves).
+    inline bool companion_fixed(int companion_screen, bool first_upper) {
+        return companion_screen == CompanionAlwaysBottom || (companion_screen == CompanionAuto && first_upper);
+    }
 
     inline const char* mode_name(int mode) {
         switch (mode) {
@@ -39,6 +48,7 @@ namespace blitz::ds_layout {
         bool game_bottom = false;   // Settings → DS → Game Screen: Bottom
         bool play_select = false;   // the game's play select is up
         bool tall = false;          // Both, in a play: the tall picture over both screens
+        int companion_screen = CompanionFollows;  // Settings → DS → Companion Screen (CompanionScreen)
     };
 
     struct Out {
@@ -61,7 +71,7 @@ namespace blitz::ds_layout {
         }
         bool upper = true;
         switch (in.mode) {
-            case Companion: upper = !in.game_bottom && !in.play_select; break;
+            case Companion: upper = !in.game_bottom && (companion_fixed(in.companion_screen, in.first_upper) || !in.play_select); break;
             case Stylus: upper = !in.play_select; break;  // the stylus part is the bottom's: Game Screen doesn't move it
             case Controller: upper = true; break;
             default: upper = !in.game_bottom && !in.play_select; break;  // Both, outside a play

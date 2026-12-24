@@ -17,8 +17,9 @@ static int failures = 0;
         }                                                                   \
     } while (0)
 
-static Out run(int mode, bool first_upper, bool game_bottom, bool select, bool tall = false) {
+static Out run(int mode, bool first_upper, bool game_bottom, bool select, bool tall = false, int companion = CompanionFollows) {
     In in;
+    in.companion_screen = companion;
     in.mode = mode;
     in.first_upper = first_upper;
     in.game_bottom = game_bottom;
@@ -66,6 +67,28 @@ int main() {
         // Cycling modes outside play select never flips the game's screen (the team's Duo, 2026-12-02).
         for (int m : {Companion, Stylus, Controller}) CHECK(picture_on_top(run(m, first_upper, false, false), first_upper));
     }
+    // Companion Screen (2026-12-23): Always Bottom keeps the game on top and the board below at every moment, play select
+    // included, on either kind of device; Auto is that where the first window is the top screen (the Duo) and Follows elsewhere.
+    for (bool first_upper : {true, false}) {
+        for (bool select : {false, true}) {
+            const Out o = run(Companion, first_upper, false, select, false, CompanionAlwaysBottom);
+            CHECK(picture_on_top(o, first_upper));
+            CHECK(o.panel_first == (o.rt64 == 3));
+            CHECK(o.rt64 != 1);
+            // Game Screen Bottom still says where the game is: then it stays below and the board above.
+            CHECK(!picture_on_top(run(Companion, first_upper, true, select, false, CompanionAlwaysBottom), first_upper));
+        }
+        // Follows Play Select is the 1.0.9 rule.
+        CHECK(!picture_on_top(run(Companion, first_upper, false, true, false, CompanionFollows), first_upper));
+        // Other modes don't look at it.
+        for (int m : {Both, Stylus, Controller}) {
+            for (bool select : {false, true}) CHECK(run(m, first_upper, false, select, false, CompanionAlwaysBottom) == run(m, first_upper, false, select));
+        }
+    }
+    CHECK(picture_on_top(run(Companion, true, false, true, false, CompanionAuto), true));     // the Duo: Always Bottom
+    CHECK(!picture_on_top(run(Companion, false, false, true, false, CompanionAuto), false));  // an RG DS: Follows
+    CHECK(run(Companion, true, false, true, false, CompanionAuto).rt64 == 2);   // the Duo's play select on the first window
+    CHECK(!run(Companion, true, false, true, false, CompanionAuto).panel_first);  // the board on the second, the bottom
     // The Duo (first window on top) in Companion's play: the picture on the first window, the board's on the second.
     CHECK(run(Companion, true, false, false).rt64 == 2);
     CHECK(run(Stylus, true, false, false).rt64 == 2);

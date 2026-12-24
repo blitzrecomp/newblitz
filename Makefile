@@ -1,7 +1,7 @@
 PY ?= python3
 VENV := .venv
 
-.PHONY: test-rom-upgrade psp-recomp regress ios-classic ios-modern win win-classic win-modern ps5-classic ps5-modern bundle bundle-classic bundle-teamplus recomp-modern houston team-art app-modern env venv test test-adv test-playoff test-crew test-pak test-sync test-cloud test-cloud-ask test-sync-worker test-league test-ot test-play-art rom-scan rom-import rom-verify syms recomp n64recomp rsp patches app dist notarize rom2026 syms2026 recomp2026 app2026 dist2026 logo27
+.PHONY: test-companion test-rom-upgrade psp-recomp regress ios-classic ios-modern win win-classic win-modern ps5-classic ps5-modern bundle bundle-classic bundle-teamplus recomp-modern houston team-art app-modern env venv test test-adv test-playoff test-crew test-pak test-sync test-cloud test-cloud-ask test-sync-worker test-league test-ot test-play-art rom-scan rom-import rom-verify syms recomp n64recomp rsp patches app dist notarize rom2026 syms2026 recomp2026 app2026 dist2026 logo27
 
 env:            ## Check the toolchain
 	@./tools/check_env.sh
@@ -11,7 +11,7 @@ venv:           ## Python tools: ROM analysis (splat, spimdisasm), Pillow, dmgbu
 	$(VENV)/bin/pip install -q --upgrade pip
 	$(VENV)/bin/pip install -q -r requirements.txt
 
-test: test-adv test-playoff test-ot test-crew test-pak test-screens test-sync test-cloud test-cloud-ask test-content-ask test-league test-sync-worker test-rom-upgrade test-coop
+test: test-adv test-playoff test-ot test-crew test-pak test-screens test-sync test-cloud test-cloud-ask test-content-ask test-league test-sync-worker test-rom-upgrade test-coop test-companion
 	$(VENV)/bin/python -m unittest discover -s tests -v
 
 test-coop:      ## Unit tests for Co-op Season (src/game/season_coop.h): which Controller Select results are kept, right moves held at the middle
@@ -25,6 +25,11 @@ test-screens:   ## Unit tests for Settings → Two Screens' presets and Custom L
 	build/tests/two_screens_test src/game/tall_view.cpp
 	clang++ -std=c++20 -O1 -g -Wall tests/ds_layout_test.cpp -o build/tests/ds_layout_test
 	build/tests/ds_layout_test
+
+test-companion: ## Unit tests for the companion log (src/game/companion_events.h, companion_store.h): each play's event from the game's state, the file's lines and segs
+	@mkdir -p build/tests
+	clang++ -std=c++20 -O1 -g -Wall -Wextra -isystem lib/N64ModernRuntime/thirdparty tests/companion_log_test.cpp -o build/tests/companion_log_test
+	build/tests/companion_log_test
 
 test-cloud-ask: ## Unit tests for "Playing on multiple devices?" (src/game/cloud_ask.h): first run, after updates, 3 in all, Don't Ask Again
 	@mkdir -p build/tests

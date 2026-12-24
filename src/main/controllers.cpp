@@ -48,6 +48,7 @@ extern "C" void blitz_savestate_slot_step(int delta);
 extern "C" void blitz_redo_request();
 
 extern "C" int blitz_ds_active(void);  // ds_view.cpp
+extern "C" volatile int blitz_ds_screen_mode;  // tall_view.cpp: 1 is Companion
 extern "C" int blitz_play_mode(void);  // savestate.cpp: 0 menus, 1 play select, 2 a play
 extern "C" int blitz_touch_port(void);  // savestate.cpp: the player BLITZ DS's taps and tiles play for
 
@@ -64,6 +65,7 @@ namespace blitz {
     void stylus_read(uint16_t* buttons);    // ds_stylus.cpp
     void ds_screens_next();                 // config.cpp: the hotkey + R2, on two screens
     void screen_shape_next();               // config.cpp: the hotkey + L2 (or D-pad down), Screen Shape's next choice
+    void ds_style_next();                   // config.cpp: the hotkey + D-pad down on two screens, the next Companion Style
     void replay_open();                     // replay_screen.cpp
     bool replay_is_open();
     void capture_screenshot();              // capture.cpp
@@ -576,8 +578,9 @@ namespace {
         return SDL_GameControllerGetAxis(c, a) > 24000 || blitz::digital_trigger[a == SDL_CONTROLLER_AXIS_TRIGGERRIGHT ? 1 : 0].load();
     }
 
-    // The N64 state of one controller under the Controls tab's controller bindings.
-    void read_controller(SDL_GameController* c, uint16_t* buttons, float* x, float* y) {
+    // The N64 state of one controller under the Controls tab's controller bindings. `combo_buttons`: what the game would have got
+    // but for the hotkey being held (0 when it isn't).
+    void read_controller(SDL_GameController* c, uint16_t* buttons, float* x, float* y, uint16_t* combo_buttons) {
         using recompinput::GameInput;
         int profile = recompinput::profiles::get_sp_controller_profile_index();
         // The hotkey held (hotkey_down): with one of its buttons down too, the press is the combo's, not the game's,
@@ -597,9 +600,9 @@ namespace {
                 if (SDL_GameControllerGetButton(c, b)) combo = true;
             }
         }
-        for (size_t i = 0; i < n64_button_values.size() && !combo; i++) {
+        for (size_t i = 0; i < n64_button_values.size(); i++) {
             if (binding_value(c, profile, (GameInput)((size_t)GameInput::N64_BUTTON_START + i)) > 0.5f) {
-                *buttons |= n64_button_values[i];
+                *(combo ? combo_buttons : buttons) |= n64_button_values[i];
             }
         }
         // L1 is a second turbo (1.0.9, the team): the game's turbo is its Z, on the left trigger by default. A shoulder that comes as
@@ -860,7 +863,8 @@ namespace blitz {
         // handheld: hotkey_down), on any controller, the way handhelds' RetroArch hotkeys go (team, 2026-11-02, 11-15, 12-02). With it:
         //   R1 saves a state, L1 loads it (Settings → General → Save State Buttons);
         //   □ / ○ (or D-pad left / right) step the slot back / on, △ (or D-pad up) is Redo Play;
-        //   R2 steps through the DS screens, on two screens (a toast says so elsewhere); L2 (or D-pad down) steps Screen Shape
+        //   R2 steps through the DS screens, on two screens (a toast says so elsewhere); L2 (or D-pad down on one screen) steps Screen Shape;
+        //   D-pad down on two screens steps Companion Style (R2 alone does at play select in Companion: below);
         //   (4:3, 16:9, Full Screen: config.cpp);
         //   × tapped takes a screenshot (on its release), and × held 3 s starts or stops a clip (the hidden recorder,
         //   recorder.cpp: the team, 2026-11-29 on Select, 12-02 on ×).
@@ -881,7 +885,10 @@ namespace blitz {
             static uint32_t others_before = 0, others_last = 0;  // the buttons that would be a combo's, as of the tick before (all pads, hotkey or not)
             static bool tap_ok = false;             // nothing pressed since the hotkey went down: its release is a tap
             static SDL_JoystickID hotkey_pad = -1;  // which pad's hotkey it is, for the tap's event
-            enum : uint32_t { k_save = 1, k_load = 2, k_next = 4, k_prev = 8, k_redo = 16, k_screens = 32, k_shot = 64, k_shape = 128, k_menu = 256 };
+            enum : uint32_t { k_save = 1, k_load = 2, k_next = 4, k_prev = 8, k_redo = 16, k_screens = 32, k_shot = 64, k_shape = 128, k_menu = 256, k_style = 512 };
+            // D-pad down: on two screens the next Companion Style (2026-12-23, the team's Duo test build), L2 still Screen Shape; on one
+            // screen Screen Shape as before.
+            const bool two_screens = blitz_ds_active() != 0;
             const int mode = hotkey_mode.load();
             uint32_t down = 0, raw = 0, others = 0;  // raw: the combo buttons on any pad, hotkey or not
             bool any_hotkey = false;
@@ -908,7 +915,8 @@ namespace blitz {
                     if (pressed(SDL_CONTROLLER_BUTTON_Y) || pressed(SDL_CONTROLLER_BUTTON_DPAD_UP)) bits |= k_redo;
                     if (r2) bits |= k_screens;
                     if (pressed(SDL_CONTROLLER_BUTTON_A)) bits |= k_shot;
-                    if (l2 || pressed(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) bits |= k_shape;
+                    if (l2 || (!two_screens && pressed(SDL_CONTROLLER_BUTTON_DPAD_DOWN))) bits |= k_shape;
+                    if (two_screens && pressed(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) bits |= k_style;
                     if (mode == 0 && pressed(SDL_CONTROLLER_BUTTON_START)) bits |= k_menu;
                     raw |= bits;
                     if (!hotkey_down(p.controller)) continue;
@@ -965,7 +973,7 @@ namespace blitz {
                     }
                 }
             }
-            int now_op = 0;  // 1 save, 2 load, 3 next slot, 4 previous slot, 5 redo play, 6 next DS screen, 7 screenshot, 8 screen shape, 9 menu
+            int now_op = 0;  // 1 save, 2 load, 3 next slot, 4 previous slot, 5 redo play, 6 next DS screen, 7 screenshot, 8 screen shape, 9 menu, 10 companion style
             if (fresh & k_save) now_op = 1;
             else if (fresh & k_load) now_op = 2;
             else if (fresh & k_next) now_op = 3;
@@ -975,6 +983,7 @@ namespace blitz {
             else if (shot_now & k_shot) now_op = 7;
             else if (fresh & k_shape) now_op = 8;
             else if (fresh & k_menu) now_op = 9;
+            else if (fresh & k_style) now_op = 10;
             hotkey_held = any_hotkey;
             // Settings up, L2 + R2 held 3 s on any controller: the Development rows shown or hidden (config.cpp).
             {
@@ -1014,6 +1023,22 @@ namespace blitz {
                 if (r1_now && !r1_was && !any_hotkey && blitz_play_mode() == 1 && !recompui::is_context_capturing_input()) replay_open();
                 r1_was = r1_now;
             }
+            // R2 at play select, in Companion on two screens: the next Companion Style (2026-12-24). The game has no use for its R
+            // there (Turbo, L1 and L2, turns the page). A fresh press only, like R1: a trigger still held from running as play
+            // select comes up isn't one, nor one the hotkey was held for. In Both and Stylus R2 alone does nothing new.
+            {
+                static bool r2_was = false;
+                bool r2_now = false;
+                {
+                    std::lock_guard lock{pads_mutex};
+                    for (const Pad& p : pads) {
+                        if (trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) r2_now = true;
+                    }
+                }
+                if (r2_now && !r2_was && !any_hotkey && blitz_play_mode() == 1 && blitz_ds_active() && blitz_ds_screen_mode == 1 &&
+                    !recompui::is_context_capturing_input() && !replay_is_open()) blitz::ds_style_next();
+                r2_was = r2_now;
+            }
             if (now_op != 0 && !(now_op <= 5 && replay_is_open())) {  // no states or Redo under a replay
                 if (now_op <= 2) blitz_savestate_request(now_op);
                 else if (now_op == 5) blitz_redo_request();
@@ -1021,6 +1046,7 @@ namespace blitz {
                 else if (now_op == 7) blitz::capture_screenshot();
                 else if (now_op == 8) blitz::screen_shape_next();
                 else if (now_op == 9) blitz::toggle_menu();
+                else if (now_op == 10) blitz::ds_style_next();
                 else blitz_savestate_slot_step(now_op == 3 ? 1 : -1);
             }
         }
@@ -1166,9 +1192,10 @@ namespace blitz {
         if (!port_connected(port)) return false;
         if (port > 0) game_port_plugged(port);  // joined after the game last looked at its ports (controller_pak.cpp)
         if (recompinput::game_input_disabled()) return true;
+        uint16_t combo_buttons = 0;
         {
             std::lock_guard lock{pads_mutex};
-            if (SDL_GameController* c = controller_on(port)) read_controller(c, buttons, x, y);
+            if (SDL_GameController* c = controller_on(port)) read_controller(c, buttons, x, y, &combo_buttons);
         }
         if (port == 0) {
             read_keyboard(buttons, x, y);
@@ -1188,6 +1215,11 @@ namespace blitz {
                 menu_close_held[port] = *buttons & m;
                 *buttons &= (uint16_t)~m;
             }
+            // A combo's button still down as the hotkey is let go (Select up before R2) isn't the game's either, until it's let
+            // go. What was held before the hotkey went down (turbo) still is.
+            static uint16_t before_combo[ports] = {};
+            if (combo_buttons != 0) menu_close_held[port] |= combo_buttons & ~before_combo[port];
+            else before_combo[port] = *buttons;
             if (*buttons & ~last_buttons[port]) menu_owner = port;  // a new press
             last_buttons[port] = *buttons;
         }

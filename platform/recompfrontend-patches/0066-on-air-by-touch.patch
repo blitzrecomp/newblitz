@@ -1,0 +1,312 @@
+diff --git a/recompui/include/recompui/config.h b/recompui/include/recompui/config.h
+index f498921..c13b506 100644
+--- a/recompui/include/recompui/config.h
++++ b/recompui/include/recompui/config.h
+@@ -172,7 +172,15 @@ namespace recompui {
+             std::string label;
+         };
+         void set_option_cycle(const std::string &config_id, const std::string &option_id,
+-                              std::function<std::vector<CycleChoice>()> choices, bool confirm = false);
++                              std::function<std::vector<CycleChoice>()> choices, bool confirm = false, bool pointer_at_once = false);
++        // What the menus were last used with: buttons or keys, a mouse, or a finger. A confirm row says "Tap to choose" to a
++        // finger; with pointer_at_once, a tap or a click on an arrow sets the value, with nothing left to choose (it can't be
++        // lost by tapping beside the row).
++        enum class Pointer { None, Mouse, Touch };
++        Pointer pointer_in_use();
++        void set_pointer_in_use(Pointer pointer);  // ui_state.cpp, as the events come
++        // The pointer's only where a finger last was, and buttons have been used since: what slides under it isn't hovered.
++        bool pointer_left_behind();
+         // A confirm row's browsed value that isn't chosen yet (nothing: it shows the option's own value).
+         std::optional<std::string> get_option_browse(const std::string &config_id, const std::string &option_id);
+         void set_option_browse(const std::string &config_id, const std::string &option_id, std::optional<std::string> value);
+@@ -202,6 +210,8 @@ namespace recompui {
+         bool get_options_page(OptionsPagePlace &out);
+         // Its list and description end at this height (dp down the screen; 0: at their own end), with the described row scrolled into view.
+         void set_options_page_end(float y);
++        // A tap or a click on what's below that height (the page's own buttons there don't get it): where, 0 to 1 each way.
++        void set_options_page_strip(std::function<void(float x, float y)> tapped);
+ 
+         // Internal use only.
+         void init_modal();
+diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
+index 7fe48f1..b8a76ba 100644
+--- a/recompui/src/base/ui_state.cpp
++++ b/recompui/src/base/ui_state.cpp
+@@ -773,6 +773,14 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+         bool context_capturing_input = recompui::is_context_capturing_input();
+         bool context_capturing_mouse = recompui::is_context_capturing_mouse();
+ 
++        // BlitzRecomp: what the menus are being used with (config::pointer_in_use).
++        if (cur_event.type == SDL_MOUSEBUTTONDOWN) {
++            recompui::config::set_pointer_in_use(cur_event.button.which == SDL_TOUCH_MOUSEID ? recompui::config::Pointer::Touch : recompui::config::Pointer::Mouse);
++        }
++        else if (cur_event.type == SDL_CONTROLLERBUTTONDOWN || cur_event.type == SDL_KEYDOWN || (cur_event.type == SDL_CONTROLLERAXISMOTION && std::abs(cur_event.caxis.value) > 16000)) {
++            recompui::config::set_pointer_in_use(recompui::config::Pointer::None);
++        }
++
+         // BlitzRecomp: a finger dragged on a menu scrolls it. RmlUi scrolls only by the wheel, the middle button or its 6dp
+         // bar, so on a phone the settings below the fold couldn't be reached (team, iPhone). Past a slop of 2.5% of the
+         // screen's height, the nearest element that scrolls that way (from where the finger came down; not a slider's drag)
+diff --git a/recompui/src/config/ui_config_option.cpp b/recompui/src/config/ui_config_option.cpp
+index c5bef72..5d6fb21 100644
+--- a/recompui/src/config/ui_config_option.cpp
++++ b/recompui/src/config/ui_config_option.cpp
+@@ -74,7 +74,7 @@ void ConfigOptionElement::process_event(const Event &e) {
+     switch (e.type) {
+     case EventType::Hover: {
+         bool active = std::get<EventHover>(e.variant).active;
+-        if (active) {
++        if (active && !config::pointer_left_behind()) {
+             on_hover(option_id);
+         }
+         break;
+@@ -345,11 +345,15 @@ void CycleValue::process_event(const Event &e) {
+     }
+     case EventType::Click: {
+         // A tap or a click lands somewhere: the outer quarters are the arrows, the middle the name. Accept (×, Enter)
+-        // comes as a click with no position.
++        // comes as a click too, wherever the last tap or the mouse was (RmlUi's GenerateClickEvent): that's no arrow.
+         const auto &c = std::get<EventClick>(e.variant);
+         float left = get_absolute_left(), width = get_client_width();
+-        if ((c.x != 0.0f || c.y != 0.0f) && width > 0.0f) {
++        if (config::pointer_in_use() != config::Pointer::None && (c.x != 0.0f || c.y != 0.0f) && width > 0.0f) {
+             float at = (c.x - left) / width;
++            if (owner->at_once()) {  // nothing to choose in the middle: it's more of the next arrow
++                owner->step(at < 0.35f ? -1 : 1);
++                break;
++            }
+             if (at < 0.25f) { owner->step(-1); break; }
+             if (at > 0.75f) { owner->step(1); break; }
+         }
+@@ -391,9 +395,10 @@ ConfigOptionCycle::ConfigOptionCycle(
+     set_option_value_t set_option_value,
+     on_option_hover_t on_hover,
+     std::function<std::vector<config::CycleChoice>()> choices_fn,
+-    bool confirm
++    bool confirm,
++    bool pointer_at_once
+ ) : ConfigOptionElement(rid, parent, option_id, option_index, config, set_option_value, on_hover), choices(std::move(choices_fn)),
+-    confirm(confirm)
++    confirm(confirm), pointer_at_once(pointer_at_once)
+ {
+     // Update events (queue_update, each frame) follow the list.
+     ContextId context = recompui::get_current_context();
+@@ -427,6 +432,8 @@ ConfigOptionCycle::ConfigOptionCycle(
+     queue_update();
+ }
+ 
++bool ConfigOptionCycle::at_once() { return !confirm || (pointer_at_once && config::pointer_in_use() != config::Pointer::None); }
++
+ std::string ConfigOptionCycle::key() const { return config->id + "/" + option_id; }
+ 
+ std::string ConfigOptionCycle::current_value() {
+@@ -459,6 +466,10 @@ void ConfigOptionCycle::refresh() {
+         shown = label;
+         value_label->set_text(label);
+     }
++    if (int pointer = (int)config::pointer_in_use(); pointer != shown_pointer) {
++        shown_pointer = pointer;
++        hint_label->set_text(pointer == (int)config::Pointer::Touch ? "TAP TO CHOOSE" : pointer == (int)config::Pointer::Mouse ? "CLICK TO CHOOSE" : "PRESS × TO CHOOSE");
++    }
+     if (state != shown_state) {
+         shown_state = state;
+         value_label->set_color(state ? theme::color::TextDim : theme::color::SecondaryL);
+@@ -487,12 +498,13 @@ void ConfigOptionCycle::step(int dir) {
+         return;
+     }
+     const std::string &to = list[(size_t)next].value;
+-    if (confirm) {
++    if (!at_once()) {
+         // Browsing: the option keeps its value until the choice; back on it is no browse at all.
+         if (to == std::get<std::string>(get_value())) config::set_option_browse(config->id, option_id, std::nullopt);
+         else config::set_option_browse(config->id, option_id, to);
+     }
+     else {
++        config::set_option_browse(config->id, option_id, std::nullopt);
+         set_option_value(option_id, to);
+     }
+     refresh();
+diff --git a/recompui/src/config/ui_config_option.h b/recompui/src/config/ui_config_option.h
+index 114eb31..9efd3b2 100644
+--- a/recompui/src/config/ui_config_option.h
++++ b/recompui/src/config/ui_config_option.h
+@@ -140,9 +140,12 @@ protected:
+     Label *hint_label = nullptr;
+     std::function<std::vector<config::CycleChoice>()> choices;
+     bool confirm = false;
++    bool pointer_at_once = false;
+     bool focused = false;
+     std::string shown;
+     int shown_state = -1;  // 0 chosen, 1 browsing
++    int shown_pointer = 0;  // whose words the hint has: config::Pointer
++    bool at_once();  // a step sets the value
+     std::string key() const;
+     std::string current_value();  // what the row shows: the browse, else the option's value
+     void step(int dir);
+@@ -161,7 +164,8 @@ public:
+         set_option_value_t set_option_value,
+         on_option_hover_t on_hover,
+         std::function<std::vector<config::CycleChoice>()> choices,
+-        bool confirm
++        bool confirm,
++        bool pointer_at_once
+     );
+ 
+     void update_value() override { refresh(); }
+diff --git a/recompui/src/config/ui_config_page_options_menu.cpp b/recompui/src/config/ui_config_page_options_menu.cpp
+index 7f0f965..2010a15 100644
+--- a/recompui/src/config/ui_config_page_options_menu.cpp
++++ b/recompui/src/config/ui_config_page_options_menu.cpp
+@@ -23,6 +23,7 @@ namespace {
+     struct Cycle {
+         std::function<std::vector<config::CycleChoice>()> choices;
+         bool confirm = false;
++        bool pointer_at_once = false;
+     };
+     std::map<std::string, Cycle> &option_cycles() {
+         static std::map<std::string, Cycle> cycles;
+@@ -150,7 +151,7 @@ ConfigOptionElement *create_option_row(ContextId context, Element *parent, recom
+     else if (auto cycle = option_cycles().find(key); cycle != option_cycles().end() &&
+              config_option.type == recomp::config::ConfigOptionType::String) {
+         element = context.create_element<ConfigOptionCycle>(parent, config_option.id, i, config, set_value, on_hover,
+-                                                            cycle->second.choices, cycle->second.confirm);
++                                                            cycle->second.choices, cycle->second.confirm, cycle->second.pointer_at_once);
+     }
+     else {
+         switch (config_option.type) {
+@@ -228,6 +229,23 @@ bool PlacedOptionRows::owner_of(const Element *e, recomp::config::Config *&confi
+     return false;
+ }
+ 
++Element *PlacedOptionRows::row_after(Element *inside) const {
++    for (Element *e = inside; e != nullptr; e = e->get_parent()) {
++        for (size_t i = 0; i < rows.size(); i++) {
++            if (static_cast<Element *>(rows[i].element) != e) {
++                continue;
++            }
++            for (size_t j = i + 1; j < rows.size(); j++) {
++                if (!rows[j].hidden) {
++                    return rows[j].element;
++                }
++            }
++            return nullptr;
++        }
++    }
++    return nullptr;
++}
++
+ void PlacedOptionRows::poll() {
+     for (Row &row : rows) {
+         const bool hidden = row.config->is_config_option_hidden(row.index);
+@@ -281,6 +299,39 @@ void config::set_options_page_end(float y) {
+     }
+ }
+ 
++static std::function<void(float, float)> &strip_tapped() {
++    static std::function<void(float, float)> tapped;
++    return tapped;
++}
++
++void config::set_options_page_strip(std::function<void(float x, float y)> tapped) {
++    strip_tapped() = std::move(tapped);
++}
++
++// What's under the app's own drawing over the page's lower part: it takes the taps there.
++class PageStrip : public Element {
++protected:
++    void process_event(const Event &e) override {
++        if (e.type != EventType::Click || !strip_tapped()) {
++            return;
++        }
++        const auto &c = std::get<EventClick>(e.variant);
++        const float width = get_client_width(), height = get_client_height();
++        if (width > 0.0f && height > 0.0f) {
++            strip_tapped()((c.x - get_absolute_left()) / width, (c.y - get_absolute_top()) / height);
++        }
++    }
++    std::string_view get_type_name() override { return "PageStrip"; }
++public:
++    PageStrip(ResourceId rid, Element *parent) : Element(rid, parent, Events(EventType::Click), "div", false) {
++        set_position(Position::Absolute);
++        set_left(0.0f);
++        set_right(0.0f);
++        set_bottom(0.0f);
++        set_display(Display::None);
++    }
++};
++
+ std::string ConfigPageOptionsMenu::described_option() const {
+     if (description_option_id.empty() || shown_title.empty()) {
+         return "";
+@@ -300,9 +351,16 @@ void ConfigPageOptionsMenu::fit_list() {
+         list->set_max_height(height > 0.0f ? height : 100.0f, height > 0.0f ? Unit::Dp : Unit::Percent);
+         get_body()->get_right()->set_max_height(height > 0.0f ? height : 100.0f, height > 0.0f ? Unit::Dp : Unit::Percent);
+         bring_back = 2;
++        const float page_end = (get_absolute_top() + get_client_height()) / std::max(ratio, 0.01f);
++        strip->set_display(height > 0.0f && page_end > wanted_end ? Display::Block : Display::None);
++        strip->set_height(std::max(page_end - wanted_end, 1.0f));
+     }
+     else if (bring_back > 0 && --bring_back == 0) {
+         if (Element *focused = recompui::get_current_context().get_focused_element()) {
++            // The row under it too, so it's plain that there's more there.
++            if (Element *next = placed.row_after(focused)) {
++                next->scroll_into_view();
++            }
+             focused->scroll_into_view();
+         }
+     }
+@@ -351,9 +409,18 @@ void config::set_option_action(const std::string &config_id, const std::string &
+ }
+ 
+ void config::set_option_cycle(const std::string &config_id, const std::string &option_id,
+-                              std::function<std::vector<CycleChoice>()> choices, bool confirm) {
+-    option_cycles()[config_id + "/" + option_id] = { std::move(choices), confirm };
++                              std::function<std::vector<CycleChoice>()> choices, bool confirm, bool pointer_at_once) {
++    option_cycles()[config_id + "/" + option_id] = { std::move(choices), confirm, pointer_at_once };
++}
++
++static config::Pointer pointer_now = config::Pointer::None;
++config::Pointer config::pointer_in_use() { return pointer_now; }
++static bool finger_last = false;
++void config::set_pointer_in_use(Pointer pointer) {
++    pointer_now = pointer;
++    if (pointer != Pointer::None) finger_last = pointer == Pointer::Touch;
+ }
++bool config::pointer_left_behind() { return finger_last && pointer_now == Pointer::None; }
+ 
+ std::optional<std::string> config::get_option_browse(const std::string &config_id, const std::string &option_id) {
+     auto it = option_browses().find(config_id + "/" + option_id);
+@@ -432,6 +499,8 @@ ConfigPageOptionsMenu::ConfigPageOptionsMenu(
+         add_footer();
+         render_confirmation_footer();
+     }
++    set_position(Position::Relative);
++    strip = context.create_element<PageStrip>(this);
+ }
+ 
+ void ConfigPageOptionsMenu::set_description_text(const std::string &text_in) {
+diff --git a/recompui/src/config/ui_config_page_options_menu.h b/recompui/src/config/ui_config_page_options_menu.h
+index 8152bcd..b7fa186 100644
+--- a/recompui/src/config/ui_config_page_options_menu.h
++++ b/recompui/src/config/ui_config_page_options_menu.h
+@@ -48,6 +48,7 @@ namespace recompui {
+         // Rows from other configs placed on this tab, and whose description is shown (null: this page's own config).
+         PlacedOptionRows placed;
+         Element *list = nullptr;  // the rows' scrolling part
++        Element *strip = nullptr;  // below end_list_at: config::set_options_page_strip
+         float wanted_end = 0.0f, list_height = 0.0f;  // end_list_at; the height it gave the list, 0 its own
+         int bring_back = 0;       // updates until the focused row's scrolled into view
+         void fit_list();
+diff --git a/recompui/src/config/ui_config_placed_rows.h b/recompui/src/config/ui_config_placed_rows.h
+index 89facb1..d03da35 100644
+--- a/recompui/src/config/ui_config_placed_rows.h
++++ b/recompui/src/config/ui_config_placed_rows.h
+@@ -34,6 +34,8 @@ namespace recompui {
+         void poll();
+         // The placed row e is (or is inside the row's own element, walked by the caller): its config and option id.
+         bool owner_of(const Element *e, recomp::config::Config *&config, std::string &option_id) const;
++        // The next row that shows after the placed row this is in; null: none.
++        Element *row_after(Element *inside) const;
+     private:
+         struct Row {
+             ConfigOptionElement *element;

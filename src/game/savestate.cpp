@@ -91,7 +91,7 @@ namespace blitz {
 }
 
 // The dev kit's HOLD (dev_input.cpp) loads one moment over and over: its toasts would be in every screenshot.
-static std::atomic<bool> savestate_quiet{false};
+static std::atomic<bool> savestate_quiet{std::getenv("BLITZ_QUIET_MARKS") != nullptr};  // BLITZ_QUIET_MARKS=1: filming (no notices on saves and loads)
 [[maybe_unused]] static void say(const std::string& msg) { if (!savestate_quiet.load()) blitz::post_status(msg); }
 [[maybe_unused]] static void say_held(const std::string& msg) { if (!savestate_quiet.load()) blitz::post_status_held(msg); }
 extern "C" void blitz_savestate_quiet(int on) { savestate_quiet = on != 0; }
@@ -104,6 +104,7 @@ extern "C" int blitz_dev_holding(void);  // dev_input.cpp
 extern "C" int blitz_settings_holding(void);   // settings_hold.cpp: the game held under Settings
 extern "C" int blitz_settings_hold_settling(void);  // ... or let go in the last few seconds
 extern "C" void blitz_heap_check(uint8_t* rdram, const char* when);  // replay.cpp
+extern "C" void blitz_companion_after_restore();  // companion_log.cpp
 
 namespace {
     // Each roster pack keeps its own Controller Pak and season files, so a state saved under one pack must not
@@ -595,6 +596,7 @@ namespace {
                 if (name == m.name) m.load(blob);
             }
         }
+        blitz_companion_after_restore();  // companion_log.cpp: a state with no companion log in it starts the history here
         blitz::fs_sync_ram_toc(rdram);  // art_dropin.cpp: the file table's positions are this run's ROM image's
         // The Controller Pak isn't in a state, but the game's and libultra's memory of it is: brought up to date, so the
         // game never acts on the pak as it was when the state was taken (a stale page table deleted a note, 2026-11-26).

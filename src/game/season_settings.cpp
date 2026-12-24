@@ -172,7 +172,7 @@ namespace blitz {
             "are the NFL's). Rosters and Lineups are the NFL's, so they hide while a league pack is chosen; a pack with a "
             "current lineup has a Lineups choice of its own."
             "<br /><br />"
-            "Left and right look through them; <b>× chooses</b> (or tap the name). Each league keeps its own saves. "
+            "Left and right look through them; <b>×</b>, or a tap on the name, chooses. Each league keeps its own saves. "
             "<b>Takes effect the next time the game starts</b>: during a game, New Blitz asks to restart now or later.",
             "");
         recompui::config::set_option_cycle("season", opt_league, [] { return blitz::league_choices(); }, true);  // browse, then ×

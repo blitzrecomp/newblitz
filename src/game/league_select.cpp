@@ -300,7 +300,11 @@ namespace {
     }
 
     // Focus left the League row with a browse (moving off it): asked once the focus has settled.
-    void on_browse_left(const std::string&, const std::string&) {
+    void on_browse_left(const std::string& config, const std::string& option) {
+        if (config != "season") {  // On Air's style: not chosen, so it stays as it was, with nothing to ask
+            recompui::config::set_option_browse(config, option, std::nullopt);
+            return;
+        }
         if (recompui::is_prompt_open()) return;  // our own question (or the restart one) took the focus
         enqueue(browse_question(false));
     }

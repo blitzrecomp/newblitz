@@ -126,7 +126,7 @@ namespace {
             int n = ++games;
             fprintf(stderr, "[autopilot] on (%s): the CPU plays both sides (humans were %X), game %d\n", where, h, n);
             if (watching.load()) blitz::post_status("Playoffs: watching. The CPU plays both sides; Start takes over.");
-            else if (n == 1) blitz::post_status("Autopilot: the CPU plays both sides. Start to stop it.");
+            else if (n == 1 && !getenv("BLITZ_QUIET_NOTICES")) blitz::post_status("Autopilot: the CPU plays both sides. Start to stop it.");
         }
     }
 

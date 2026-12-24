@@ -1,0 +1,145 @@
+diff --git a/recompui/include/recompui/config.h b/recompui/include/recompui/config.h
+index 18f1043..f498921 100644
+--- a/recompui/include/recompui/config.h
++++ b/recompui/include/recompui/config.h
+@@ -193,6 +193,15 @@ namespace recompui {
+         void place_option(const std::string &config_id, const std::string &option_id, const std::string &tab_id, bool first = false);
+         // Shows a title and text in the open options page's description panel (the header's icon buttons).
+         void describe_header_button(const std::string &title, const std::string &text);
++        // Blitz: the open options page, for something of the app's own drawn over its lower part (On Air's preview): which
++        // row it describes ("config/option", "" none) and where it is, in dp. False: no options page is open.
++        struct OptionsPagePlace {
++            std::string option;
++            float left = 0, top = 0, width = 0, height = 0;
++        };
++        bool get_options_page(OptionsPagePlace &out);
++        // Its list and description end at this height (dp down the screen; 0: at their own end), with the described row scrolled into view.
++        void set_options_page_end(float y);
+ 
+         // Internal use only.
+         void init_modal();
+diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
+index eeff50c..7fe48f1 100644
+--- a/recompui/src/base/ui_state.cpp
++++ b/recompui/src/base/ui_state.cpp
+@@ -403,7 +403,9 @@ public:
+         // }
+ 
+         document->PullToFront();
+-        document->Show();
++        // BlitzRecomp: something that only draws (On Air's preview over Settings) leaves the focus where it is.
++        const bool takes_part = context.captures_input() || context.captures_mouse();
++        document->Show(Rml::ModalFlag::None, takes_part ? Rml::FocusFlag::Auto : Rml::FocusFlag::None);
+ 
+         if (!mouse_is_active) {
+             recompui::Element* default_element = context.get_autofocus_element();
+diff --git a/recompui/src/config/ui_config_page_options_menu.cpp b/recompui/src/config/ui_config_page_options_menu.cpp
+index cf9e97e..7f0f965 100644
+--- a/recompui/src/config/ui_config_page_options_menu.cpp
++++ b/recompui/src/config/ui_config_page_options_menu.cpp
+@@ -1,6 +1,7 @@
+ #include "ui_config_page_options_menu.h"
+ #include "recompui/config.h"
+ #include <algorithm>
++#include <cmath>
+ #include <map>
+ 
+ 
+@@ -257,6 +258,56 @@ void config::describe_header_button(const std::string &title, const std::string
+     }
+ }
+ 
++bool config::get_options_page(OptionsPagePlace &out) {
++    if (described_page == nullptr) {
++        return false;
++    }
++    out.option = described_page->described_option();
++    Element *page = described_page;
++    const float ratio = page->get_dp_to_pixel_ratio();
++    if (ratio <= 0.0f) {
++        return false;
++    }
++    out.left = page->get_absolute_left() / ratio;
++    out.top = page->get_absolute_top() / ratio;
++    out.width = page->get_client_width() / ratio;
++    out.height = page->get_client_height() / ratio;
++    return true;
++}
++
++void config::set_options_page_end(float y) {
++    if (described_page != nullptr) {
++        described_page->end_list_at(y);
++    }
++}
++
++std::string ConfigPageOptionsMenu::described_option() const {
++    if (description_option_id.empty() || shown_title.empty()) {
++        return "";
++    }
++    return (description_config != nullptr ? description_config : config)->id + "/" + description_option_id;
++}
++
++void ConfigPageOptionsMenu::fit_list() {
++    if (list == nullptr) {
++        return;
++    }
++    const float ratio = list->get_dp_to_pixel_ratio();
++    const float height = wanted_end > 0.0f && ratio > 0.0f ? std::max(wanted_end - list->get_absolute_top() / ratio, 120.0f) : 0.0f;
++    if (std::abs(height - list_height) >= 1.0f) {
++        list_height = height;
++        list->set_min_height(height > 0.0f ? height : 100.0f, height > 0.0f ? Unit::Dp : Unit::Percent);
++        list->set_max_height(height > 0.0f ? height : 100.0f, height > 0.0f ? Unit::Dp : Unit::Percent);
++        get_body()->get_right()->set_max_height(height > 0.0f ? height : 100.0f, height > 0.0f ? Unit::Dp : Unit::Percent);
++        bring_back = 2;
++    }
++    else if (bring_back > 0 && --bring_back == 0) {
++        if (Element *focused = recompui::get_current_context().get_focused_element()) {
++            focused->scroll_into_view();
++        }
++    }
++}
++
+ ConfigPageOptionsMenu::~ConfigPageOptionsMenu() {
+     if (described_page == this) {
+         described_page = nullptr;
+@@ -467,6 +518,7 @@ void ConfigPageOptionsMenu::process_event(const Event &e) {
+     }
+     case EventType::Update: {
+         follow_focus();
++        fit_list();
+         if (apply_button != nullptr) {
+             bool apply_enabled = this->apply_button->is_enabled();
+             bool is_dirty = config->is_dirty();
+@@ -532,6 +584,8 @@ void ConfigPageOptionsMenu::render_config_options() {
+         body_left_scroll->set_overflow_y(Overflow::Auto);
+         body_left_scroll->set_as_navigation_container(NavigationType::Vertical);
+ 
++        list = body_left_scroll;
++        list_height = 0.0f;
+         config_option_elements.clear();
+         bound_on_option_hover = [this](const std::string &option_id) {
+             this->on_option_hover(option_id);
+diff --git a/recompui/src/config/ui_config_page_options_menu.h b/recompui/src/config/ui_config_page_options_menu.h
+index 9757044..8152bcd 100644
+--- a/recompui/src/config/ui_config_page_options_menu.h
++++ b/recompui/src/config/ui_config_page_options_menu.h
+@@ -47,6 +47,10 @@ namespace recompui {
+         bool shown_unsafe = false;
+         // Rows from other configs placed on this tab, and whose description is shown (null: this page's own config).
+         PlacedOptionRows placed;
++        Element *list = nullptr;  // the rows' scrolling part
++        float wanted_end = 0.0f, list_height = 0.0f;  // end_list_at; the height it gave the list, 0 its own
++        int bring_back = 0;       // updates until the focused row's scrolled into view
++        void fit_list();
+         const recomp::config::Config *description_config = nullptr;
+     public:
+         ConfigPageOptionsMenu(
+@@ -58,5 +62,8 @@ namespace recompui {
+         virtual ~ConfigPageOptionsMenu();
+         // Blitz '27: the settings header's icon buttons describe themselves in the open page's panel.
+         void describe(const std::string &title, const std::string &text);
++        // Blitz: config::get_options_page and set_options_page_end.
++        std::string described_option() const;
++        void end_list_at(float y) { wanted_end = y; }
+     };
+ } // namespace recompui

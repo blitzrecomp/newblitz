@@ -275,6 +275,17 @@ text = "    if (blitz_skip_intros()) ctx->r16 = 0x7FFFFF00;"
 func = "func_8024B784"
 before_vram = 0x8024B880
 text = "    blitz_house_rules(rdram);"
+# The VS screen's card names the field and the stadium before the codes above are set and read: Rules' picks go in just before
+# the words are drawn (blitz_vs_card), and City's and Roman's field, rolled after them, stays the one shown (blitz_vs_card_end).
+# Byte-identical in team+.
+[[patches.hook]]
+func = "func_8024C264"
+before_vram = 0x8024C878
+text = "    blitz_vs_card(rdram);"
+[[patches.hook]]
+func = "func_8024C264"
+before_vram = 0x8024CC98
+text = "    blitz_vs_card_end(rdram);"
 # Play Clock (Settings → Rules): a3 = the play select timer's start in seconds (9 in Q1, 5 after), on both
 # paths into the process create at 0x8032C4D0. Byte-identical in team+.
 [[patches.hook]]

@@ -36,6 +36,7 @@
 #include "elements/ui_element.h"
 #include "elements/ui_label.h"
 #include "recompinput/promptfont.h"
+#include "ds_map.h"
 #include "ultramodern/ultramodern.hpp"
 
 namespace blitz {
@@ -46,6 +47,7 @@ namespace blitz {
 
 extern "C" int blitz_tall_2d(void);
 extern "C" int blitz_tall_carry(float nx, float ny, float height, float lift, float* tx, float* ty);
+extern "C" int blitz_on_air_carry(float nx, float ny, float* x, float* y);  // on_air.cpp
 extern "C" float blitz_tall_window_y(float picture_y, int w, int h);
 extern "C" int blitz_ds_first_part(float* top, float* bottom);  // ds_view.cpp
 extern "C" float blitz_ds_width_share(int first_window);       // ds_view.cpp
@@ -54,7 +56,10 @@ extern "C" int blitz_ds_active(void);          // ds_view.cpp
 extern "C" int blitz_ds_icons_on_second(int* w, int* h);
 extern "C" volatile int blitz_ds_screen_mode;  // tall_view.cpp: 0 both screens, 1 game + companion, 2 stylus
 
-namespace blitz { bool autopilot_engaged(); }  // autopilot.cpp: the CPU plays both sides
+namespace blitz {
+    bool autopilot_engaged();  // autopilot.cpp: the CPU plays both sides
+    bool ds_map_showing();     // ds_view.cpp: Coach's Map is up, and its receiver dots throw (Companion Style)
+}
 
 namespace {
     constexpr uint32_t players = 0x802D1590, stride = 0xB98, ball_owner = 0x80364D20, slot_of_pad = 0x8002AD94;
@@ -201,7 +206,8 @@ namespace {
 
 namespace blitz {
     // Do this controller's receiver buttons throw? Any thread (touch_controls.cpp has player 1's).
-    bool receiver_buttons_on(int port) { return setting_on() || (port == 0 && stylus_on()); }
+    // Coach's Map (ds_view.cpp) too: a tap on a receiver's dot presses his button, as a tap on his icon does.
+    bool receiver_buttons_on(int port) { return setting_on() || (port == 0 && (stylus_on() || ds_map_showing())); }
 
     // Game thread (controllers.cpp, each player's read): a receiver button becomes an aimed pass.
     void receiver_targets_filter(int port, uint16_t* out_buttons, float* x, float* y) {
@@ -421,6 +427,11 @@ namespace blitz {
             float py = h * (sy * 1.44f / 384.0f - 34.0f / depth);
             // Tall view (tall_view.cpp): the game's screen position is through its own camera; carried over to ours.
             float tx, ty;
+            // On Air's camera, one screen: the same, for the place over his head.
+            if (blitz_on_air_carry((px - w * 0.5f) / (h * 2.0f / 3.0f), 1.0f - 2.0f * py / h, &tx, &ty)) {
+                px = w * 0.5f + tx * h * 2.0f / 3.0f;
+                py = h * (0.5f - ty * 0.5f);
+            }
             if (blitz_tall_2d() && blitz_tall_carry((sx - 256.0f) / 188.0f, 1.0f - sy * 1.44f / 192.0f, 0.0f, 22.0f, &tx, &ty)) {
                 px = w * (0.5f + tx * 0.5f);
                 py = blitz_tall_window_y(0.5f - ty * 0.5f, w, h);
@@ -455,6 +466,46 @@ namespace blitz {
             recompui::show_context(context, "");
             shown = true;
         }
+    }
+
+    // Coach's Map (ds_view.cpp, Companion Style): every player where he stands, read as the icons read them. Main thread.
+    bool map_snapshot(MapSnapshot& out) {
+        out = MapSnapshot{};
+        uint8_t* rdram = monitor_rdram();
+        if (rdram == nullptr || !in_game(rdram)) return false;
+        out.phase = rd(rdram, play_phase);
+        out.whistled = (rd(rdram, play_flags) & 0x400) != 0;
+        out.offense = rd(rdram, offense) & 1;
+        for (int i = 0; i < 14; i++) {
+            out.x[(size_t)i] = rdf(rdram, rec(i));
+            out.z[(size_t)i] = rdf(rdram, rec(i) + 0x8);
+            out.sx[(size_t)i] = rdf(rdram, rec(i) + 0x750);
+            if (!std::isfinite(out.x[(size_t)i]) || !std::isfinite(out.z[(size_t)i])) return false;
+        }
+        const int owner = rd(rdram, ball_owner);
+        out.owner = owner >= 0 && owner <= 13 ? owner : -1;
+        const int who = rd(rdram, passer);
+        out.passer = who >= 0 && who <= 13 && out.owner == who ? who : -1;
+        // Which way the offense goes: its quarterback behind its center at the line (watch_line), else from the side.
+        watch_line(rdram);
+        out.downfield = downfield.load();
+        out.line_x = line_x.load();
+        Snap s = current(rdram);
+        out.throwable = s.qb >= 0;
+        out.p1_throws = s.qb >= 0 && rd(rdram, slot_of_pad) == s.slot;
+        if (!out.p1_throws && out.phase == 1) {
+            const Snap pre = presnap(rdram);
+            out.p1_offense_presnap = pre.qb >= 0 && rd(rdram, slot_of_pad) == pre.slot;
+        }
+        // The receivers in button order, as receiver_targets_filter will throw to them: the order fixed when the passer got the
+        // ball, or (before the snap) as they stand now, left to right on screen.
+        std::lock_guard lock{mutex};
+        const int qb = s.qb >= 0 ? s.qb : (out.offense ? 10 : 3);
+        std::array<int, 3> who3 = s.qb >= 0 && play_qb == s.qb ? order : left_to_right(rdram, qb);
+        for (size_t k = 0; k < 3; k++) out.targets[k] = who3[k];
+        const std::array<const char*, 3> g = glyphs_for(port_glyph_family(0));
+        for (size_t k = 0; k < 3; k++) out.glyphs[k] = g[k];
+        return true;
     }
 
     // Settings → Rules (house_rules.cpp).

@@ -235,10 +235,21 @@ namespace blitz {
 // The hook (blitz2000.toml, ovl_a_func_802FEF08 0x802FFCC8; the game thread): s0 is the game's onside decision for this
 // kickoff, t3 / t2 the loop's "no onside at this kickoff" words (the opening and second-half kickoffs), still to be
 // applied. Returns s0: 1 with a call from the kicking side's human. The window closes here, whatever happens.
+// Every kickoff passes the hook as the kick's decided, so it's also where the companion boards learn who kicked: before the
+// kick the game's offense can still be the other side (after an extra point it's already the receivers).
+std::atomic<int> kick_seen_side{-1};
+std::atomic<int> kick_seen_count{0};
+extern "C" int blitz_kickoff_seen(int* side) {
+    if (side != nullptr) *side = kick_seen_side.load();
+    return kick_seen_count.load();
+}
+
 extern "C" int32_t blitz_onside_decide(uint8_t* rdram, recomp_context* ctx) {
     int32_t s0 = (int32_t)ctx->r16;
     const bool allowed = ((uint32_t)ctx->r10 | (uint32_t)ctx->r11) == 0;
     const int kicking = rd(rdram, offense) & 1;
+    kick_seen_side = kicking;
+    kick_seen_count++;
     std::lock_guard lock{mutex};
     if (st.window || s0) {
         const char* what = !allowed ? "not at this kickoff" : s0 ? "the game's own (Up + all three as the panel ended)"

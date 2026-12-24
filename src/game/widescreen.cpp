@@ -106,12 +106,13 @@ extern "C" void blitz_ws_cull_begin(void) {
 // 0x802FB860, the depth test: s3 = the player, f18 / f10 / f8 = his x / y / depth in the game's camera, f2 = the
 // game's |x| limit (depth * 0.769 * (120 / 512 + 0.5)), f6 = the |y| limit over the depth. The game's own tests follow
 // unchanged.
+extern "C" float blitz_on_air_nudge(void);  // on_air.cpp: how far up the picture is moved, as a share of its height
 extern "C" void blitz_ws_cull_test(uint8_t* rdram, recomp_context* ctx) {
     (void)rdram;
     int i = index_of((uint32_t)ctx->r19);
     if (i < 0) return;
     const float x = ctx->f18.fl, y = ctx->f10.fl, z = ctx->f8.fl;
-    const float x_limit = ctx->f2.fl * wide_scale(), y_limit = z * ctx->f6.fl;
+    const float x_limit = ctx->f2.fl * wide_scale(), y_limit = z * ctx->f6.fl * (1.0f + 3.0f * blitz_on_air_nudge());
     cull[i].pass_wide = !(z < 28.0f) && !(std::fabs(x) > x_limit) && !(std::fabs(y) > y_limit);
     cull[i].hidden = false;
 }
@@ -137,7 +138,7 @@ extern "C" void blitz_ws_cull_done(uint8_t* rdram, recomp_context* ctx) {
 // about to be tested for the bit. Returned with the bit set when only the 4:3 edges hid him. Nothing is written back.
 extern "C" uint32_t blitz_ws_draw_flags(uint8_t* rdram, int32_t player, uint32_t flags) {
     (void)rdram;
-    if ((flags & on_screen) != 0 || wide_scale() <= 1.0f) return flags;
+    if ((flags & on_screen) != 0 || (wide_scale() <= 1.0f && blitz_on_air_nudge() <= 0.0f)) return flags;
     int i = index_of((uint32_t)player);
     if (i < 0 || !cull[i].valid) return flags;
     // The game had him on screen and something since took him off (a cut scene, a substitution): leave him off.

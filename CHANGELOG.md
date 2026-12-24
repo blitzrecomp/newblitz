@@ -1,5 +1,60 @@
 # Changelog
 
+## 1.1.5
+
+The Christmas Eve update: TV-style score bugs, and five companion screens for two-screen handhelds. It was put together
+quickly for the holiday, so expect a few rough edges (the ones we know are below), and please tell us what you find.
+
+### On Air: TV-style score bugs
+
+- **Nineteen score bugs in place of the game's own score**, with the teams' logos and colours, the clock and the
+  down. The turbo meters move to the top corners. Pick one in **Settings → Graphics → On Air**; it's Off until you do.
+  **Christmas Classic** has trees, presents and lights.
+- **Arcade** sits at the top left, where the game's own score is, with its turbo meters at the bottom.
+- **Network Logos** (off by default): each score bug takes the name and logo of the broadcast it's modeled on. Just for
+  fun: New Blitz has no connection to any network.
+- **See it before you pick it:** a strip of field slides up under the setting with the real score bug on it, and changes
+  as you step through the styles. Off shows the game's own.
+- **Change it any time**, even in the middle of a play.
+- **Results show on the bug:** 12 YARD PASS, INCOMPLETE, FIRST DOWN, INTERCEPTION and the rest come up on a card above
+  it, in place of the game's own pop-ups. TOUCHDOWN! still gets its big moment.
+- All but Arcade sit at the bottom middle, as on TV, on every device. With a phone's touch buttons up they fit between the stick and
+  JUMP, and the small ▶ moves up beside ☰. They keep one size all game, kicks included: the kick meter goes above.
+  **On Air Camera** (on by default; it only shows while a score bug is at the bottom) looks down a little further, so the play
+  stands above it.
+- **By touch or mouse** the preview has big arrows, and each tap sets that score bug at once. League's "Press × to choose"
+  reads "Tap to choose" there.
+- Creator Mode clips keep the game's own score. Original 1999 is untouched.
+
+### Two screens: five companion screens
+
+- **Scoreboard, Broadcast, Chains, All 14 and Game Flow** replace the earlier companion screen: the next down in big
+  type, team stats, the chains, all fourteen players and the whole last play drawn out, or the chance to win through the
+  game.
+- **R2 at play select** steps through the five. **Select + R2** steps through the three screen modes (Both Screens,
+  Companion, Stylus) at any time.
+- **One scoreboard across the top of all five,** with both logos, and the same four buttons along the bottom: REPLAY,
+  SETTINGS, SCREENS and STYLE.
+- Each game's plays are kept with your save states, so the companion screen is right after you load one.
+
+### Fixes
+
+- **The VS screen names the stadium and field you'll play on.** With a Stadium or Field picked in Settings → Rules (or Home
+  Field on), it could name another one, such as DAY STADIUM before a night game.
+
+### Known rough edges
+
+- The flames on a turbo meter don't show while a score bug is on.
+- Players at the very bottom of the screen can pass behind a score bug, and on kicks the numbered arrows there can be
+  partly hidden.
+- Neither score shows for a moment at the start of a game while the score bug loads.
+- On the companion screen, NEXT SNAP: KICKOFF stays up while the kick is in the air, All 14 shows only where a kickoff
+  ended, and the screen is black during Instant Replay.
+- Chains stands in for All 14 in the Both Screens and Stylus modes, and on handhelds that use the low-power two-screen
+  profile (those keep the earlier companion screen, Classic, as a sixth choice).
+- **Linux with an AMD graphics card (Steam Deck included):** the game can still stop with a "device lost" graphics
+  error. We haven't found the cause yet; if it happens to you, please send us a log.
+
 ## 1.1.1
 
 A fix release: a start-up crash with Cloud Sync, and game controllers on iPad.

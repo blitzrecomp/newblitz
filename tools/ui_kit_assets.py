@@ -38,7 +38,8 @@ def src(name):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.png"):
-        old.unlink()
+        if not old.name.startswith("football_"):  # the design handoff's own files (On Air r4), not cut here
+            old.unlink()
     for name in WHOLE:
         src(name).save(OUT / f"{name}.png", optimize=True)
     for name, (t, r, b, l) in NINE.items():

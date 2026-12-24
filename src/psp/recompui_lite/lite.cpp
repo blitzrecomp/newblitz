@@ -139,7 +139,7 @@ void recompui::config::open() { once("config::open"); }
 bool recompui::config::close() { return true; }
 void recompui::config::set_option_section(const std::string&, const std::string&, const std::string&, std::function<std::string()>) {}
 void recompui::config::set_option_action(const std::string&, const std::string&, const std::string&) {}
-void recompui::config::set_option_cycle(const std::string&, const std::string&, std::function<std::vector<CycleChoice>()>, bool) {}
+void recompui::config::set_option_cycle(const std::string&, const std::string&, std::function<std::vector<CycleChoice>()>, bool, bool) {}
 std::optional<std::string> recompui::config::get_option_browse(const std::string&, const std::string&) { return std::nullopt; }
 void recompui::config::set_option_browse(const std::string&, const std::string&, std::optional<std::string>) {}
 void recompui::config::set_option_browse_left(std::function<void(const std::string&, const std::string&)>) {}

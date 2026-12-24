@@ -13,6 +13,7 @@
 #include <sys/sysctl.h>
 #endif
 
+#include "on_air.h"
 #include "blitz_config.h"
 #include "recompui/config.h"
 #include "SDL2/SDL.h"
@@ -29,6 +30,7 @@
 
 extern "C" volatile int blitz_ds_screen_mode;  // tall_view.cpp
 extern "C" volatile int blitz_ds_game_bottom;  // tall_view.cpp: Settings → DS → Game Screen Bottom
+extern "C" volatile int blitz_ds_companion_screen;  // tall_view.cpp: Settings → DS → Companion Screen (ds_layout.h)
 extern "C" int blitz_ds_game_screen_size(int* w, int* h);  // ds_view.cpp: the screen the game's on, with two screens
 namespace blitz {
     bool device_second_display();               // below
@@ -298,6 +300,18 @@ namespace blitz {
     void cheerleaders_set(bool on);             // cheerleaders.cpp: Rules → Cheerleaders
     std::atomic<bool> ds_screens_step{false};
     void ds_screens_next() { ds_screens_step = true; }  // controllers.cpp, the game thread: done in ds_screens_update
+    // Companion Style (2026-12-23, a test build for the team's Duo): the hotkey + D-pad down (controllers.cpp) and the board's STYLE
+    // button (ds_view.cpp), from any thread: the next style, on the UI tick (ds_screens_update).
+    std::atomic<bool> ds_style_step{false};
+    void ds_style_next() { ds_style_step = true; }
+    std::atomic<bool> ds_all14_clip_step{false};
+    void ds_all14_clip_next() { ds_all14_clip_step = true; }  // the CLIP switch (ds_view.cpp ds_tap)
+    void ds_companion_style_set(int style);  // ds_view.cpp: takes effect at the next panel
+    const char* ds_companion_style_name(int style);  // ds_view.cpp
+    void ds_all14_clip_set(bool on);                 // ds_view.cpp
+    int ds_companion_style_after(int style);         // ds_view.cpp: the next of the five
+    int ds_companion_style_kept(int style);          // ds_view.cpp: a saved style that isn't offered any more, as the one it became
+    bool ds_companion_classic_offered();             // ds_view.cpp: a low-profile handheld
     // The hotkey + D-pad down (controllers.cpp) or F10 (capture.cpp), from any thread: Screen Shape's next choice, on the UI
     // tick (ds_screens_update).
     std::atomic<bool> screen_shape_step{false};
@@ -496,6 +510,18 @@ namespace blitz {
                 break;
             case 2: blitz::post_status("Couldn't save the game here. Try Save & Restart again in a moment"); break;
             default: break;
+        }
+        if (ds_style_step.exchange(false)) {
+            recomp::config::Config& g = recompui::config::get_general_config();
+            const uint32_t next = (uint32_t)ds_companion_style_after((int)std::get<uint32_t>(g.get_option_value("ds_companion_style")));
+            g.update_option_value("ds_companion_style", next);  // its callback logs and sets it (ds_companion_style_set)
+            g.save_config();
+            blitz::post_status(std::string("Companion: ") + ds_companion_style_name((int)next));
+        }
+        if (ds_all14_clip_step.exchange(false)) {
+            recomp::config::Config& g = recompui::config::get_general_config();
+            g.update_option_value("ds_all14_clip", !std::get<bool>(g.get_option_value("ds_all14_clip")));  // its callback sets it
+            g.save_config();
         }
         if (!ds_screens_step.exchange(false)) return;
         // Hotkey + R2 (controllers.cpp) and the SCREENS tile: the next mode, with where the game goes (ds_layout.h).
@@ -1036,6 +1062,7 @@ void blitz::init_config() {
         "Go straight from Controller Select to team select, without the \"please insert Rumble Paks\" screen. "
         "Rumble works the same either way.",
         true);  // on for a new install (a saved setting stays): the screen means nothing without a Rumble Pak
+    blitz::add_on_air_option(general);  // on_air.cpp: the broadcast score bug
     // Cheerleaders (cheerleaders.cpp; a player's request, 2026-12-04): their pictures out of the game's screens. Takes effect
     // at the next screen that shows one, no restart.
     general.add_bool_option(
@@ -1169,6 +1196,59 @@ void blitz::init_config() {
         blitz_ds_screen_mode = (int)std::get<uint32_t>(cur);
         blitz::settings_hold_redraw();
     });
+    // Companion Screen and Companion Style (2026-12-23, a test build for the team's Duo: docs/BLITZ_DS.md "Companion styles").
+    general.add_enum_option("ds_companion_screen", "Companion Screen",
+        "Companion only. <b>Always Bottom</b>: the game stays on the top screen, play select included (pick with the controller), and "
+        "the companion on the bottom at every moment. <b>Follows Play Select</b>: play select moves to the bottom screen for "
+        "touch and the companion to the top. <b>Auto</b>: Always Bottom where the game's own window is the top screen (a Retroid "
+        "Pocket Duo), Follows Play Select elsewhere.",
+        std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Auto", "Auto"}, {1, "AlwaysBottom", "Always Bottom"}, {2, "Follows", "Follows Play Select"}},
+        0u);
+    general.add_option_change_callback("ds_companion_screen", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                                 recomp::config::OptionChangeContext ctx) {
+        blitz_ds_companion_screen = (int)std::get<uint32_t>(cur);
+        static const char* names[3] = {"Auto", "Always Bottom", "Follows Play Select"};
+        if (ctx != recomp::config::OptionChangeContext::Load) fprintf(stderr, "[ds] companion screen: %s\n", names[std::min<uint32_t>(std::get<uint32_t>(cur), 2u)]);
+        blitz::settings_hold_redraw();
+    });
+    // The five kept on 2026-12-24, in the order STYLE goes; the values are what 1.1's test builds saved, so they aren't in order.
+    // Classic, Coach's Map and The Booth are still in ds_view.cpp but not offered, except Classic on a low-profile handheld.
+    {
+        std::vector<recomp::config::ConfigOptionEnumOption> styles = {{1, "Scoreboard", "Scoreboard"}, {3, "Broadcast", "Broadcast"}, {5, "Chains", "Chains"},
+                                                                      {6, "All14", "All 14"}, {4, "Flow", "Game Flow"}};
+        std::string about = "What the companion screen shows. <b>Scoreboard</b>: the next snap big, the last play and the drive. "
+            "<b>Broadcast</b>: the last play big, a result card after each play, and this game's numbers. "
+            "<b>Chains</b>: the down huge and the chains, from the snap to the ball. "
+            "<b>All 14</b>: every player from above, live; tap a receiver to throw. "
+            "<b>Game Flow</b>: who's winning, play by play. ";
+        if (ds_companion_classic_offered()) {
+            styles.push_back({0, "Classic", "Classic"});
+            about += "<b>Classic</b>: the drive's plays, with a list that scrolls. ";
+        }
+        about += "In Companion, R2 at play select switches; tap STYLE, or hold the Hotkey and press D-pad down, any time.";
+        general.add_enum_option("ds_companion_style", "Companion Style", about, styles, 1u);
+    }
+    // A saved style that's gone opens as the nearest one: Classic Scoreboard, Coach's Map All 14, The Booth Broadcast.
+    general.on_json_parse_option("ds_companion_style", [](const nlohmann::json& saved) -> recomp::config::ConfigValueVariant {
+        static const char* keys[8] = {"Classic", "Scoreboard", "Map", "Broadcast", "Flow", "Chains", "All14", "Booth"};
+        const std::string key = saved.is_string() ? saved.get<std::string>() : "";
+        for (int i = 0; i < 8; i++) {
+            if (key == keys[i]) return (uint32_t)ds_companion_style_kept(i);
+        }
+        return 1u;
+    });
+    general.add_option_change_callback("ds_companion_style", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                                recomp::config::OptionChangeContext) {
+        blitz::ds_companion_style_set((int)std::get<uint32_t>(cur));
+        blitz::settings_hold_redraw();
+    });
+    general.add_bool_option("ds_all14_clip", "All 14 Clip",
+        "<b>All 14</b> only: between plays, the last play's clip runs beside the map. The CLIP switch over the map does the same.", false);
+    general.add_option_change_callback("ds_all14_clip", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                           recomp::config::OptionChangeContext) {
+        blitz::ds_all14_clip_set(std::get<bool>(cur));
+        blitz::settings_hold_redraw();
+    });
     // ---- Settings → DS → LAYOUT (1.0.9, the team's Retroid Pocket Duo): Screens, Mode, Game Screen, Game Shape, Swap Screens,
     // Reset Screens, Save & Restart. Shown wherever the DS tab is: a device with a second screen, opened or not.
     general.add_enum_option("ds_screen_count", "Screens",
@@ -1203,7 +1283,7 @@ void blitz::init_config() {
         "as wide as a wider phone. <recomp-color primary>4:3</recomp-color>: as on the N64, bars at the sides. "
         "<recomp-color primary>16:9</recomp-color>: like a TV; thin bars on a wider phone (one screen only: Full Screen on two). "
         "<recomp-color primary>Full Screen</recomp-color>: as wide as the screen. Hold the Hotkey (Controls → Hotkey) and press L2 (or D-pad "
-        "down; F10) to switch.";
+        "down on one screen; F10) to switch.";
     general.add_enum_option("game_shape", "Screen Shape", shape_words, shapes, 0u);
     general.add_enum_option("ds_game_shape", "Game Shape", shape_words, shapes, 0u);
     auto shape_sync = [](const char* other) {
@@ -1222,7 +1302,7 @@ void blitz::init_config() {
     general.add_option_change_callback("game_shape", shape_sync("ds_game_shape"));
     general.add_option_change_callback("ds_game_shape", shape_sync("game_shape"));
     general.add_bool_option("ds_reset_screens", "Reset Screens",
-        "Screens Both, Mode Both, Game Screen Top, Game Shape Auto and Swap Screens off. Screens and Swap Screens take effect "
+        "Screens Both, Mode Both, Game Screen Top, Companion Screen Auto, Game Shape Auto and Swap Screens off. Screens and Swap Screens take effect "
         "after Save & Restart.", false);
     recompui::config::set_option_action("general", "ds_reset_screens", "Reset");
     general.add_option_change_callback("ds_reset_screens", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
@@ -1233,6 +1313,7 @@ void blitz::init_config() {
         g.update_option_value("ds_screen_count", 0u);
         g.update_option_value("ds_screens", 0u);
         g.update_option_value("ds_game_screen", 0u);
+        g.update_option_value("ds_companion_screen", 0u);
         g.update_option_value("game_shape", 0u);
         g.update_option_value("swap_screens", false);
         g.save_config();

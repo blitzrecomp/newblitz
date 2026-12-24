@@ -15,6 +15,7 @@
 #include <fstream>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "json/json.hpp"
@@ -818,6 +819,67 @@ extern "C" void blitz_house_rules(uint8_t* rdram) {
             fprintf(stderr, "[rules] home field: %s\n", line.c_str());
         }
     }
+}
+
+// The VS screen's card ("GRASS FIELD", "NIGHT STADIUM"), main func_8024C264: the game draws the words from its own picks, then
+// runs the code process (blitz_house_rules above sets Rules' codes there) and only then turns codes into the field and the
+// stadium (0x8024CA48 on). So the card named the game's pick, not the player's (team, 2026-12-24). The same picks go in first
+// here, by the same rules; the game's own pass still has the last word, so codes entered by hand work as they did.
+namespace {
+    constexpr uint32_t vs_field = 0x80282E68;    // 0 grass, 1 AstroTurf, 2 muddy, 3 snow, 4 dirt, 5 asphalt
+    constexpr uint32_t vs_stadium = 0x80282E6C;  // 0 day, 1 night, 2 snow, 3 none, 4 old day, 5 old night, 6 old snow, 7 city, 8 future, 9 Roman
+    int shown_field = -1, shown_stadium = -1;    // City's and Roman's field as the card named it
+}
+extern "C" void blitz_vs_card(uint8_t* rdram) {
+    shown_field = shown_stadium = -1;
+    recomp::config::Config& c = config();
+    auto flag_of = [&](const char* id) -> uint32_t {
+        for (const Choice& ch : choices) {
+            if (std::string_view(ch.id) != id) continue;
+            uint32_t i = std::get<uint32_t>(c.get_option_value(ch.id));
+            return i < ch.options.size() ? ch.options[i].second : 0;
+        }
+        return 0;
+    };
+    int field = MEM_W(0, (gpr)(int32_t)vs_field), stadium = MEM_W(0, (gpr)(int32_t)vs_stadium);
+    switch (flag_of("stadium")) {
+        case 0x80282F38: stadium = 0; break;
+        case 0x80282F3C: stadium = 1; break;
+        case 0x80282F40: stadium = 2; break;
+        case 0x80282F08: stadium = 3; break;
+        case 0x80282F44: stadium = 4; break;
+        case 0x80282F48: stadium = 5; break;
+        case 0x80282F4C: stadium = 6; break;
+        case 0x80282F50: stadium = 7; break;
+        case 0x80282F54: stadium = 8; break;
+        case 0x80282F58: stadium = 9; break;
+    }
+    uint32_t field_flag = flag_of("field");
+    if (field_flag == 0 && std::get<bool>(c.get_option_value("home_field"))) {
+        if (const Venue* v = home_venue(rdram)) field_flag = v->turf ? field_turf : field_grass;
+    }
+    switch (field_flag) {
+        case field_grass: field = 0; break;
+        case field_turf: field = 1; break;
+        case 0x80282F68: field = 3; break;
+        case 0x80282F5C: field = 4; break;
+        case 0x80282F6C: field = 5; break;
+    }
+    if (stadium == 2 || stadium == 6 || field == 3 || flag_of("weather") == 0x80282ECC) field = 3;  // 0x8024CBB0
+    else if (stadium == 9 || stadium == 7) {  // rolled with the game's own odds (0x8024CC18, 0x8024CC54), and kept
+        const int r = rand() % 100;
+        field = stadium == 9 ? (r < 70 ? 4 : 0) : r < 30 ? 0 : r < 60 ? 1 : r < 85 ? 5 : 4;
+        shown_field = field;
+        shown_stadium = stadium;
+    }
+    MEM_W(0, (gpr)(int32_t)vs_field) = field;
+    MEM_W(0, (gpr)(int32_t)vs_stadium) = stadium;
+}
+extern "C" void blitz_vs_card_end(uint8_t* rdram) {
+    if (shown_field >= 0 && MEM_W(0, (gpr)(int32_t)vs_stadium) == shown_stadium && MEM_W(0, (gpr)(int32_t)vs_field) != 3) {
+        MEM_W(0, (gpr)(int32_t)vs_field) = shown_field;
+    }
+    shown_field = shown_stadium = -1;
 }
 
 namespace blitz {

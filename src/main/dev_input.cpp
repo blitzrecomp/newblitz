@@ -419,6 +419,33 @@ namespace {
             blitz::onside_touch_toggle(0);
             return true;
         }
+        if (word == "UITAP") {  // "UITAP 0.5 0.7": a finger's tap on the menus, as a phone's comes (a mouse press marked as touch)
+            float x = 0, y = 0;
+            ss >> x >> y;
+            SDL_Window* w = SDL_GetWindowFromID(1);
+            int ww = 0, wh = 0;
+            if (w != nullptr) SDL_GetWindowSize(w, &ww, &wh);
+            SDL_Event e{};
+            e.type = SDL_MOUSEMOTION;
+            e.motion.windowID = 1;
+            e.motion.which = SDL_TOUCH_MOUSEID;
+            e.motion.x = (int)(x * (float)ww);
+            e.motion.y = (int)(y * (float)wh);
+            SDL_PushEvent(&e);
+            for (Uint32 type : {SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP}) {
+                SDL_Event b{};
+                b.type = type;
+                b.button.windowID = 1;
+                b.button.which = SDL_TOUCH_MOUSEID;
+                b.button.button = SDL_BUTTON_LEFT;
+                b.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED;
+                b.button.clicks = 1;
+                b.button.x = e.motion.x;
+                b.button.y = e.motion.y;
+                SDL_PushEvent(&b);
+            }
+            return true;
+        }
         if (word == "PSSLEEP") {  // "PSSLEEP skip|keep": play select's setup sleep (dev_monitor.cpp, the hitch hunt)
             std::string v;
             ss >> v;

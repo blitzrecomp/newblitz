@@ -33,6 +33,13 @@ def option_ids(source, var):
     return {"potato_two_screen_sharpness" if i == "blitz::potato_sharpness_id" else i.strip('"') for i in ids}
 
 
+def on_air_ids():
+    """on_air.cpp's General rows: their ids are named constants there, each used in one add_*_option(<name>_id, ...)."""
+    text = (GAME / "on_air.cpp").read_text()
+    names = dict(re.findall(r'\*?(\w+_id) = "([a-z0-9_]+)"', text))
+    return {names[n] for n in re.findall(r'\.add_\w+?_option\(\s*(\w+_id)\b', text)}
+
+
 def layout():
     """settings_layout.h's placements (config, option, tab, first, section) and general_kept."""
     text = (GAME / "settings_layout.h").read_text()
@@ -45,7 +52,7 @@ def layout():
 class SettingsLayout(unittest.TestCase):
     def setUp(self):
         self.rows, self.kept = layout()
-        self.general = option_ids("config.cpp", "general") | STOCK_GENERAL
+        self.general = option_ids("config.cpp", "general") | on_air_ids() | STOCK_GENERAL
         self.placed_general = [r[1] for r in self.rows if r[0] == "general"]
 
     def test_layout_read(self):

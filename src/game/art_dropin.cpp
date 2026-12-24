@@ -8,6 +8,7 @@
 // Code, team order, rosters and everything else stay ours. Nothing is written to disk.
 // fs_names_hash (the end of the file) is in every build, so xxHash is too: Classic stopped compiling here in November.
 #define XXH_INLINE_ALL
+#include "blitz_config.h"
 #include "xxHash/xxhash.h"
 #if BLITZ_MODERN
 #include <algorithm>
@@ -806,8 +807,10 @@ namespace blitz {
     }
 
     // The TOC index of any file in the current ROM image's file system (vanilla 'fs' or team+ 'zs'), or -1.
+    static thread_local std::span<const uint8_t> rom_instead;  // stored_rom_file: the ROM file, with none loaded yet
+    static std::span<const uint8_t> rom_to_read() { return rom_instead.empty() ? recomp::get_rom() : rom_instead; }
     int32_t fs_rom_index(const std::string& name) {
-        auto rom = recomp::get_rom();
+        auto rom = rom_to_read();
         auto be = [&](size_t o) { return (uint32_t)rom[o] << 24 | (uint32_t)rom[o + 1] << 16 | (uint32_t)rom[o + 2] << 8 | rom[o + 3]; };
         if (rom.size() < fs_base + 16) return -1;
         uint32_t magic = be(fs_base) >> 16;
@@ -834,7 +837,7 @@ namespace blitz {
 
     // The same, by its number in the file table: added files too (their data and table are in the ROM image).
     std::optional<std::vector<uint8_t>> rom_file_at(int32_t index) {
-        auto rom = recomp::get_rom();
+        auto rom = rom_to_read();
         auto be = [&](size_t o) { return (uint32_t)rom[o] << 24 | (uint32_t)rom[o + 1] << 16 | (uint32_t)rom[o + 2] << 8 | rom[o + 3]; };
         const FsFormat fmt{(be(fs_base) >> 16) == 0x7A73};
         size_t toc = fs_base + be(fs_base + 8);
@@ -846,6 +849,18 @@ namespace blitz {
         if (psize == 0) data.assign(rom.begin() + at, rom.begin() + at + usize);
         else if (!lzo1x_decompress(rom.data() + at, psize, usize, data)) return std::nullopt;
         return data;
+    }
+
+    // Files by name from the player's own stored ROM, before a game starts (On Air's preview in the launcher's Settings).
+    std::vector<std::optional<std::vector<uint8_t>>> stored_rom_files(const std::vector<std::string>& names) {
+        std::vector<std::optional<std::vector<uint8_t>>> out(names.size());
+        std::ifstream f(recomp::get_config_path() / (std::u8string(game_id) + u8".z64"), std::ios::binary);
+        const std::vector<char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (bytes.size() < (8u << 20)) return out;
+        rom_instead = {(const uint8_t*)bytes.data(), bytes.size()};
+        for (size_t i = 0; i < names.size(); i++) out[i] = rom_file(names[i]);
+        rom_instead = {};
+        return out;
     }
 #endif
 

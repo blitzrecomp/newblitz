@@ -57,7 +57,7 @@ extern "C" void blitz_season_join(uint8_t*, recomp_context*) {}
 namespace blitz { bool season_team_pick(uint8_t*) { return false; } }
 
 // ---- ds_view.cpp: no drive summary ----
-extern "C" void blitz_ds_play(const char*, const char*, int, const char*, int, int, int, int, int, int, int) {}
+extern "C" void blitz_ds_play(const char*, const char*, int, const char*, int, int, int, int, int, int, int, int) {}
 
 // ---- autopilot.cpp: no Autopilot on the PSP (it would need the settings UI and the prompt) ----
 extern "C" void blitz_autopilot_vs_screen(uint8_t*) {}
@@ -97,6 +97,11 @@ extern "C" void blitz_ss_note_start(int32_t) {}
 extern "C" void blitz_ss_note_destroy(int32_t) {}
 extern "C" void blitz_redo_play_top(uint8_t*) {}
 extern "C" void blitz_redo_play_ended(uint8_t*) {}
+// companion_log.cpp (the companion's play history: no second screen here)
+extern "C" void blitz_companion_game_init(uint8_t*) {}
+extern "C" void blitz_companion_play_top(uint8_t*) {}
+extern "C" void blitz_companion_play_ended(uint8_t*) {}
+extern "C" void blitz_companion_game_over(uint8_t*) {}
 extern "C" void blitz_redo_clear() {}
 extern "C" void blitz_team_select_frame() {}
 extern "C" void blitz_savestate_tick(uint8_t*, recomp_context*) {}

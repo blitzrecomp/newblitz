@@ -109,6 +109,7 @@ namespace blitz {
     void fps_update();
     void receiver_targets_update(SDL_Window* window);  // receiver_targets.cpp
     void tall_view_update(SDL_Window* window);  // tall_view.cpp
+    void on_air_update(SDL_Window* window);     // on_air.cpp: the broadcast score bug
     void widescreen_update(SDL_Window* window);  // widescreen.cpp: how wide the 3D picture is, for the players' cull
     void ds_update(SDL_Window* window);  // ds_view.cpp
     void stylus_update(SDL_Window* window);  // ds_stylus.cpp
@@ -507,6 +508,7 @@ void update_gfx(void*) {
     blitz::stylus_update(window);
     blitz::tall_view_update(window);
     blitz::widescreen_update(window);
+    blitz::on_air_update(window);
     blitz::receiver_targets_update(window);
     blitz::window_size_update(window);
     blitz::ds_stack_apply(window);
@@ -1874,6 +1876,8 @@ int main(int argc, char** argv) {
     recompui::register_extra_font("NotoEmoji-Regular.ttf");
     recompui::register_extra_font("BarlowCondensed-ExtraBoldItalic.ttf");  // the Blitz '27 display face (OFL)
     recompui::register_extra_font("BarlowCondensed-BoldItalic.ttf");
+    for (const char* font : {"OnAirInter", "OnAirMedium", "OnAirCond", "OnAirItalic", "OnAirAnton"})  // On Air's score bugs (on_air.cpp), 57 KB
+        recompui::register_extra_font(std::string("on_air/fonts/") + font + ".ttf");
     blitz::ui::register_decorators();  // ui_kit.cpp: the Blitz '27 look for framework panels (prompts)
 
     recomp::register_config_path(recompui::file::get_app_folder_path());

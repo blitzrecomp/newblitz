@@ -55,6 +55,7 @@ namespace blitz {
     bool onside_touch_window(int touch_port);  // onside_assist.cpp: after a score, before the kickoff, no play on
     bool onside_called();
     void onside_touch_toggle(int touch_port);
+    bool on_air_at_bottom();             // on_air.cpp: a score bug has the bottom middle, START's usual place
 }
 extern "C" void blitz_savestate_slot_step(int delta);  // savestate.cpp: the next slot
 
@@ -152,9 +153,15 @@ namespace {
 
     // A control's centre in pixels.
     bool pad_place(const Button& b, float& cx, float& cy, float& radius);
+    std::atomic<bool> start_up{false};  // START's up beside the menu button (touch_controls_update)
     void centre(const Button& b, float& cx, float& cy) {
         float r;
         if (pad_place(b, cx, cy, r)) return;
+        if (b.mask == START && start_up.load()) {  // beside the menu button, where the game's own score isn't
+            cx = 0.165f * screen_h;
+            cy = 0.09f * screen_h;
+            return;
+        }
         const float pull = b.y >= 0.4f ? edge_pull() : 0.0f;
         cx = b.anchor == Anchor::Left ? (b.x - pull) * screen_h : b.anchor == Anchor::Right ? screen_w + (b.x + pull) * screen_h
                                                                                    : screen_w * 0.5f + b.x * screen_h;
@@ -644,6 +651,21 @@ namespace blitz {
     // Whether the touch controls are on screen (receiver_targets.cpp draws tap targets then, not button icons).
     bool touch_controls_showing() { return visible && !page_only; }  // the PAGE pill alone leaves taps to BLITZ DS
 
+    // The bottom of the screen between the stick at rest and JUMP, in the UI's units (its height is 1080): a score bug's room.
+    bool touch_controls_middle(float* left, float* right) {
+        std::lock_guard lock{mutex};
+        if (screen_h <= 1) return false;
+        for (const Button& b : buttons) {
+            if (b.text != Text::Jump) continue;
+            float cx, cy;
+            centre(b, cx, cy);
+            *left = (stick_x + stick_radius + 0.012f) * 1080.0f;
+            *right = (cx / screen_h - b.radius - 0.012f) * 1080.0f;
+            return true;
+        }
+        return false;
+    }
+
     // The recorder's bubble and pill (recorder_ui_ios.mm): the band down the right edge that none of the right side's
     // buttons reach into, in units of the screen's height from the top: below the top row (☰'s row: REDO / UNDO, L, +, S)
     // and above TURBO, A (OK) and its receiver ring. Team select's UNIFORM and PRO BOWL (in it for that screen alone) aren't
@@ -822,6 +844,10 @@ namespace blitz {
             on_screen = show;
         }
         const bool look = pad_look.load();
+        static bool drawn_start_up = false;
+        start_up = !look && blitz::on_air_at_bottom();
+        const bool start_moved = start_up.load() != drawn_start_up;
+        drawn_start_up = start_up.load();
         bool layout = sw != drawn_w || sh != drawn_h || look != drawn_pad_look;
         if (layout && ui_window != nullptr) {  // the sizes the layout is made from (the Duo's controller clipped, 2026-11-28)
             int pw = 0, ph = 0;
@@ -829,7 +855,7 @@ namespace blitz {
             fprintf(stderr, "[touch] layout %s: window %.0fx%.0f, pixels %dx%d\n", look ? "controller" : "overlay", sw, sh, pw, ph);
         }
         const bool onside_lit = blitz::onside_called();
-        if (layout || onside_lit != drawn_onside || h != drawn_held || bx != drawn_bx || by != drawn_by || dx != drawn_dx || dy != drawn_dy) {
+        if (layout || start_moved || onside_lit != drawn_onside || h != drawn_held || bx != drawn_bx || by != drawn_by || dx != drawn_dx || dy != drawn_dy) {
             context.open();
             const float reach = stick_reach();
             float base_d = reach * 2 * 1080.0f, knob_d = reach * (look ? 0.98f : 0.9f) * 1080.0f;  // the controller's knob about half its ring, as the phone page's (team)
@@ -914,6 +940,7 @@ struct SDL_Window;
 namespace blitz {
     void touch_controls_init() {}
     bool touch_controls_showing() { return false; }
+    bool touch_controls_middle(float*, float*) { return false; }
     void touch_controls_right_band(float* top, float* bottom) { *top = 0.14f; *bottom = 0.40f; }
     bool touch_controls_touch_mode() { return false; }
     bool touch_controls_overlap(float, float, float, float) { return false; }

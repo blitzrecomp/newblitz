@@ -56,6 +56,221 @@ modes cycled, Stylus's wheel on top, and Companion's clip always empty ("clip 0 
   (relaunched, `picking up ...`, back at the same play select). Not run: a finger on the bottom window's wheel (no touch on a
   Mac), anything on Android.
 
+## Companion styles (test build, branch duo-companions, 2026-12-23)
+
+**Five styles (2026-12-24, picked by the owner).** *Scoreboard* (the default), *Broadcast*, *Chains*, *All 14*, *Game Flow*, in that
+order in the setting and in every cycle. Classic, Coach's Map and The Booth keep their code and enum values but aren't
+offered: a saved Coach's Map opens as All 14, The Booth as Broadcast, Classic as Scoreboard (`on_json_parse_option` in
+config.cpp). Classic stays, last in the cycle, only in builds and devices running with `BLITZ_LEAN` (the RG DS), where its
+scrolling drive list is the cheapest board; a saved Classic is kept there.
+
+- **Changing the style:** *R2 at play select* (Companion mode on two screens only; a press that starts there, never held over
+  from the play, never with the hotkey, a menu or a replay), *Select + D-pad Down*, the *STYLE* button, or Settings. The
+  N64's R does nothing at play select (checked on both offense pages and on defense). In Both and Stylus, R2 alone does
+  nothing new. *Select + R2* steps the screen modes. A hint card says so the second time play select comes up; hint cards
+  now show over every style (only Classic had them).
+- **The four buttons** (REPLAY, SETTINGS, SCREENS, STYLE) are the same size and place in every style.
+- **One top for all five** (2026-12-24): the score with both logos, the teams' colours under it, then the style's name, whose
+  moment it is and the tag (`fin_top` in ds_view.cpp). Scoreboard, Broadcast and Game Flow had two older bars without logos.
+  Each style's own part lies between `board_top` and `board_bottom`, in the same panels (`panel_box`, `corners_at`).
+- **The ball** is a football (`assets/ui/football_24|32|48|96.png`, from the art in tools/ui_kit_assets.py) in the headers
+  and on the fields. No board has the word "ball" as a label.
+- **After the whistle** the strip agrees with the result: the ball at the next spot, no bar when nothing was gained, back at
+  the snap for an incompletion ("Incomplete" from the game's end reason 5).
+- **All 14 shows the whole play** once it's over: the window widens to hold the snap, the path and the end, the ball sits
+  where the game spotted it, and a kickoff shows where the return ended (its path still isn't known). **CLIP** in its title
+  bar puts the last play's clip on the right with the map narrowed beside it; it's a saved setting (*All 14 Clip*), works
+  between plays only, and with no clip yet the map stays full width.
+- **Game over:** once the last quarter runs out with one side ahead the boards say Final and who won (the game keeps a next
+  down in memory).
+- **Testing:** `CLOCK` with more than 99 seconds (0x6400 and up) makes the game show "0:106" and it crashes on the next
+  touchdown's banner (its own code, not a real clock value); keep forced clocks under 0x6300.
+- **After a load** the clip and the frozen map are dropped until a play has been seen; the companion log fills in the rest.
+
+What follows was written when there were eight; where it differs, this part is right.
+
+A test of what the companion screen could be, for picking one in play. Two new settings on Settings → DS (the Screens tab):
+
+- **Companion Screen**: *Auto* (the default), *Always Bottom*, *Follows Play Select*. Always Bottom keeps the game,
+  play select included, on the upper screen and the companion on the lower one for the whole game. Follows Play Select is
+  the 1.0.9 behaviour (play select comes down to the lower screen, the field goes back up for the snap). Auto is Always
+  Bottom where the first window is the upper screen (the Retroid Pocket Duo: display 0 is the top screen) and Follows Play
+  Select elsewhere (the RG DS, the Mac's two windows unless swapped). Game Screen Bottom still wins over both. Plays are picked
+  by controller there; a tap on the companion's tiles doesn't pick a play in Always Bottom (the tiles aren't on that screen).
+  The rule is `companion_fixed()` in `src/game/ds_layout.h`; `tests/ds_layout_test.cpp` covers it (`make test-screens`).
+  The log says `[ds] companion screen: ...`.
+- **Companion Style**: *Classic*, *Scoreboard*, *Coach's Map*, *Broadcast*, *Game Flow*, and the three finalists (below)
+  *Chains*, *All 14*, *The Booth*, in that order. Three ways to change it, each at
+  once and saved: **Select (the hotkey) + D-pad Down** on two screens (a toast says `Companion: <name>`; on one screen that
+  combo is still Screen Shape, and Select + L2 is Screen Shape on both), the **STYLE** button at the bottom of the companion,
+  and Settings → DS. The log says `[ds] companion style=<name>`, and `[ds] companion board: <name>` when what's drawn changes
+  (Coach's Map standing in as Scoreboard, below).
+
+Every style but Classic places the clip itself: RT64 patch 0061 adds `blitz_ds_clip_box[4]` (left, top, width, height as
+shares of the window; width 0 keeps the old corner and left-third placements, so Classic is unchanged). Scoreboard and
+Broadcast show the clip at play select and for 5 seconds after a play ends; Coach's Map and Game Flow don't show it.
+
+**What each style reads.** All of them use the drive board's own reads (`blitz_ds_read_state`: score, quarter, clock,
+down and distance, spot, line to gain, the offense) and play_log.cpp's once-a-play report (`blitz_ds_play`,
+`blitz_ds_drive_end`), plus, new, the score after each play (`blitz_ds_play_score`, the same per-quarter points the score
+bar reads). Each play is kept in `game_plays` (side, the snap's situation, gain when the same side kept the ball, first down,
+touchdown, field goal, safety, punt, downs, interception or fumble, points); a rewind (Redo Play, a save state) takes off
+what it undid, and other teams start the list again.
+
+- **Classic**: the 1.0.9 drive board, with a STYLE button added next to the others.
+- **Scoreboard**: the score bar big, the next snap (down and distance, where) big on the left, the clip (4:3) on the
+  right (the last play's words when there's no clip), a field strip with the ball, the drive and the line to gain, the
+  drive's last four plays as cards, and a line on the drive (or the last one).
+- **Broadcast**: the clip big on the left (4:3), THIS GAME side by side (plays, yards, first downs, third downs made, longest
+  gain, turnovers, all from `game_plays`), a result card for about 4 seconds after each play (the play in words, and the
+  gain, first down or score), else the next snap, then the field strip and this drive's plays.
+- **Coach's Map**: a top-down field about 40 yards around the ball, every player as a dot (offense yellow, defense steel),
+  the line of scrimmage blue and the line to gain orange; the offense always goes right. Player 1's receivers wear their
+  button glyphs (the Receiver Buttons order); the ball carrier glows; while player 1's passer holds the ball, the receiver with
+  the most room (nearest defender, at least 2 yards) gets a cyan ring and OPEN. A tap on a receiver throws to him the same way
+  a receiver-icon tap does (only player 1, only while his QB can throw); Receiver Buttons are on for player 1 while the map
+  shows. Reads the 14 player records (x, z, screen x), the ball owner and who may throw (`blitz::map_snapshot()` in
+  `receiver_targets.cpp`); the dots move by id about 20 times a second (`ds_panel_move`) without a new document. It stands
+  in as Scoreboard at play select (no players to show), in the low profile, with the board on the first window, and when
+  there's no snapshot.
+- **Game Flow**: player 1's team's chance to win after every play as a line, each score marked (TD, FG, S), the score by
+  quarter, and the last 3 plays in words. It only changes when a play ends. A game picked up mid-way (a relaunch's
+  `picking up`, a save state, the app opened during a game) has no plays before that: the line starts where tracking began,
+  at the chance then, with a cyan mark and "Picked up here" (the axis before it stays empty), the footer says "Win chance
+  since Q2 1:23", and Broadcast's THIS GAME says "Since Q2 1:23". The score by quarter reads the game, so it's whole either
+  way. The log says `[game] history starts at Q2 1:23 (7-0), chance 0.61`.
+
+**The finalists (2026-12-24, from build/mockups/finalists).** Chains, All 14 and The Booth share one frame, drawn from the
+mockups' 1280x960 units: the header (both logos and letters, a football by the side with the ball, else P1-P4 or
+CPU, the score, the quarter and clock), a row with the board's name, what this moment is about and a tag (PLAY SELECT,
+PRE-SNAP, LIVE in red, WHISTLE, HALFTIME), the middle, and four big buttons at the bottom: REPLAY, SETTINGS, SCREENS, STYLE
+(the mockups' three plus SCREENS, which the team asked for on 11-27; STYLE is the last one here, not the first as on the old
+five). The header, the row and the buttons never move. Before the opening kickoff no side has the football; halftime reuses the
+middle. All three read one tracker (`update_track()` in ds_view.cpp, from `blitz::map_snapshot()` as Coach's Map does, about
+20 times a second while a finalist shows): the down at the line, the snap (spot, down, offense, which way it goes), the ball's
+carrier through the play, and the whistle, where it freezes a copy (the last play).
+
+- **Chains**: the down huge (or KICKOFF, EXTRA POINT, HALFTIME), SPOT / RECEIVING on its right; a strip of
+  12, 20, 30, 40, 50 or 100 yards laid out for the down (it pages only if the ball leaves it) with the blue line at the snap
+  (at play select the previous snap when it was the same side's and 15 yards or less away), the orange line to gain (or the
+  goal line), a yellow bar from the blue line to the ball, and the ball; three numbers below. At play select: the last gain,
+  what's left to convert and this drive's yards when player 1's side has the ball, else the lead and what a field goal or a
+  touchdown would make it. Live: the snap, the line to gain, the lead. A kickoff: the strip is the receivers' end with the
+  tee marked KICK; the tiles are the lead and what a field goal or a touchdown by the receivers would make it. An extra
+  point: the lead, who tries, and that they kick off next (no points claimed for the try: a try was worth 2 in one test game
+  and 1 in another). Halftime: the score by quarter. The ball and the bar move by id (`ds_panel_move`): the bar is 32
+  short pieces end to end, the last one ending at the ball, because movers can't change a width and the second window's
+  panel doesn't clip (overflow:hidden drew the whole bar on the Mac).
+- **All 14**: a top-down field of every player, the attacking side always going right (a kickoff's receivers), yellow
+  tokens for the side with the ball and white ones with an × for the other (a legend says which), the blue line at the snap
+  and the orange line to gain; the window holds the snap and the line to gain (Blitz's first downs are 30 yards: up to 60
+  yards across) and pages 10 yards at a time if the ball leaves it. Player 1's receivers wear their button glyphs at the
+  line and, while player 1's quarterback can throw, rows down the side in button order with each one's depth from the snap.
+  Short trails (two spots 200 ms apart) only, no route drawn ahead, nothing that says a man is open. After the whistle the
+  paths freeze (the carrier's every 100 ms, player 1's three receivers') and stay through play select. Three numbers: at
+  the line the drive, what's left to convert, the lead or what's needed; live the snap, the line to gain, the lead; after
+  the whistle the snap, where it stopped and the next down. It stands in as Chains in the Low quality profile, with the
+  board on the first window, and with no snapshot (the log says `[ds] companion board: Chains (standing in for All 14)`).
+  The 14 tokens, trails and badges are movers (59 ids); the frozen picture is drawn once.
+- **The Booth**: a 2:3 window on the left and a headline on the right. At play select the window loops the last play (the
+  clip, RT64 patch 0061, placed by `blitz_ds_clip_box`), unless a score is being held; from the snap it's the last play's
+  card (the team's logo and the play's gain) dimmed with LAST PLAY / HELD. The headline is the next down (the down huge and
+  what the offense needs), a result for up to 4 seconds after a play with the next down under it (a new snap ends it early),
+  or, after a score, the score held from the try through the kickoff until its return ends: LAST SCORE, +6 / +3 / +2, the
+  scorer, and "From 10 up to 16 up" (or Lead change, All square). Below: the current drive as bars (one a play, the newest
+  yellow), quiet in a play ("ARI 7 to ARI 1" on a strip); for the other side "If BAL scores": the score after a field goal
+  and after a touchdown (before the try) and who'd lead; a scoring drive's bars, or "BAL on the safety / on the kickoff /
+  on the turnover"; at halftime and before the kickoff each side's numbers. The clip waits for the first play after a
+  pick-up (the clip memory holds the launch's screens until then).
+
+**Fallbacks the finalists use (and why).**
+- **A kickoff's ball isn't followed.** The game's ball owner stays the kicking side's man from the kick to the whistle (the
+  Mac, 2026-12-24: record 3 through a 40 yard return by the other side), so on a kickoff there's no carrier, no RETURN tag, no
+  return yards, no "caught at" and no path; the boards show the players, the tee and who kicks and receives, and the result
+  is the game's own next spot in words (`kickoff_words`: "returned to BAL 24", "touchback, ball on ...", "kicking side's ball
+  on ..." for an onside kick, "kicking side's TOUCHDOWN"). The log still says `[companion] return: ...` when the owner's
+  side changes on any play, for a hardware check.
+- **Who kicks comes from the kick.** The game's offense isn't the kicking side before the kick: after an extra point it
+  already reads the receivers, after a safety the side that scored. Onside Assist's hook (`blitz_onside_decide`, every
+  kickoff as it's decided) reads the kicking side, and `blitz_kickoff_seen()` hands it on: the tracker, the kickoff's
+  GamePlay (so "Kickoff: returned to ..." and the stats) and the boards use it; before the hook, the rule (the side that
+  scored kicks, after a safety the side scored on), else the game's offense. The game's spot is then the receivers' (a
+  kickoff from their 40). Logs: `[companion] kickoff: the kick says side 0 kicks; the game's offense reads 1`,
+  `[companion] kickoff snap: side 0 kicks from its 60 (the game's spot 40 for side 1)`.
+- **The Booth's frozen frame**: the clip starts again when play select ends, so there's no picture of the snap to hold; the
+  last play's card stands in, dimmed.
+- **Score arithmetic** counts a field goal as 3 and a touchdown as 6 before the try in every rule set loaded.
+- **Before the kickoff and halftime** come from the longest clock seen this game (a quarter's length) with a kickoff next.
+- **No names, no run or pass words** in any finalist (see the TODO below).
+
+**Turnovers (fixed 2026-12-24, the team's Duo: Game Flow said "KICKOFF: TURNOVER" after every kickoff).** play_log.cpp's turnover
+flag is a change of hands at scrimmage only: the side with the ball changed and both the play and the next snap are from
+scrimmage (`last_kind`), so a kickoff, the free kick after a safety and the kickoff after a try never count. In ds_view.cpp
+a GamePlay is a turnover only for an interception or a lost fumble; a punt and a turnover on downs have their own words; a
+touchdown by the defense counts as a turnover only when it isn't on 4th down (a punt return is likelier). Kickoffs read
+"Kickoff: returned to MTN 23" and so on (above) in Game Flow's play by play, Broadcast's result card and THIS GAME, and the
+finalists.
+
+**The win-chance line** (`win_chance()` in `ds_view.cpp`). A plain model, not fitted to Blitz games:
+`ball = 2 + 4 × spot / 100` points for the team with the ball at scrimmage (2 at its own goal line, 6 at the other), 2.5 for
+the side receiving a kickoff, 1 for an extra point; `swing = 13 × sqrt(seconds left / 480) + 1.5` (a whole 8-minute game:
+about two scores either way); `chance = 1 / (1 + exp(−1.6 × (lead ± ball) / swing))`, + when player 1's team has the
+ball. Overtime counts only its own clock. Player 1's team is the side `blitz_touch_port()` plays for (side 0 with nobody).
+
+**TODO (not done: no reliable read yet).** Run, pass and sack splits, and player names (passer, receiver, tackler), are left
+out of every style. play_log.cpp's result words ("12 yd pass", "6 yd run") come from the drive board's own guess, not a
+game flag we've checked, and the ball owner at the whistle isn't proof of who caught it. Before showing them: find the
+game's own play-type and stat counters (the game keeps passing and rushing totals for its stats screen) and check them
+against a recorded game.
+
+**Testing on the Mac.** `BLITZ_DS=1` with Swap Screens on puts the companion on the second window like the Duo;
+`BLITZ_DS_DEMO=1` also fills a made-up first half (14-7) so Broadcast and Game Flow have something to draw (it moves the
+ball to the 42 too, so Coach's Map's dots sit off at the edge with it: look at the map without it). `BLITZ_DS_MAP_LOG=1`
+writes Coach's Map's dots once a second (`[map] phase ... b<id>=x,y`, shares of the board), and says when the camera
+disagrees with the map's across direction at a snap. A test window behind other windows draws black on the second window
+(macOS stops giving it frames), so screenshots need it in front.
+
+**Checked on the Mac (2026-12-23, two windows 640x360 + 640x480, Swap Screens on, Companion):** Auto put play select on
+the upper (first) window and kept the companion on the lower one through play select, the fly-in and the play; the
+controller picked the play; the STYLE tap stepped Classic → Scoreboard → Coach's Map → Broadcast → Game Flow with the log
+lines; Scoreboard showed the clip in its new place at play select; Coach's Map stood in as Scoreboard at play select and came
+back at the line, with the offense left of the blue line and the defense right of it, the three glyph tags on the three
+receivers in screen order (left button at the top), the open ring on the man farthest from a defender, and a tap on the
+left receiver's dot after the snap threw to him (`[receivers] the ball went to player 5`); a tap before the snap was refused.
+Broadcast and Game Flow drawn with the demo half.
+
+**Checked on the Mac (2026-12-24, the finalists, two windows 640x360 + 640x480, Companion, builds from branch duo-companions;
+screenshots in build/shots/fin):** a fresh game from the menus and named states (MARK save/load) at a play select, after a
+touchdown, after a safety and at the player 1 offense's line. Chains at play select, at the line, live (the bar from the snap
+to the ball, in pieces) and after the whistle, an extra point and both kinds of kickoff; All 14 at the line (glyph badges on
+player 1's receivers), live on defense, frozen after the whistle with paths, and on kickoffs (receivers going right, the
+tee line at their 40); The Booth at play select with the clip looping in its 2:3 window, dimmed and held from the snap, a
+result, a touchdown held through the try and kickoff, a safety, and a kickoff return touchdown's words. The STYLE cycle and
+`CONFIG general ds_companion_style 5|6|7`, the log lines, Game Flow and Broadcast after kickoffs (no turnovers, "Kickoff:
+returned to BAL 31"), and a pick-up (`[game] history starts at Q1 1:29 (0-2)`). The old five's buttons don't overlap their
+footer text; Coach's Map's FIRST DOWN label no longer runs off the right edge. Not seen on the Mac: All 14's receiver rows in
+a live pass by player 1 (every test snap at the 1 ended in a sack in the end zone), halftime, the opening kickoff's pregame
+moment, an interception or fumble, a punt.
+
+**Not checked on hardware** (the Duo, an RG DS, the Thor): Always Bottom with the play select on top and the controller
+picking; the STYLE tap and Select + D-pad Down on real buttons; the clip in its new places (and its 4:3 shape there); Coach's
+Map's dots moving on screen in a live play (only their logged positions were checked; the window paging after a long run
+or a return is unrun), the map's across direction with the offense going the other way (it follows the rule, not a
+look); Broadcast's result cards after real plays; Game Flow's line over a whole game; the panels' cost on Mali
+GPUs (the map redraws by id about 20 times a second). The finalists: all three on the Duo's 1280x960 bottom screen
+(their sizes are the mockups', at 4:3; the RG DS and the Thor are other shapes); the four bottom buttons by touch; Chains'
+32 bar pieces and All 14's 59 movers at 20 a second on a Mali GPU; The Booth's clip in its 2:3 box; the kicking side from the
+kick's hook in a long game (halftime's kickoff, an onside kick, a kickoff after a field goal); a pick-up's first play (it
+isn't in the history, so a safety then makes the next kickoff's kicker a guess until the kick); the scrimmage carrier on a
+pass, an interception and a punt (the owner record was right within about a yard on runs; on kickoffs it isn't, above).
+
+## The companion log (branch companion-log, 2026-12-24)
+
+The companion's play history is kept per game in `<app folder>/companion/<game id>.jsonl` and linked to save states, so
+Game Flow, play by play and the drive board come back after a save state load, a Save & Quit pick-up, Redo Play or a restart,
+cut back to the loaded point. The log also classifies each play (kickoffs and punts are never turnovers). Format, save state
+link, the detection table and the `[companion]` log lines: [COMPANION_LOG.md](COMPANION_LOG.md).
+
 ## What it does
 
 | Moment | Lower screen (first window) | Upper screen (second window) |

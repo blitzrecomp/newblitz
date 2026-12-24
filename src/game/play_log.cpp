@@ -14,6 +14,7 @@
 
 #include "recomp.h"
 #include "util/file.h"
+#include "drive_rules.h"
 
 namespace {
     constexpr uint32_t phase = 0x802EA420;     // 2 = playing
@@ -27,6 +28,7 @@ namespace {
     constexpr uint32_t down = 0x802EA498;
     constexpr uint32_t marker = 0x802EA49C;    // first-down marker (100 = goal to go)
     constexpr uint32_t play_kind = 0x802EA508; // 0 scrimmage, 1 kickoff, 4 extra point
+    constexpr uint32_t play_run = 0x802EA50C;  // the play just run, the same kinds (play_kind is already the next one's)
     constexpr uint32_t play_flags = 0x802EA510;// 0x40 = pass
     constexpr uint32_t end_reason = 0x802EA514;
 #if BLITZ_TEAMPLUS
@@ -59,9 +61,11 @@ namespace {
 }
 
 extern "C" void blitz_redo_play_ended(uint8_t* rdram);  // savestate.cpp
+extern "C" void blitz_companion_play_ended(uint8_t* rdram);  // companion_log.cpp: the play, into the companion log
 extern "C" void blitz_capture_event(const char* fields);  // capture.cpp: BLITZ_CAPTURE_EVENTS
-extern "C" void blitz_ds_play(const char* result, const char* situation, int offense_side, const char* team, int spot, int kind, int quarter, int clock_seconds, int turnover, int has_gain, int gain);  // ds_view.cpp
+extern "C" void blitz_ds_play(const char* result, const char* situation, int offense_side, const char* team, int spot, int kind, int quarter, int clock_seconds, int turnover, int has_gain, int gain, int played);  // ds_view.cpp
 extern "C" void blitz_ds_drive_end(const char* how);  // ds_view.cpp: how the drive ended, said just before blitz_ds_play
+extern "C" void blitz_ds_play_score(int points0, int points1, int next_down);  // ds_view.cpp: the score after it, just before blitz_ds_play
 
 // BLITZ DS, at play select: the score and the next snap, straight from the game. Laid out as ds_view.cpp's LiveState.
 namespace {
@@ -148,6 +152,7 @@ extern "C" void blitz_crash_details(int fd) {
 
 extern "C" void blitz_play_ended(uint8_t* rdram) {
     blitz_redo_play_ended(rdram);
+    blitz_companion_play_ended(rdram);  // before the drive board hears of it (blitz_ds_play below)
     if (rd(rdram, phase) != 2) return;  // the attract demo runs the same loop
     std::string team[2] = {text(rdram, abbr[0], 4), text(rdram, abbr[1], 4)};
     int q = rd(rdram, quarter), c = rd(rdram, game_clock);
@@ -177,7 +182,13 @@ extern "C" void blitz_play_ended(uint8_t* rdram) {
     std::string result;
     // The spot is measured from the offense's own goal line, so a gain only means something when the
     // same side still has the ball; otherwise the play was a turnover, punt or turnover on downs.
-    bool turnover = last_offense >= 0 && off != last_offense && kind == 0;
+    // Only a snap from scrimmage can change hands that way: a kickoff (or the free kick after a safety) always gives the
+    // ball away, and an extra point is followed by a kickoff. `kind` is the next snap's
+    // (the team's Duo, 2026-12-24: Game Flow said "KICKOFF: TURNOVER" after every kickoff).
+    // Since 2026-12-24 what was played is the game's own word (last_play_type), not the kind the play before promised: at a
+    // half's end that snap never comes, and the second half's kickoff read as a change of hands from scrimmage.
+    const int played = rd(rdram, play_run);
+    bool turnover = blitz::drive_rules::changed_hands(played, kind, last_offense, off);
     last_offense = off;
     switch (why) {
         case 0: case 6: {
@@ -239,6 +250,7 @@ extern "C" void blitz_play_ended(uint8_t* rdram) {
         last_down = d;
         last_quarter = q;
     }
-    // BLITZ DS's drive summary (ds_view.cpp).
-    blitz_ds_play(result.c_str(), situation.c_str(), off, team[off].c_str(), los, kind, q, ((c >> 16) & 0xFF) * 60 + ((c >> 8) & 0xFF), turnover ? 1 : 0, why == 0 || why == 6 ? 1 : 0, los - prev);
+    // BLITZ DS's drive summary (ds_view.cpp), and the game's for the companion styles.
+    blitz_ds_play_score(total(rdram, 0), total(rdram, 1), d);
+    blitz_ds_play(result.c_str(), situation.c_str(), off, team[off].c_str(), los, kind, q, ((c >> 16) & 0xFF) * 60 + ((c >> 8) & 0xFF), turnover ? 1 : 0, why == 0 || why == 6 ? 1 : 0, los - prev, played);
 }

@@ -31,6 +31,7 @@
 #define F3DEX_GBI_2
 #include "rt64_extended_gbi.h"
 
+extern "C" float blitz_on_air_raised(void);  // on_air.cpp: this sprite is that much higher than the game has it
 extern "C" int blitz_tall_2d(void);  // tall_view.cpp
 extern "C" int blitz_play_select_on_screen(void);  // below
 extern "C" int blitz_force_color_clear(void);  // widescreen.cpp: Screen Shape wider than 4:3 (Full Screen or 16:9)
@@ -195,7 +196,7 @@ namespace {
                 // mirrors the scoreboard by the left one, as it does on a 4:3 screen (team, 2026-11-26). The big messages
                 // (TOUCHDOWN, 1ST DOWN at y 247-271) and the sparks (283) stay in the middle, and so does play select's PAGE.
                 // Words inside a centred box of their own (FUMBLE) stay in the middle with it.
-                if (s.y >= 300.0f && !blitz_play_select_on_screen()) return in_call_box(s) ? G_EX_ORIGIN_NONE : G_EX_ORIGIN_RIGHT;
+                if (s.y - blitz_on_air_raised() >= 300.0f && !blitz_play_select_on_screen()) return in_call_box(s) ? G_EX_ORIGIN_NONE : G_EX_ORIGIN_RIGHT;
                 return G_EX_ORIGIN_NONE;
             case group_player_bars:
                 // Spread the bar row: each element keeps its distance from a point that sits at the
@@ -340,7 +341,10 @@ extern "C" void blitz_frame_build_stats(uint64_t* builds, double* max_gap_ms) {
     *max_gap_ms = frame_build_max_gap_us.exchange(0, std::memory_order_relaxed) / 1000.0;
 }
 
+extern "C" void blitz_on_air_frame(void);  // on_air.cpp
+
 extern "C" void blitz_gfx_frame_begin(void) {
+    blitz_on_air_frame();
     {
         const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const uint64_t last = frame_build_last_us.exchange(now, std::memory_order_relaxed);
@@ -375,9 +379,11 @@ namespace {
     void sprite_before_texrect(uint8_t* rdram, int32_t gp);
 }
 
+extern "C" int blitz_on_air_hides(uint8_t* rdram, int32_t node);  // on_air.cpp: its bug has this one's place
+
 extern "C" void blitz_sprite_node(uint8_t* rdram, int32_t node) {
     cur_node = node;
-    hide_sprite = false;
+    hide_sprite = blitz_on_air_hides(rdram, node) != 0;
     if (node != 0 && blitz::autopilot_engaged()) {
         int32_t img = MEM_W(obj_image, MEM_W(node_obj, node));
         for (const char* n : join_bars) hide_sprite = hide_sprite || (img != 0 && image_is(rdram, img, n));
@@ -568,13 +574,15 @@ extern "C" int64_t blitz_landmark_age_ms(int which) {
 // sprite_draw, after sprite_texrect returns (0x80013DB0): the end of a noted sprite's commands.
 extern "C" void blitz_sprite_after_texrect(uint8_t* rdram) {
     if (msg_gp != 0) {
-        uncut_message_rows(rdram, msg_from, MEM_W(0, msg_gp));
+        // Not one that's to be hidden: its extended rows aren't the G_TEXRECTs looked for below, and a big call flashed up as
+        // it zoomed past the 4:3 edge.
+        if (!hide_sprite) uncut_message_rows(rdram, msg_from, MEM_W(0, msg_gp));
         msg_gp = 0;
     }
     if (hide_sprite) {
         hide_sprite = false;
         int32_t end = hide_gp != 0 ? MEM_W(0, hide_gp) : 0;
-        for (int32_t a = hide_from; hide_from != 0 && a + 24 <= end && end - hide_from < 0x1000; a += 8) {
+        for (int32_t a = hide_from; hide_from != 0 && a + 24 <= end && end - hide_from < 0x4000; a += 8) {
             if (((uint32_t)MEM_W(0, a) >> 24) == 0xE4 && ((uint32_t)MEM_W(0, a + 8) >> 24) == 0xE1 &&
                 ((uint32_t)MEM_W(0, a + 16) >> 24) == 0xF1) {
                 for (int32_t k = a; k < a + 24; k += 4) MEM_W(0, k) = 0;  // G_NOOP, three times

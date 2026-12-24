@@ -13,6 +13,7 @@
 #include <atomic>
 #include <mutex>
 extern "C" int blitz_ds_active(void);  // ds_view.cpp
+extern "C" volatile int blitz_ds_screen_mode;  // tall_view.cpp: 1 is Companion
 extern "C" const char* blitz_hotkey_name(void);  // controllers.cpp: "Select", "R3" or "L3"
 #include "game_moment.h"
 #include "../game/season_pak.h"
@@ -114,6 +115,9 @@ namespace {
              "{A} switches to the player nearest the ball. {B} tackles, or dives with turbo. Hold {Z} for turbo.", 10},
             {"redo", Moment::PlaySelect, Corner::TopRight, "Do-overs",
              "Hold {HOTKEY}: + {R1} saves the game right here, + {L1} loads it back, + {DUP} replays the last play, + {DDOWN} changes the screen's shape (4:3, 16:9, Full Screen), + {SHOT} takes a screenshot. Settings, Hotkey changes the button.", 14, 3},
+            // Two screens in Companion (hints_update): the hint is on the board it's about (ds_view.cpp hint_card).
+            {"companion_styles", Moment::PlaySelect, Corner::TopRight, "Five companion screens",
+             "Press {R2} at play select, or tap STYLE, to change this screen. SCREENS (or the hotkey + {R2}) switches Both Screens, Companion and Stylus.", 14, 2},
             {"settings_tour", Moment::Settings, Corner::BottomRight, "Finding your way",
              "{TABL} {TABR} change tabs. Rules turns on the Blitz codes. Players shows who's who and lets phones join.", 12},
             // Creator Mode (recorder.cpp; public as a beta in 1.0.8), once a few plays in. Not where it isn't offered
@@ -153,6 +157,7 @@ namespace {
         if (id == "defense") return "SWITCH switches to the player nearest the ball. TACKLE tackles, or dives with turbo. Hold TURBO to run faster.";
         if (id == "redo")
             return "At the top right: S saves the game right here, L loads it back, + picks the next slot. REDO replays the last play.";
+        if (id == "companion_styles") return "Tap STYLE to change this screen. SCREENS switches Both Screens, Companion and Stylus.";
         if (id == "settings_tour") return "Tap a tab along the top to change tabs. Rules turns on the Blitz codes. Players shows who's who and lets phones join.";
         if (id == "creator")
             return "Hold the menu button at the top left for 3 s to open Creator Mode and record a clip of your game. Your clips "
@@ -290,6 +295,7 @@ namespace {
         if (token == "SHOT") return {kb ? Piece{"F12", false} : pad(SDL_CONTROLLER_BUTTON_A)};
         if (token == "L1") return {kb ? key(SDL_SCANCODE_F7) : pad(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)};  // loads
         if (token == "R1") return {kb ? key(SDL_SCANCODE_F5) : pad(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)};  // saves
+        if (token == "R2") return {glyph(recompinput::InputField::controller_analog(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, true))};  // styles, screens
         if (token == "DUP") return {kb ? key(SDL_SCANCODE_F8) : pad(SDL_CONTROLLER_BUTTON_DPAD_UP)};
         if (token == "DDOWN") return {kb ? key(SDL_SCANCODE_F10) : Piece{"L2", false}};  // Screen Shape
         if (token == "MOVE") return {Piece{kb ? "W A S D" : "the stick", false}};
@@ -669,6 +675,7 @@ namespace blitz {
             if ((h.moment != m && h.also != m) || done.count(h.id)) continue;
             if (occurrences[(int)m] < h.nth) continue;
             if (std::string(h.id) == "creator" && !blitz::recorder::available()) continue;
+            if (std::string(h.id) == "companion_styles" && !(blitz_ds_active() && blitz_ds_screen_mode == 1)) continue;
             if (std::string(h.id) == "playoffs" && now_ms() - blitz::playoff_team_select_ms.load() > 400) continue;
             if (std::string(h.id) == "playoffs_menu" && !blitz::playoff_menu_entry_up()) continue;
             show(h);

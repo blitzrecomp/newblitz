@@ -69,6 +69,8 @@ void blitz_player_tags_end(uint8_t* rdram);
 
 // Settings → Rules (src/game/house_rules.cpp).
 void blitz_house_rules(uint8_t* rdram);
+void blitz_vs_card(uint8_t* rdram);
+void blitz_vs_card_end(uint8_t* rdram);
 int32_t blitz_play_clock_seconds(uint8_t* rdram, int32_t game_seconds);  // Settings → Rules → Play Clock
 void blitz_rules_play_ended(uint8_t* rdram);                // Rules → Realism: the play-outcome join
 int blitz_pat_missed(uint8_t* rdram);                       // Rules → Realism: Extra Points Can Miss

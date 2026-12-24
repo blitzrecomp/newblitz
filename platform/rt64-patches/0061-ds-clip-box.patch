@@ -1,0 +1,26 @@
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -47,6 +47,9 @@
+     volatile int blitz_ds_clip_hold = 0;         // don't record now
+     volatile int blitz_ds_clip_show = 0;         // show it now, on the left of the second screen
+     volatile int blitz_ds_clip_frames = 0;       // how many frames it has
++    // The companion styles (2026-12-23, ds_view.cpp): where on the board's window the clip goes, as shares of its width and
++    // height (left, top, width, height). A width of 0: the corner or the left third, as blitz_ds_clip_right says.
++    volatile float blitz_ds_clip_box[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+     volatile int blitz_ds_clip_first = 0;        // 1.0.9: the drive board is on the first window (Companion's play select on a
+                                                  // device whose first window is the upper screen): the clip goes there
+     volatile int blitz_ds_second_dirty = 1;      // the panel changed (recompui::ds_panel_set)
+@@ -1026,7 +1029,12 @@
+         p.part = false;
+         p.stored = true;
+         const int32_t height = int32_t(chain->getHeight()), width = int32_t(chain->getWidth());
+-        if (blitz_ds_clip_right != 0) {
++        if (blitz_ds_clip_box[2] > 0.0f) {
++            // A companion style's own place for it (ds_view.cpp), in shares of this window.
++            const float l = blitz_ds_clip_box[0], t = blitz_ds_clip_box[1], w = blitz_ds_clip_box[2], h = blitz_ds_clip_box[3];
++            p.storedRect = RenderRect(int32_t(l * width), int32_t(t * height), int32_t((l + w) * width), int32_t((t + h) * height));
++        }
++        else if (blitz_ds_clip_right != 0) {
+             // Game + Companion, Stylus: a 4:3 clip in the top right corner, down to the board's field strip (436 of 1080).
+             const int32_t clipH = (height * 436) / 1080, clipW = (clipH * 4) / 3;
+             p.storedRect = RenderRect(width - clipW, 0, width, clipH);

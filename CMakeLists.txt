@@ -182,6 +182,8 @@ endif()
 # in its POST_BUILD step and adds its own extras (icons, runtime libraries, signing).
 set(BLITZ_STAGE_RESOURCES
     # The UI's assets (without the SCSS sources) and the controller database
+    # (the score bugs' folder is cleared first: which files a style has decides where it goes, and a copy keeps old ones)
+    COMMAND ${CMAKE_COMMAND} -E remove_directory ${BLITZ_RESOURCE_DIR}/assets/on_air
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${BLITZ_RESOURCE_DIR}/assets
     COMMAND ${CMAKE_COMMAND} -E remove_directory ${BLITZ_RESOURCE_DIR}/assets/scss
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/recompcontrollerdb.txt ${BLITZ_RESOURCE_DIR}/
@@ -429,6 +431,7 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/game/known_roms.cpp
     ${CMAKE_SOURCE_DIR}/src/game/uniform_picker.cpp
     ${CMAKE_SOURCE_DIR}/src/game/receiver_targets.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/on_air.cpp
     ${CMAKE_SOURCE_DIR}/src/game/onside_assist.cpp
     ${CMAKE_SOURCE_DIR}/src/game/play_art.cpp
     ${CMAKE_SOURCE_DIR}/src/game/portraits.cpp
@@ -463,6 +466,7 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/game/button_glyphs.cpp
     ${CMAKE_SOURCE_DIR}/src/game/team_select.cpp
     ${CMAKE_SOURCE_DIR}/src/game/play_log.cpp
+    ${CMAKE_SOURCE_DIR}/src/game/companion_log.cpp  # the companion's play history per game, linked to save states (docs/COMPANION_LOG.md)
     ${CMAKE_SOURCE_DIR}/src/game/board_digits.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ds_stylus.cpp
     ${CMAKE_SOURCE_DIR}/src/game/ds_touch.cpp

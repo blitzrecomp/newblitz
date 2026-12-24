@@ -79,6 +79,7 @@ extern "C" float blitz_ds_width_share(int first_window);  // ds_view.cpp
 extern "C" volatile int blitz_ds_mode;  // rt64_present_queue.cpp
 extern "C" volatile int blitz_ds_clip_first;  // rt64_present_queue.cpp: the board, and so the clip, on the first window
 extern "C" { volatile int blitz_ds_game_bottom = 0; }    // Settings → DS → Game Screen: 1 Bottom (config.cpp)
+extern "C" { volatile int blitz_ds_companion_screen = 0; }  // Settings → DS → Companion Screen: ds_layout.h CompanionScreen (config.cpp)
 extern "C" { volatile int blitz_ds_stylus_second = 0; }  // Stylus's wheel on the second window (ds_layout.h): ds_stylus.cpp
 namespace blitz { void ds_log_layout(const char* mode, const char* moment, const ds_layout::Out& out); }  // ds_view.cpp
 
@@ -321,6 +322,7 @@ extern "C" void blitz_tall_frame_begin(uint8_t* rdram) {
         in.game_bottom = blitz_ds_game_bottom != 0;
         in.play_select = blitz_play_select_on_screen() != 0;
         in.tall = blitz_tall_aspect_on != 0.0f;
+        in.companion_screen = blitz_ds_companion_screen;
         const blitz::ds_layout::Out out = blitz::ds_layout::decide(in);
         blitz_ds_mode = out.rt64;
         blitz_ds_panel_first = out.panel_first ? 1 : 0;
@@ -531,7 +533,9 @@ extern "C" void blitz_tall_sprite_begin(uint8_t* rdram, int32_t node) {
 }
 
 // sprite_draw 0x80013DB8, its only way out.
+extern "C" void blitz_on_air_sprite_end(uint8_t* rdram);  // on_air.cpp
 extern "C" void blitz_tall_sprite_end(uint8_t* rdram) {
+    blitz_on_air_sprite_end(rdram);
     if (saved_obj == 0) return;
     put_float(rdram, saved_obj + obj_x, saved[0]);
     put_float(rdram, saved_obj + obj_y, saved[1]);
@@ -719,8 +723,13 @@ namespace {
 }
 
 // gfx_load_camera 0x8000F9E0: the camera callback has filled cam = {eye[3], at[3], up[3]} on the stack.
+extern "C" void blitz_on_air_camera(uint8_t* rdram, int32_t cam);  // on_air.cpp: one screen, a score bug at the bottom
+extern "C" void blitz_on_air_fov(uint32_t fov_bits);
 extern "C" void blitz_tall_camera(uint8_t* rdram, int32_t cam) {
-    if (!tall_on()) return;
+    if (!tall_on()) {
+        blitz_on_air_camera(rdram, cam);
+        return;
+    }
     if (calls++ % 30 == 0) reload();
     active = blitz_tall_2d() != 0;
     if (!active) return;
@@ -778,6 +787,7 @@ extern "C" void blitz_tall_camera(uint8_t* rdram, int32_t cam) {
 
 // gfx_load_camera 0x8000FA10: a2 = guPerspective's field of view (degrees, float bits).
 extern "C" uint32_t blitz_tall_fov(uint32_t fov_bits) {
+    if (!tall_on()) blitz_on_air_fov(fov_bits);
     if (!tall_on() || !active) return fov_bits;
     float fov;
     memcpy(&fov, &fov_bits, 4);
