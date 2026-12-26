@@ -1,0 +1,1581 @@
+diff --git a/src/common/rt64_blitz_watch.h b/src/common/rt64_blitz_watch.h
+index 490c205..7b345d7 100644
+--- a/src/common/rt64_blitz_watch.h
++++ b/src/common/rt64_blitz_watch.h
+@@ -9,7 +9,9 @@
+ #pragma once
+ 
+ #include <atomic>
++#include <chrono>
+ #include <cstdint>
++#include <thread>
+ 
+ #if defined(__ANDROID__)
+ #   include <unistd.h>
+@@ -39,15 +41,32 @@ namespace RT64 {
+     extern std::atomic<uint64_t> statWaitPresentUs, statWorkloadFullUs, statPresentRule, statPictureFirst, statUiSkips;
+     extern std::atomic<uint32_t> statTargetWidth, statTargetHeight, statScaleHundredths, statChainWidth, statChainHeight, statChainImages, statSecondWidth, statSecondHeight, statSecondImages;
+ 
++    // The hitch log's timeline (live "HITCH 1"): every phase with its time, so a long frame can say where it went.
++    extern std::atomic<bool> blitzPhaseTrace;
++    void blitzPhaseNote(BlitzWatchThread thread, const char *phase);
++
+     // A short name that lives forever: a string literal.
+     inline void blitzPhase(BlitzWatchThread thread, const char *phase) {
+         blitzWatchPhase[thread].store(phase, std::memory_order_relaxed);
++        if (blitzPhaseTrace.load(std::memory_order_relaxed)) {
++            blitzPhaseNote(thread, phase);
++        }
+     }
+ 
+     inline const char *blitzPhaseNow(BlitzWatchThread thread) {
+         return blitzWatchPhase[thread].load(std::memory_order_relaxed);
+     }
+ 
++    // A picture handed to the first screen: how long since the last one, in 60ths of a second (the hitch log's [shown] line).
++    void blitzNoteShown();
++
++    // Between two looks at a full queue. They came back to back, which kept a whole core busy, and the queue's lock with it, while the
++    // threads that would empty it wanted both.
++    inline bool blitzQueueFullPause() {
++        std::this_thread::sleep_for(std::chrono::microseconds(200));
++        return true;
++    }
++
+     // On the thread itself, so the watchdog can read its faults and state from /proc.
+     inline void blitzWatchRegister(BlitzWatchThread thread) {
+ #   if defined(__ANDROID__)
+diff --git a/src/common/rt64_thread.cpp b/src/common/rt64_thread.cpp
+index a9af68a..9caaf9c 100644
+--- a/src/common/rt64_thread.cpp
++++ b/src/common/rt64_thread.cpp
+@@ -13,6 +13,9 @@
+ #elif defined(__linux__)
+ #   include <pthread.h>
+ #endif
++#if defined(__ANDROID__)
++extern "C" void blitz_thread_named(const char* name);  // BlitzRecomp thread_care.cpp
++#endif
+ 
+ namespace RT64 {
+ #   if defined(_WIN32)
+@@ -45,6 +48,9 @@ namespace RT64 {
+         SetThreadDescription(GetCurrentThread(), nameWide.c_str());
+ #   elif defined(__linux__)
+         pthread_setname_np(pthread_self(), str.c_str());
++#       if defined(__ANDROID__)
++        blitz_thread_named(str.c_str());
++#       endif
+ #   elif defined(__APPLE__)
+         pthread_setname_np(str.c_str());
+ #   elif defined(__PROSPERO__)
+diff --git a/src/hle/rt64_application.cpp b/src/hle/rt64_application.cpp
+index 8232153..993346e 100644
+--- a/src/hle/rt64_application.cpp
++++ b/src/hle/rt64_application.cpp
+@@ -135,6 +135,14 @@ namespace RT64 {
+         // Resolve the graphics API option in case it's automatic.
+         chosenGraphicsAPI = UserConfiguration::resolveGraphicsAPI(userConfig.graphicsAPI);
+ 
++#   if defined(__APPLE__)
++        // Blitz: BLITZ_GRAPHICS_API=Vulkan runs the handhelds' and PCs' renderer on a Mac, for tests (docs/PERFORMANCE.md).
++        const char *testAPI = getenv("BLITZ_GRAPHICS_API");
++        if ((testAPI != nullptr) && (strcmp(testAPI, "Vulkan") == 0)) {
++            chosenGraphicsAPI = UserConfiguration::GraphicsAPI::Vulkan;
++        }
++#   endif
++
+ #   ifdef _WIN64
+         // Windows can try falling back to the other API option in case of failure.
+         const uint32_t CreationAttempts = (userConfig.graphicsAPI == UserConfiguration::GraphicsAPI::Automatic) ? 2 : 1;
+diff --git a/src/hle/rt64_blitz_record.cpp b/src/hle/rt64_blitz_record.cpp
+index 66572f1..9c35d17 100644
+--- a/src/hle/rt64_blitz_record.cpp
++++ b/src/hle/rt64_blitz_record.cpp
+@@ -328,7 +328,7 @@ namespace RT64 {
+             else {
+                 RenderViewport viewport;
+                 RenderRect scissor;
+-                VIRenderer::getViewportAndScissor(p.swapChain, *p.vi, p.resolutionScale, p.downsamplingScale, p.removeBlackBorders, viewport, scissor);
++                VIRenderer::getViewportAndScissor(p.swapChain, *p.vi, p.resolutionScale, p.pixelScaleX, p.downsamplingScale, p.removeBlackBorders, viewport, scissor);
+                 width = uint32_t(std::max<int32_t>(scissor.right - scissor.left, 0));
+                 height = uint32_t(std::max<int32_t>(scissor.bottom - scissor.top, 0));
+                 // Not smaller than the game draws it (a window smaller than the picture it's given, a Mac window in points
+@@ -909,6 +909,7 @@ namespace RT64 {
+         c.swapChain = swapChain;
+         c.shaderLibrary = shaderLibrary;
+         c.resolutionScale = { 1.0f, 1.0f };
++        c.pixelScaleX = 1.0f;
+         c.downsamplingScale = 1;
+         c.textureWidth = windowWidth;
+         c.textureHeight = windowHeight;
+diff --git a/src/hle/rt64_blitz_replay.cpp b/src/hle/rt64_blitz_replay.cpp
+index e2b96b3..c44f27c 100644
+--- a/src/hle/rt64_blitz_replay.cpp
++++ b/src/hle/rt64_blitz_replay.cpp
+@@ -40,6 +40,8 @@ extern "C" {
+     int blitz_replay_read_done(void);
+ }
+ 
++extern "C" int plume_lean_passes_on(); // Blitz: lighter render passes (plume_metal.cpp, plume_vulkan.cpp, docs/PERFORMANCE.md).
++
+ namespace RT64 {
+     namespace {
+ #   if defined(__ANDROID__)
+@@ -159,11 +161,14 @@ namespace RT64 {
+             Frame &frame = r.frames[r.head];
+             commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(frame.texture.get(), RenderTextureLayout::COLOR_WRITE));
+             commandList->setFramebuffer(frame.framebuffer.get());
++            if (plume_lean_passes_on() != 0) {
++                commandList->clearColor(); // It's all drawn over: nothing of the last picture here has to be read back in.
++            }
+ 
+             // The shape of what the window shows of this picture: it's stretched into the frame, and back when shown.
+             RenderViewport viewport;
+             RenderRect scissor;
+-            VIRenderer::getViewportAndScissor(p.swapChain, *p.vi, p.resolutionScale, p.downsamplingScale, p.removeBlackBorders, viewport, scissor);
++            VIRenderer::getViewportAndScissor(p.swapChain, *p.vi, p.resolutionScale, p.pixelScaleX, p.downsamplingScale, p.removeBlackBorders, viewport, scissor);
+ 
+             VIRenderer::RenderParams c = p;
+             c.part = true;
+@@ -199,6 +204,7 @@ namespace RT64 {
+             p.shaderLibrary = shaderLibrary;
+             p.textureFormat = ringFormat;
+             p.resolutionScale = { 1.0f, 1.0f };
++            p.pixelScaleX = 1.0f;
+             p.downsamplingScale = 1;
+             p.filtering = (filtering == UserConfiguration::Filtering::Nearest) ? UserConfiguration::Filtering::Linear : filtering;
+             p.vi = &vi;
+diff --git a/src/hle/rt64_framebuffer_manager.cpp b/src/hle/rt64_framebuffer_manager.cpp
+index d7caa12..f097fc5 100644
+--- a/src/hle/rt64_framebuffer_manager.cpp
++++ b/src/hle/rt64_framebuffer_manager.cpp
+@@ -156,10 +156,12 @@ namespace RT64 {
+         RenderTargetKey colorTargetKey(fbIt->second.addressStart, fbIt->second.width, fbIt->second.siz, Framebuffer::Type::Color);
+         RenderTarget &colorTarget = targetManager.get(colorTargetKey);
+         uint32_t rtWidth, rtHeight, rtMisalignX;
+-        RenderTarget::computeScaledSize(fbIt->second.width, fbIt->second.height, resolutionScale, rtWidth, rtHeight, rtMisalignX);
++        const float pixelScaleX = std::max(std::round(float(resolutionScale.y) * targetManager.pixelScaleRatio * 2.0f) * 0.5f, 1.0f);  // whole or half, as the workload queue makes it
++        RenderTarget::computeScaledSize(fbIt->second.width, fbIt->second.height, resolutionScale, pixelScaleX, rtWidth, rtHeight, rtMisalignX);
+         if (colorTarget.resize(renderWorker, rtWidth, rtHeight)) {
+             assert(resizedTargets != nullptr);
+             colorTarget.resolutionScale = resolutionScale;
++            colorTarget.pixelScaleX = pixelScaleX;
+             resizedTargets->emplace(&colorTarget);
+             tileCopy.readColorFromStorage = true;
+         }
+@@ -171,6 +173,7 @@ namespace RT64 {
+                 assert(resizedTargets != nullptr);
+                 resizedTargets->emplace(&depthTarget);
+                 depthTarget.resolutionScale = resolutionScale;
++                depthTarget.pixelScaleX = pixelScaleX;
+                 tileCopy.readDepthFromStorage = true;
+             }
+         }
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index fefaebd..cea4544 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -140,6 +140,8 @@ extern "C" {
+     }
+ }
+ 
++extern "C" int plume_lean_passes_on(); // Blitz: lighter render passes (plume_metal.cpp, plume_vulkan.cpp, docs/PERFORMANCE.md).
++
+ namespace RT64 {
+     void blitzGpuAwayPark(int thread, bool (*running)(const void *), const void *context) {
+         if ((blitz_gpu_away == 0) || (std::this_thread::get_id() == blitzGpuAwaySetter.load())) {
+@@ -199,7 +201,7 @@ namespace RT64 {
+         do {
+             const std::scoped_lock lock(cursorMutex);
+             waitForBarrier = (nextWriteCursor == barrierCursor);
+-        } while (waitForBarrier);
++        } while (waitForBarrier && blitzQueueFullPause());
+         blitzPhase(BlitzWatchGfx, phaseBefore);
+ 
+         // Modify the cursor and notify anything waiting on the queue.
+@@ -394,6 +396,7 @@ namespace RT64 {
+                 colorTarget = &targetManager.get(colorTargetKey, true);
+                 colorTarget->resize(ext.presentGraphicsWorker, scratchFb.width, scratchFb.height);
+                 colorTarget->resolutionScale = { 1.0f, 1.0f };
++                colorTarget->pixelScaleX = 1.0f;
+                 colorTarget->downsampleMultiplier = 1;
+ 
+                 scratchFb.nativeTarget.resetBufferHistory();
+@@ -451,6 +454,7 @@ namespace RT64 {
+                 renderParams.shaderLibrary = ext.shaderLibrary;
+                 renderParams.textureFormat = colorTarget->format;
+                 renderParams.resolutionScale = colorTarget->resolutionScale;
++                renderParams.pixelScaleX = colorTarget->pixelScaleX;
+                 renderParams.downsamplingScale = 1;
+                 renderParams.filtering = filtering;
+                 renderParams.vi = &present.screenVI;
+@@ -708,6 +712,7 @@ namespace RT64 {
+                 swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
+                 if (swapChainValid) {
+                     statFirstPresents.fetch_add(1, std::memory_order_relaxed);
++                    blitzNoteShown();
+                 }
+ 
+                 if (secondPresent) {
+@@ -992,6 +997,10 @@ namespace RT64 {
+         RenderTexture *clipTexture = clipTextures[clipHead].get();
+         commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(clipTexture, RenderTextureLayout::COLOR_WRITE));
+         commandList->setFramebuffer(clipFramebuffers[clipHead].get());
++        if (plume_lean_passes_on() != 0) {
++            commandList->clearColor(); // It's all drawn over: nothing of the last picture here has to be read back in.
++        }
++
+         VIRenderer::RenderParams p = picture;
+         p.commandList = commandList;
+         p.swapChain = chain;
+diff --git a/src/hle/rt64_rsp.cpp b/src/hle/rt64_rsp.cpp
+index ee2030b..9975c80 100644
+--- a/src/hle/rt64_rsp.cpp
++++ b/src/hle/rt64_rsp.cpp
+@@ -676,31 +676,40 @@ namespace RT64 {
+         auto &posScreen = workload.drawData.posScreen;
+         const auto &mvp = modelViewProjMatrix;
+         const uint32_t globalIndex = workload.drawData.vertexCount();
+-        for (uint32_t i = dstIndex; i < dstMax; i++) {
+-            auto &v = vertices[i];
+-            posFloats.emplace_back(v.x);
+-            posFloats.emplace_back(v.y);
+-            posFloats.emplace_back(v.z);
+-            normColBytes.emplace_back(v.color.r);
+-            normColBytes.emplace_back(v.color.g);
+-            normColBytes.emplace_back(v.color.b);
+-            normColBytes.emplace_back(v.color.a);
+-            viewProjIndices.emplace_back(curViewProjIndex);
+-            worldIndices.emplace_back(curTransformIndex);
+-            fogIndices.emplace_back(curFogIndex);
+-            lightIndices.emplace_back(curLightIndex);
+-            lightCounts.emplace_back(curLightCount);
+-            lookAtIndices.emplace_back(curLookAtIndex);
+-            indices[i] = uint32_t(globalIndex) + (i - dstIndex);
+-            used[i] = false;
+-
+-            if constexpr (addEmptyVelocity) {
+-                velFloats.emplace_back(0.0f);
+-                velFloats.emplace_back(0.0f);
+-                velFloats.emplace_back(0.0f);
+-                tcVelFloats.emplace_back(0.0f);
+-                tcVelFloats.emplace_back(0.0f);
+-            }
++        // Each array grows once for the whole load and is written in place: a push at a time, with its room checked for every value,
++        // was a sixth of this thread's work in a play (docs/PERFORMANCE.md).
++        const uint32_t loadCount = (dstMax > dstIndex) ? (dstMax - dstIndex) : 0;
++        auto grow = [](auto &values, size_t count) {
++            const size_t start = values.size();
++            values.resize(start + count);
++            return values.data() + start;
++        };
++
++        float *newPos = grow(posFloats, size_t(loadCount) * 3);
++        uint8_t *newNormCol = grow(normColBytes, size_t(loadCount) * 4);
++        for (uint32_t n = 0; n < loadCount; n++) {
++            const auto &v = vertices[dstIndex + n];
++            newPos[n * 3 + 0] = v.x;
++            newPos[n * 3 + 1] = v.y;
++            newPos[n * 3 + 2] = v.z;
++            newNormCol[n * 4 + 0] = v.color.r;
++            newNormCol[n * 4 + 1] = v.color.g;
++            newNormCol[n * 4 + 2] = v.color.b;
++            newNormCol[n * 4 + 3] = v.color.a;
++            indices[dstIndex + n] = globalIndex + n;
++            used[dstIndex + n] = false;
++        }
++
++        viewProjIndices.resize(viewProjIndices.size() + loadCount, curViewProjIndex);
++        worldIndices.resize(worldIndices.size() + loadCount, curTransformIndex);
++        fogIndices.resize(fogIndices.size() + loadCount, curFogIndex);
++        lightIndices.resize(lightIndices.size() + loadCount, curLightIndex);
++        lightCounts.resize(lightCounts.size() + loadCount, curLightCount);
++        lookAtIndices.resize(lookAtIndices.size() + loadCount, curLookAtIndex);
++
++        if constexpr (addEmptyVelocity) {
++            velFloats.resize(velFloats.size() + size_t(loadCount) * 3, 0.0f);
++            tcVelFloats.resize(tcVelFloats.size() + size_t(loadCount) * 2, 0.0f);
+         }
+ 
+         readExtendedVertexSegment<3, vertexSize>(rdramAddress, dstIndex, dstMax, globalIndex, G_EX_VERTEX_POSITION, posFloats);
+@@ -727,9 +736,10 @@ namespace RT64 {
+             const int32_t TextureSc = (int32_t)(textureState.sc);
+             const int32_t TextureTc = (int32_t)(textureState.tc);
+             const double Divisor = 65536.0f * 32.0f;
+-            for (uint32_t i = dstIndex; i < dstMax; i++) {
+-                tcFloats.emplace_back((float)((double)((vertices[i].s) * TextureSc) / Divisor));
+-                tcFloats.emplace_back((float)((double)((vertices[i].t) * TextureTc) / Divisor));
++            float *newTc = grow(tcFloats, size_t(loadCount) * 2);
++            for (uint32_t n = 0; n < loadCount; n++) {
++                newTc[n * 2 + 0] = (float)((double)((vertices[dstIndex + n].s) * TextureSc) / Divisor);
++                newTc[n * 2 + 1] = (float)((double)((vertices[dstIndex + n].t) * TextureTc) / Divisor);
+             }
+         }
+     }
+diff --git a/src/hle/rt64_shared_queue_resources.h b/src/hle/rt64_shared_queue_resources.h
+index 8858dac..edd7e52 100644
+--- a/src/hle/rt64_shared_queue_resources.h
++++ b/src/hle/rt64_shared_queue_resources.h
+@@ -31,6 +31,7 @@ namespace RT64 {
+         uint32_t swapChainHeight = 0;
+         uint32_t swapChainRate = 0;
+         hlslpp::float2 resolutionScale = 1.0f;
++        float pixelScaleX = 1.0f;
+         uint32_t targetRate = 0;
+         UserConfiguration userConfig;
+         EnhancementConfiguration enhancementConfig;
+diff --git a/src/hle/rt64_state.cpp b/src/hle/rt64_state.cpp
+index d27c35b..ef8ea10 100644
+--- a/src/hle/rt64_state.cpp
++++ b/src/hle/rt64_state.cpp
+@@ -1361,6 +1361,7 @@ namespace RT64 {
+                         drawParams.targetHeight = colorHeight;
+                         drawParams.rasterShaderCache = ext.rasterShaderCache;
+                         drawParams.resolutionScale = resolutionScale;
++                        drawParams.pixelScaleX = 1.0f;
+                         drawParams.aspectRatioSource = 1.0f;
+                         drawParams.aspectRatioTarget = 1.0f;
+                         drawParams.extAspectPercentage = 0.0f;
+@@ -1662,7 +1663,7 @@ namespace RT64 {
+             ext.framebufferGraphicsWorker->wait();
+             blitzPhase(BlitzWatchGfx, "sync");
+             statGpuWaitMs += std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - gpuWaitStart).count();
+-            ext.textureCache->waitForGPUUploads();
++            ext.textureCache->waitForUploadsPublished();
+ 
+             // A driver with few texture slots: this workload's textures count as used now, not when its thread reaches them.
+             // Recipe evictfix=0 leaves it off, to compare with the eviction of earlier builds.
+@@ -2182,13 +2183,13 @@ namespace RT64 {
+             ext.sharedQueueResources->configurationMutex.unlock();
+             RenderViewport viewport;
+             RenderRect scissor;
+-            VIRenderer::getViewportAndScissor(ext.swapChain, lastScreenVI, resolutionScale, downsampleMultiplier, removeBlackBorders, viewport, scissor);
++            VIRenderer::getViewportAndScissor(ext.swapChain, lastScreenVI, resolutionScale, ext.sharedQueueResources->pixelScaleX, downsampleMultiplier, removeBlackBorders, viewport, scissor);
+ 
+             // Convert the mouse coordinates to native coordinates.
+             hlslpp::float2 screenCursorPos;
+             hlslpp::float2 halfFbSize = hlslpp::float2(lastScreenVI.fbSize()) / 2.0f;
+             ImVec2 nativeMousePos = ImGui::GetMousePos();
+-            const float aspectRatio = resolutionScale.x / resolutionScale.y;
++            const float aspectRatio = resolutionScale.x / ext.sharedQueueResources->pixelScaleX;
+             screenCursorPos.x = ((nativeMousePos.x - (viewport.x + viewport.width / 2)) / (viewport.width / 2)) * aspectRatio;
+             screenCursorPos.y = (nativeMousePos.y - (viewport.y + viewport.height / 2)) / (viewport.height / 2);
+             screenCursorPos = halfFbSize + screenCursorPos * halfFbSize;
+diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
+index 07e6b81..b66d5d9 100644
+--- a/src/hle/rt64_workload_queue.cpp
++++ b/src/hle/rt64_workload_queue.cpp
+@@ -18,12 +18,29 @@ extern "C" { volatile float blitz_ds_second_ratio = 0.0f; volatile float blitz_t
+ // Blitz: the most Auto may scale the tall picture over two screens (0: no limit). Auto takes both panels' lines, 12x on a Surface
+ // Duo (2700 lines), too much to hold its frame rate; ds_view.cpp sets it from the device's limits, GFX dsmax=N live.
+ extern "C" { volatile int blitz_ds_res_max = 0; }
++// Auto's most on one screen (720 lines is 3), a step between 2x and a tablet's own; 0: no limit (ds_view.cpp, GFX onemax).
++extern "C" { volatile int blitz_one_res_max = 0; }
+ 
+ #include <atomic>
+ #include <chrono>
+ 
+ namespace RT64 { extern std::atomic<uint64_t> statFrameGpuMs, statFrameWaitMs; }
+ 
++// Performance dials (docs/PERFORMANCE.md), read at launch and live from the input file ("RT64 fit 0", "RT64 idle 1").
++// BLITZ_FIT_WIDTH=0: the width at the height's scale, as RT64 does it. BLITZ_IDLE_WORK=1/0: work sent only to keep the GPU's
++// clock up, up to a thousand times a second (idleThreadLoop). It's for desktop drivers; phones and Macs go without it.
++static int blitzDial(const char *name, int otherwise) { const char *v = getenv(name); return ((v != nullptr) && (v[0] != 0)) ? atoi(v) : otherwise; }
++#if defined(__APPLE__) || defined(__ANDROID__) || defined(__PROSPERO__)
++static std::atomic<int> blitzIdleWork{blitzDial("BLITZ_IDLE_WORK", 0)};
++#else
++static std::atomic<int> blitzIdleWork{blitzDial("BLITZ_IDLE_WORK", 1)};
++#endif
++static std::atomic<int> blitzFitWidth{blitzDial("BLITZ_FIT_WIDTH", 1)};
++extern "C" void blitz_rt64_idle_work(int on) { blitzIdleWork = on; }
++extern "C" void blitz_rt64_fit_width(int on) { blitzFitWidth = on; }
++
++extern "C" int plume_lean_passes_on(); // Blitz: lighter render passes (plume_metal.cpp, plume_vulkan.cpp, docs/PERFORMANCE.md).
++
+ namespace RT64 {
+     // WorkloadQueue
+ 
+@@ -74,7 +91,7 @@ namespace RT64 {
+             const std::scoped_lock lock(cursorMutex);
+             waitForBarrier = (nextWriteCursor == barrierCursor);
+             waited = waited || waitForBarrier;
+-        } while (waitForBarrier);
++        } while (waitForBarrier && blitzQueueFullPause());
+         blitzPhase(BlitzWatchGfx, phaseBefore);
+         if (waited) {
+             statWorkloadFullUs.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fullStart).count()), std::memory_order_relaxed);
+@@ -216,6 +233,7 @@ namespace RT64 {
+ 
+         // Compute the resolution scaling to be used for the frame.
+         float resolutionMultiplier;
++        float pixelScaleX = 0.0f;
+         const auto resolutionMode = ext.sharedResources->userConfig.resolution;
+         switch (resolutionMode) {
+         case UserConfiguration::Resolution::WindowIntegerScale:
+@@ -231,6 +249,19 @@ namespace RT64 {
+                 if ((blitz_tall_aspect_on != 0.0f) && (blitz_ds_mode == 1) && (blitz_ds_res_max > 0)) {
+                     resolutionMultiplier = std::min(resolutionMultiplier, float(blitz_ds_res_max));
+                 }
++
++                const bool oneCapped = (blitz_one_res_max > 0) && (blitz_ds_mode == 0) && (resolutionMultiplier > float(blitz_one_res_max));
++                if (oneCapped) {
++                    resolutionMultiplier = float(blitz_one_res_max);
++                }
++
++                // The width on its own scale. The VI shows this game's 512x256 buffer over a 4:3 screen, so its pixels are narrower
++                // than they are tall, and one scale for both draws 1.5 times more pixels across than the screen has. Whole
++                // numbers only, as the height's, so 2D art still lands on whole pixels; up to 0.15 short of the screen counts as enough.
++                if ((blitzFitWidth.load(std::memory_order_relaxed) != 0) && (pixelAspect > 1.0f) && (ext.sharedResources->userConfig.downsampleMultiplier <= 1)) {
++                    const float shown = (float(displayHeight) / float(referenceHeight)) / pixelAspect;
++                    pixelScaleX = std::clamp(oneCapped ? std::round(shown) : std::ceil(shown - 0.15f), 1.0f, resolutionMultiplier);
++                }
+             }
+             else {
+                 resolutionMultiplier = 1.0f;
+@@ -257,9 +288,12 @@ namespace RT64 {
+ 
+         // Build the resolution scale vector from the configuration.
+         workloadConfig.aspectRatioScale = workloadConfig.aspectRatioTarget / workloadConfig.aspectRatioSource;
+-        workloadConfig.resolutionScale = { resolutionMultiplier * workloadConfig.aspectRatioScale, resolutionMultiplier };
++        workloadConfig.fitWidth = (blitzFitWidth.load(std::memory_order_relaxed) != 0) && (resolutionMode == UserConfiguration::Resolution::WindowIntegerScale) && (ext.sharedResources->userConfig.downsampleMultiplier <= 1);
++        workloadConfig.pixelScaleX = (pixelScaleX > 0.0f) ? pixelScaleX : resolutionMultiplier;
++        workloadConfig.resolutionScale = { workloadConfig.pixelScaleX * workloadConfig.aspectRatioScale, resolutionMultiplier };
+         workloadConfig.downsampleMultiplier = ext.sharedResources->userConfig.downsampleMultiplier;
+         ext.sharedResources->resolutionScale = workloadConfig.resolutionScale;
++        ext.sharedResources->pixelScaleX = workloadConfig.pixelScaleX;
+ 
+         // Find the target refresh rate from the configuration.
+         const auto refreshRate = ext.sharedResources->userConfig.refreshRate;
+@@ -451,6 +485,8 @@ namespace RT64 {
+             }
+ 
+             hlslpp::float2 fixedResScale;
++            float fixedPixelScaleX;
++            targetManager.pixelScaleRatio = workloadConfig.pixelScaleX / float(workloadConfig.resolutionScale.y);
+             Framebuffer *colorFb;
+             Framebuffer *depthFb;
+             uint32_t nativeColorWidth;
+@@ -468,6 +504,7 @@ namespace RT64 {
+                 const auto &colorImg = fbPair.colorImage;
+                 const auto &depthImg = fbPair.depthImage;
+                 fixedResScale = workloadConfig.resolutionScale;
++                fixedPixelScaleX = workloadConfig.pixelScaleX;
+                 if (!fbPair.drawColorRect.isEmpty()) {
+                     colorFb = nullptr;
+                     depthFb = nullptr;
+@@ -479,9 +516,19 @@ namespace RT64 {
+                     uint32_t downsampleMultiplier = workloadConfig.downsampleMultiplier;
+                     if ((nativeColorHeight >= heightThreshold) && (fixedResScale[1] >= 2.0f)) {
+                         fixedResScale = hlslpp::max(fixedResScale / 2.0f, hlslpp::float2(1.0f, 1.0f));
++                        fixedPixelScaleX = std::max(fixedPixelScaleX / 2.0f, 1.0f);
+                         downsampleMultiplier = std::max(downsampleMultiplier / 2U, 1U);
+                     }
+ 
++                    // Fitted width: a buffer wider than the one still on the screen (this game's 512 field, first drawn while its 320 menu
++                    // shows) is about to be shown over the same screen. At the menu's scale it would be drawn far wider than needed once,
++                    // and targets never shrink, so the memory would stay taken.
++                    if (workloadConfig.fitWidth && (workload.viFbSize[0] > 0) && (nativeColorWidth > (workload.viFbSize[0] * 5) / 4)) {
++                        const float fitted = float(fixedResScale[1]) * float(workload.viFbSize[0]) / float(nativeColorWidth);
++                        fixedPixelScaleX = std::clamp(std::ceil(fitted - 0.15f), 1.0f, fixedPixelScaleX);
++                        fixedResScale = { fixedPixelScaleX * workloadConfig.aspectRatioScale, float(fixedResScale[1]) };
++                    }
++
+                     if (fbPair.depthRead || fbPair.depthWrite || fbPair.fastPaths.clearDepthOnly) {
+                         uint32_t depthAddress = fbPair.fastPaths.clearDepthOnly ? colorImg.address : depthImg.address;
+                         depthFb = &fbManager.get(depthAddress, G_IM_SIZ_16b, nativeColorWidth, nativeColorHeight);
+@@ -512,7 +559,7 @@ namespace RT64 {
+                     }
+ 
+                     fixedResScale = RenderTarget::computeFixedResolutionScale(colorImg.width, fixedResScale);
+-                    RenderTarget::computeScaledSize(nativeColorWidth, nativeColorHeight, fixedResScale, targetWidth, targetHeight, targetMisalignX);
++                    RenderTarget::computeScaledSize(nativeColorWidth, nativeColorHeight, fixedResScale, fixedPixelScaleX, targetWidth, targetHeight, targetMisalignX);
+ 
+                     rtWidth = targetWidth;
+                     rtHeight = targetHeight;
+@@ -523,6 +570,7 @@ namespace RT64 {
+                         fbKey.depthTargetKey = RenderTargetKey(depthFb->addressStart, depthFb->width, depthFb->siz, Framebuffer::Type::Depth);
+                         depthTarget = &targetManager.get(fbKey.depthTargetKey);
+                         depthTarget->resolutionScale = fixedResScale;
++                        depthTarget->pixelScaleX = fixedPixelScaleX;
+                         rtWidth = std::max(rtWidth, depthTarget->width);
+                         rtHeight = std::max(rtHeight, depthTarget->height);
+                         chosenRt = depthTarget;
+@@ -539,9 +587,10 @@ namespace RT64 {
+ 
+                     assert(chosenRt != nullptr);
+                     chosenRt->resolutionScale = fixedResScale;
++                    chosenRt->pixelScaleX = fixedPixelScaleX;
+                     chosenRt->downsampleMultiplier = downsampleMultiplier;
+                     chosenRt->misalignX = targetMisalignX;
+-                    chosenRt->invMisalignX = (targetMisalignX > 0) ? (std::lround(fixedResScale.y) - targetMisalignX) : 0;
++                    chosenRt->invMisalignX = (targetMisalignX > 0) ? (std::lround(fixedPixelScaleX) - targetMisalignX) : 0;
+ 
+                     assert((colorTarget != nullptr) || (depthTarget != nullptr));
+                     return true;
+@@ -676,6 +725,7 @@ namespace RT64 {
+                     drawParams.targetHeight = targetHeight;
+                     drawParams.rasterShaderCache = ext.rasterShaderCache;
+                     drawParams.resolutionScale = fixedResScale;
++                    drawParams.pixelScaleX = fixedPixelScaleX;
+                     drawParams.aspectRatioSource = workloadConfig.aspectRatioSource;
+                     drawParams.aspectRatioTarget = workloadConfig.aspectRatioTarget;
+                     drawParams.extAspectPercentage = workloadConfig.extAspectPercentage;
+@@ -861,7 +911,18 @@ namespace RT64 {
+                     }
+                     else {
+                         RenderTarget *chosenTarget = (colorTarget != nullptr) ? colorTarget : depthTarget;
+-                        ext.workloadGraphicsWorker->commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(chosenTarget->texture.get(), RenderTextureLayout::SHADER_READ));
++                        RenderTextureLayout chosenLayout = RenderTextureLayout::SHADER_READ;
++
++                        // Blitz: the game clears depth on its own just before it draws the picture with it. Left as something still
++                        // being drawn to, that clear becomes the start of the picture's own pass (plume_metal.cpp, docs/PERFORMANCE.md).
++                        if ((colorTarget == nullptr) && (plume_lean_passes_on() != 0) && ((f + 1) < fbPairCount)) {
++                            const FramebufferPair &nextPair = workload.fbPairs[f + 1];
++                            if (fbPair.fastPaths.clearDepthOnly && nextPair.depthWrite && (nextPair.depthImage.address == fbPair.colorImage.address)) {
++                                chosenLayout = RenderTextureLayout::DEPTH_WRITE;
++                            }
++                        }
++
++                        ext.workloadGraphicsWorker->commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(chosenTarget->texture.get(), chosenLayout));
+                     }
+ 
+                     // Do the resolve if using MSAA while target override is active and we're on the correct framebuffer pair index.
+@@ -900,6 +961,8 @@ namespace RT64 {
+             ext.workloadGraphicsWorker->commandList->end();
+             blitzPhase(BlitzWatchWorkload, "uploaders");
+             framebufferRenderer->waitForUploaders();
++            blitzPhase(BlitzWatchWorkload, "textures");
++            ext.textureCache->waitForUploadsFinished();
+             ext.workloadGraphicsWorker->execute();
+             const auto frameWaitStart = std::chrono::steady_clock::now();
+             blitzPhase(BlitzWatchWorkload, "gpu");
+@@ -1280,8 +1343,8 @@ namespace RT64 {
+             }
+ 
+             // Potato Mode: no keeping the GPU awake with work of its own, up to a thousand times a second.
+-            static const bool noIdleWork = getenv("BLITZ_LEAN") != nullptr;
+-            if (noIdleWork) {
++            static const bool lean = getenv("BLITZ_LEAN") != nullptr;
++            if (lean || (blitzIdleWork.load(std::memory_order_relaxed) == 0)) {
+                 Thread::sleepMilliseconds(100);
+                 continue;
+             }
+diff --git a/src/hle/rt64_workload_queue.h b/src/hle/rt64_workload_queue.h
+index d98c648..2264ab5 100644
+--- a/src/hle/rt64_workload_queue.h
++++ b/src/hle/rt64_workload_queue.h
+@@ -49,6 +49,8 @@ namespace RT64 {
+ 
+         struct WorkloadConfiguration {
+             hlslpp::float2 resolutionScale = 1.0f;
++            float pixelScaleX = 1.0f;
++            bool fitWidth = false;  // Blitz: pixelScaleX follows the screen's width (BLITZ_FIT_WIDTH)
+             uint32_t downsampleMultiplier = 1;
+             bool raytracingEnabled = false;
+             float aspectRatioSource = 1.0f;
+diff --git a/src/render/rt64_framebuffer_renderer.cpp b/src/render/rt64_framebuffer_renderer.cpp
+index a147987..65f26a8 100644
+--- a/src/render/rt64_framebuffer_renderer.cpp
++++ b/src/render/rt64_framebuffer_renderer.cpp
+@@ -36,6 +36,7 @@ namespace RT64 {
+     }
+ }
+ 
++extern "C" int plume_lean_passes_on(); // Blitz: lighter render passes (plume_metal.cpp, plume_vulkan.cpp, docs/PERFORMANCE.md).
+ extern "C" void blitz_rt64_fast_filter(int mode) { RT64::fastFilterMode = mode; }
+ 
+ #include "../include/rt64_extended_gbi.h"
+@@ -87,7 +88,7 @@ namespace interop {
+ namespace RT64 {
+     // Helper functions.
+     
+-    RenderRect convertFixedRect(FixedRect rect, hlslpp::float2 resScale, int32_t fbWidth, float aspectRatioScale, float extOriginPercentage, int32_t horizontalMisalignment, uint16_t leftOrigin, uint16_t rightOrigin) {
++    RenderRect convertFixedRect(FixedRect rect, hlslpp::float2 resScale, float pixelScaleX, int32_t fbWidth, float aspectRatioScale, float extOriginPercentage, int32_t horizontalMisalignment, uint16_t leftOrigin, uint16_t rightOrigin) {
+         if (!rect.isNull()) {
+             auto computeOrigin = [=](uint16_t origin) {
+                 if (origin < G_EX_ORIGIN_NONE) {
+@@ -100,7 +101,7 @@ namespace RT64 {
+ 
+             auto correctMisalignment = [=](int32_t coord, uint16_t origin) {
+                 if (origin < G_EX_ORIGIN_NONE) {
+-                    return int32_t(coord - (coord % std::lround(resScale[1]))) - horizontalMisalignment;
++                    return int32_t(coord - (coord % std::lround(pixelScaleX))) - horizontalMisalignment;
+                 }
+                 else {
+                     return coord;
+@@ -120,7 +121,7 @@ namespace RT64 {
+         }
+     }
+     
+-    RenderViewport convertViewportRect(FixedRect rect, hlslpp::float2 resScale, int32_t fbWidth, float aspectRatioScale, float extOriginPercentage, float horizontalMisalignment, uint16_t leftOrigin, uint16_t rightOrigin) {
++    RenderViewport convertViewportRect(FixedRect rect, hlslpp::float2 resScale, float pixelScaleX, int32_t fbWidth, float aspectRatioScale, float extOriginPercentage, float horizontalMisalignment, uint16_t leftOrigin, uint16_t rightOrigin) {
+         auto computeOrigin = [=](uint16_t origin) {
+             if (origin < G_EX_ORIGIN_NONE) {
+                 return ((fbWidth * origin) / G_EX_ORIGIN_RIGHT) * extOriginPercentage + (fbWidth / 2) * (1.0f - extOriginPercentage);
+@@ -132,7 +133,7 @@ namespace RT64 {
+         
+         auto correctMisalignment = [=](float coord, uint16_t origin) {
+             if (origin < G_EX_ORIGIN_NONE) {
+-                return (coord - std::fmod(coord, resScale[1])) - horizontalMisalignment;
++                return (coord - std::fmod(coord, pixelScaleX)) - horizontalMisalignment;
+             }
+             else {
+                 return coord;
+@@ -214,6 +215,7 @@ namespace RT64 {
+         frameParams.ditherNoiseStrength = ditherNoiseStrength;
+         frameParams.fastFilter = fastFilterModeNow();
+         framebufferCount = 0;
++        frameSerial++;
+ 
+         // Create dummy color target if it hasn't been created yet.
+         if (dummyColorTarget == nullptr) {
+@@ -782,6 +784,20 @@ namespace RT64 {
+                 const auto &clearRect = drawCall.clearRect;
+                 RenderTarget *chosenTarget = (fbStorage->colorTarget != nullptr) ? fbStorage->colorTarget : fbStorage->depthTarget;
+                 bool rectCoversWholeTarget = (clearRect.rect.left == 0) && (clearRect.rect.top == 0) && (uint32_t(clearRect.rect.right) == chosenTarget->width) && (uint32_t(clearRect.rect.bottom) == chosenTarget->height);
++
++                // Blitz: a frame's own fill stops a few pixels short of the right edge, where the widened picture doesn't divide evenly,
++                // and depth may be wider than this picture (a menu's, shared). Cleared whole, it's part of starting the pass, with
++                // nothing to load; as a rectangle, the old picture is read in first.
++                if (!rectCoversWholeTarget && (plume_lean_passes_on() != 0)) {
++                    const int32_t slack = clearRect.edgeSlack;
++                    const uint32_t needWidth = (fbStorage->colorTarget != nullptr) ? chosenTarget->width : std::min(clearRect.pictureWidth, chosenTarget->width);
++                    rectCoversWholeTarget = (clearRect.rect.left <= slack) && (clearRect.rect.top <= 0) && (clearRect.rect.right >= int32_t(needWidth) - slack) && (clearRect.rect.bottom >= int32_t(chosenTarget->height));
++                }
++
++                if ((fbStorage->colorTarget == nullptr) && rectCoversWholeTarget) {
++                    chosenTarget->depthClearedThisFrame = true;
++                }
++
+                 const RenderRect *clearRects = rectCoversWholeTarget ? nullptr : &clearRect.rect;
+                 uint32_t clearRectCount = rectCoversWholeTarget ? 0 : 1;
+                 if (fbStorage->colorTarget != nullptr) {
+@@ -1430,8 +1446,36 @@ namespace RT64 {
+         startBarriers.emplace_back(RenderTextureBarrier(depthTarget->texture.get(), RenderTextureLayout::DEPTH_WRITE));
+         worker->commandList->barriers(RenderBarrierStage::GRAPHICS, startBarriers);
+ 
++        const bool firstWithDepth = (depthTarget->depthFrame != frameSerial);
++        if (firstWithDepth) {
++            depthTarget->depthFrame = frameSerial;
++            depthTarget->depthClearedThisFrame = false;
++        }
++
+         bool depthState = false;
+         worker->commandList->setFramebuffer(targetDrawCall.fbStorage->colorDepthWrite.get());
++
++        // Vulkan has to be told that depth is thrown away before the pass starts, so only if nothing will split the pass: a decal reads
++        // depth, and the vertex test's own work goes in between.
++        const uint32_t ClearedFramesNeeded = 8;
++        if (framebuffer.lastWithDepth && (depthTarget->depthClearedFrames >= ClearedFramesNeeded)) {
++            bool onePass = (targetDrawCall.sceneIndices.size() == 1) && !targetDrawCall.sceneIndices.front().second;
++            if (onePass) {
++                for (uint32_t i : targetDrawCall.rasterScenes[targetDrawCall.sceneIndices.front().first].instanceIndices) {
++                    const InstanceDrawCall &drawCall = instanceDrawCallVector[i];
++                    const bool triangles = (drawCall.type == InstanceDrawCall::Type::IndexedTriangles) || (drawCall.type == InstanceDrawCall::Type::RawTriangles) || (drawCall.type == InstanceDrawCall::Type::RegularRect);
++                    if ((drawCall.type == InstanceDrawCall::Type::VertexTestZ) || (triangles && (drawCall.triangles.shaderDesc.otherMode.zMode() == ZMODE_DEC))) {
++                        onePass = false;
++                        break;
++                    }
++                }
++            }
++
++            if (onePass) {
++                worker->commandList->discardDepthAfterPass(depthTarget->texture.get());
++            }
++        }
++
+         for (const auto &pair : targetDrawCall.sceneIndices) {
+ #       if RT_ENABLED
+             if (pair.second) {
+@@ -1481,6 +1525,14 @@ namespace RT64 {
+                 submitRasterScene(worker, framebuffer, targetDrawCall.fbStorage, rasterScene, depthState);
+             }
+         }
++
++        if (firstWithDepth) {
++            depthTarget->depthClearedFrames = depthTarget->depthClearedThisFrame ? (depthTarget->depthClearedFrames + 1) : 0;
++        }
++
++        if (framebuffer.lastWithDepth && (depthTarget->depthClearedFrames >= ClearedFramesNeeded)) {
++            worker->commandList->discardTexture(depthTarget->texture.get());
++        }
+     }
+ 
+     void FramebufferRenderer::waitForUploaders() {
+@@ -1507,6 +1559,7 @@ namespace RT64 {
+         fbParams.resolution = { p.targetWidth / p.resolutionScale.x, p.targetHeight / p.resolutionScale.y };
+         fbParams.resolutionScale = p.resolutionScale;
+         fbParams.horizontalMisalignment = p.horizontalMisalignment;
++        fbParams.pixelScaleX = p.pixelScaleX;
+         framebufferCount++;
+ 
+         while (framebufferCount > framebufferVector.size()) {
+@@ -1537,6 +1590,9 @@ namespace RT64 {
+         postBlendDitherNoiseSubPipeline = rasterShaderUber->postBlendDitherNoiseSubPipeline.get();
+         postBlendDitherNoiseSubNegativePipeline = rasterShaderUber->postBlendDitherNoiseSubNegativePipeline.get();
+ 
++        framebuffer.readsAfterDrawing = !fbPair.startFbOperations.empty() || !fbPair.endFbOperations.empty();
++        framebuffer.lastWithDepth = false;
++
+         // Make a new render target draw call.
+         RenderTargetDrawCall &targetDrawCall = framebuffer.renderTargetDrawCall;
+         const DrawData &drawData = p.curWorkload->drawData;
+@@ -1621,7 +1677,7 @@ namespace RT64 {
+         interop::RenderIndices renderIndices;
+         uint32_t globalCallIndex = 0;
+         const float wideWidth = p.fbWidth * p.resolutionScale.x;
+-        const float originalWidth = p.fbWidth * p.resolutionScale.y;
++        const float originalWidth = p.fbWidth * p.pixelScaleX;
+         const float commonHeight = float(p.targetHeight);
+         framebuffer.viewport = RenderViewport(0.0f, 0.0f, wideWidth, commonHeight);
+         
+@@ -1685,7 +1741,7 @@ namespace RT64 {
+                     }
+                 }
+ 
+-                viewportClip = convertViewportRect(viewport.rect(viewportClipRatios), p.resolutionScale, p.fbWidth, projInvRatioScale, extOriginPercentage, 0.0f, viewportOrigin, viewportOrigin);
++                viewportClip = convertViewportRect(viewport.rect(viewportClipRatios), p.resolutionScale, p.pixelScaleX, p.fbWidth, projInvRatioScale, extOriginPercentage, 0.0f, viewportOrigin, viewportOrigin);
+             }
+ 
+             for (uint32_t d = 0; (d < proj.gameCallCount) && (globalCallIndex < p.maxGameCall); d++) {
+@@ -1729,7 +1785,9 @@ namespace RT64 {
+                         horizontalMisalignment = int32_t(p.horizontalMisalignment);
+                     }
+ 
+-                    clearRect.rect = convertFixedRect(call.callDesc.rect, p.resolutionScale, p.fbWidth, invRatioScale, extOriginPercentage, horizontalMisalignment, call.callDesc.rectLeftOrigin, call.callDesc.rectRightOrigin);
++                    clearRect.rect = convertFixedRect(call.callDesc.rect, p.resolutionScale, p.pixelScaleX, p.fbWidth, invRatioScale, extOriginPercentage, horizontalMisalignment, call.callDesc.rectLeftOrigin, call.callDesc.rectRightOrigin);
++                    clearRect.pictureWidth = p.targetWidth;
++                    clearRect.edgeSlack = int32_t(std::lround(p.pixelScaleX)) * 2;
+                 }
+                 else if (call.callDesc.extendedType != DrawExtendedType::None) {
+                     switch (call.callDesc.extendedType) {
+@@ -1848,7 +1906,7 @@ namespace RT64 {
+                                 horizontalMisalignment = p.horizontalMisalignment;
+                             }
+ 
+-                            RenderViewport viewportRect = convertViewportRect(call.callDesc.rect, p.resolutionScale, p.fbWidth, invRatioScale, extOriginPercentage, horizontalMisalignment, call.callDesc.rectLeftOrigin, call.callDesc.rectRightOrigin);
++                            RenderViewport viewportRect = convertViewportRect(call.callDesc.rect, p.resolutionScale, p.pixelScaleX, p.fbWidth, invRatioScale, extOriginPercentage, horizontalMisalignment, call.callDesc.rectLeftOrigin, call.callDesc.rectRightOrigin);
+                             triangles.screenScale = { viewportRect.width / framebuffer.viewport.width, viewportRect.height / framebuffer.viewport.height };
+                             triangles.screenOffset.x = halfPixelOffset.x + ((viewportRect.x + viewportRect.width / 2.0f) - halfViewportSize.x) / halfViewportSize.x;
+                             triangles.screenOffset.y = halfPixelOffset.y + (halfViewportSize.y - (viewportRect.y + viewportRect.height / 2.0f)) / halfViewportSize.y;
+@@ -1872,7 +1930,7 @@ namespace RT64 {
+                             break;
+                         }
+ 
+-                        triangles.scissor = convertFixedRect(call.callDesc.scissorRect, p.resolutionScale, p.fbWidth, invRatioScale, extOriginPercentage, int32_t(horizontalMisalignment), call.callDesc.scissorLeftOrigin, call.callDesc.scissorRightOrigin);
++                        triangles.scissor = convertFixedRect(call.callDesc.scissorRect, p.resolutionScale, p.pixelScaleX, p.fbWidth, invRatioScale, extOriginPercentage, int32_t(horizontalMisalignment), call.callDesc.scissorLeftOrigin, call.callDesc.scissorRightOrigin);
+ 
+                         bool usesViewport = (proj.type == Projection::Type::Perspective) || (proj.type == Projection::Type::Orthographic);
+                         if (usesViewport) {
+@@ -1914,8 +1972,8 @@ namespace RT64 {
+                         rtScene.prevProjMatrix = drawData.prevProjTransforms[proj.transformsIndex];
+ 
+                         const auto &viewport = drawData.rspViewports[proj.transformsIndex];
+-                        rtScene.viewport = convertViewportRect(viewport.rect(viewportClipRatios), p.resolutionScale, p.fbWidth, invRatioScale, extOriginPercentage, 0.0f, G_EX_ORIGIN_NONE, G_EX_ORIGIN_NONE);
+-                        rtScene.scissor = convertFixedRect(proj.scissorRect, p.resolutionScale, p.fbWidth, invRatioScale, extOriginPercentage, 0, G_EX_ORIGIN_NONE, G_EX_ORIGIN_NONE);
++                        rtScene.viewport = convertViewportRect(viewport.rect(viewportClipRatios), p.resolutionScale, p.pixelScaleX, p.fbWidth, invRatioScale, extOriginPercentage, 0.0f, G_EX_ORIGIN_NONE, G_EX_ORIGIN_NONE);
++                        rtScene.scissor = convertFixedRect(proj.scissorRect, p.resolutionScale, p.pixelScaleX, p.fbWidth, invRatioScale, extOriginPercentage, 0, G_EX_ORIGIN_NONE, G_EX_ORIGIN_NONE);
+ 
+                         rtScene.presetScene = p.presetScene;
+                         rtScene.screenWidth = lround(static_cast<float>(p.fbWidth) * p.resolutionScale.x);
+@@ -1957,6 +2015,24 @@ namespace RT64 {
+     }
+ 
+     void FramebufferRenderer::endFramebuffers(RenderWorker *worker, const DrawBuffers *drawBuffers, const OutputBuffers *outputBuffers, bool rtEnabled) {
++        // Blitz: depth is thrown away after the last drawing that uses it, if every frame lately cleared it first and nothing in
++        // this one copies from its buffers.
++        if (plume_lean_passes_on() != 0) {
++            bool copies = false;
++            for (uint32_t i = 0; i < framebufferCount; i++) {
++                copies = copies || framebufferVector[i].readsAfterDrawing;
++            }
++
++            for (uint32_t i = 0; !copies && !rtEnabled && (i < framebufferCount); i++) {
++                bool last = true;
++                for (uint32_t j = i + 1; last && (j < framebufferCount); j++) {
++                    last = (framebufferVector[j].renderTargetDrawCall.fbStorage->depthTarget != framebufferVector[i].renderTargetDrawCall.fbStorage->depthTarget);
++                }
++
++                framebufferVector[i].lastWithDepth = last;
++            }
++        }
++
+         bool shaderViewRtEnabled = false;
+         std::vector<BufferUploader::Upload> shaderUploads = {
+             { renderIndicesVector.data(), { 0, renderIndicesVector.size() }, sizeof(interop::RenderIndices), RenderBufferFlag::STORAGE, { }, &renderIndicesBuffer},
+diff --git a/src/render/rt64_framebuffer_renderer.h b/src/render/rt64_framebuffer_renderer.h
+index f0c24c0..805f96a 100644
+--- a/src/render/rt64_framebuffer_renderer.h
++++ b/src/render/rt64_framebuffer_renderer.h
+@@ -176,11 +176,14 @@ namespace RT64 {
+             std::set<RenderTarget *> transitionRenderTargetSet;
+             RenderTargetDrawCall renderTargetDrawCall;
+             RenderViewport viewport;
++            bool readsAfterDrawing = false;  // Blitz: something copies from this frame's targets once they're drawn
++            bool lastWithDepth = false;      // nothing later in the frame draws with this depth
+         };
+ 
+         std::vector<Framebuffer> framebufferVector;
+         std::vector<BufferUploader *> pendingUploaders;
+         uint32_t framebufferCount = 0;
++        uint64_t frameSerial = 0;
+ 
+         struct DrawParams {
+             RenderWorker *worker;
+@@ -193,6 +196,7 @@ namespace RT64 {
+             uint32_t targetHeight;
+             RasterShaderCache *rasterShaderCache;
+             hlslpp::float2 resolutionScale;
++            float pixelScaleX = 1.0f;
+             float aspectRatioSource;
+             float aspectRatioTarget;
+             float extAspectPercentage;
+diff --git a/src/render/rt64_framebuffer_renderer_call.h b/src/render/rt64_framebuffer_renderer_call.h
+index f2eee70..9691792 100644
+--- a/src/render/rt64_framebuffer_renderer_call.h
++++ b/src/render/rt64_framebuffer_renderer_call.h
+@@ -50,6 +50,9 @@ namespace RT64 {
+                     RenderColor color;
+                     float depth;
+                 };
++
++                uint32_t pictureWidth;  // Blitz: how wide the picture is here, and how far short of its edges still counts as all of it
++                int32_t edgeSlack;
+             } clearRect;
+ 
+             interop::RSPVertexTestZCB vertexTestZ;
+diff --git a/src/render/rt64_raster_shader_cache.cpp b/src/render/rt64_raster_shader_cache.cpp
+index f7679d5..2b743f5 100644
+--- a/src/render/rt64_raster_shader_cache.cpp
++++ b/src/render/rt64_raster_shader_cache.cpp
+@@ -8,23 +8,43 @@
+ #include "common/rt64_blitz_watch.h"
+ #include "common/rt64_thread.h"
+ 
++#include <algorithm>
+ #include <atomic>
+ #include <chrono>
++#include <cstdio>
++#include <cstring>
+ 
+ namespace RT64 {
+     // Where a weak device's time goes (Potato Mode's log, src/main/fps_counter.cpp).
+     std::atomic<uint64_t> statQueued{0}, statCompiled{0}, statCompileMs{0}, statDrawsUber{0}, statDrawsFast{0}, statGpuWaitMs{0}, statTextureSlots{0}, statFrameGpuMs{0}, statFrameWaitMs{0}, statRamPasses{0}, statRamSkips{0};
+     // BLITZ_RAM_MODE (test_env.txt): the frame copy into the N64's RAM from the start, 0 when read, 1 always, 2 never (the Surface
++    // 0 everywhere since 1.1.6: this game only ever reads a picture back as a texture, which the rule sees (docs/PERFORMANCE.md).
+     // Duo's driver crashes at its dispatch, docs/SURFACE_DUO.md). Potato Mode still sets its own.
+     static int ramModeAtStart() {
+         const char *m = getenv("BLITZ_RAM_MODE");
+-        return (m != nullptr && m[0] >= '0' && m[0] <= '2' && m[1] == 0) ? (m[0] - '0') : 1;
++        return (m != nullptr && m[0] >= '0' && m[0] <= '2' && m[1] == 0) ? (m[0] - '0') : 0;
+     }
+     std::atomic<int> renderToRAMMode{ramModeAtStart()};
+ 
+     // The stall watchdog's (common/rt64_blitz_watch.h).
+     std::atomic<const char *> blitzWatchPhase[BlitzWatchThreads];
+     std::atomic<int> blitzWatchTid[BlitzWatchThreads];
++
++    std::atomic<bool> blitzPhaseTrace{false};
++    struct PhaseNote { std::atomic<int64_t> us{0}; std::atomic<const char *> phase{nullptr}; };
++    static constexpr uint32_t PhaseNotes = 512;
++    static PhaseNote phaseNotes[BlitzWatchThreads][PhaseNotes];
++    static std::atomic<uint32_t> phaseCount[BlitzWatchThreads];
++    static int64_t phaseClockUs() {
++        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++    }
++    void blitzPhaseNote(BlitzWatchThread thread, const char *phase) {  // each thread writes only its own row
++        const uint32_t n = phaseCount[thread].load(std::memory_order_relaxed);
++        PhaseNote &note = phaseNotes[thread][n % PhaseNotes];
++        note.us.store(phaseClockUs(), std::memory_order_relaxed);
++        note.phase.store(phase, std::memory_order_relaxed);
++        phaseCount[thread].store(n + 1, std::memory_order_release);
++    }
+     std::atomic<uint64_t> statEvictions{0}, statUploads{0}, statUploadWaitUs{0}, statCompileMsTotal{0};
+     std::atomic<uint64_t> statFirstPresents{0}, statSecondPresents{0};
+     std::atomic<uint64_t> statViPasses{0}, statViPassUs{0}, statViPassMaxUs{0}, statAcquireUs{0}, statPresentUs{0}, statSecondPasses{0}, statSecondPassUs{0};
+@@ -88,6 +108,74 @@ extern "C" void blitz_rt64_watch_sizes(uint32_t *size) {  // 9 of them, in this
+     size[8] = RT64::statSecondImages.load(std::memory_order_relaxed);
+ }
+ 
++namespace RT64 {
++    static std::atomic<uint32_t> shownAfter[4];  // 1, 2, 3, and 4 or more
++    static std::atomic<int64_t> shownWorstUs{0};
++    void blitzNoteShown() {  // the present thread's alone
++        static int64_t last = 0;
++        const int64_t now = phaseClockUs(), took = now - last;
++        if ((last != 0) && (took < 1000000)) {
++            const int64_t vblanks = std::clamp<int64_t>((took + 8333) / 16667, 1, 4);
++            shownAfter[vblanks - 1].fetch_add(1, std::memory_order_relaxed);
++            if (took > shownWorstUs.load(std::memory_order_relaxed)) {
++                shownWorstUs.store(took, std::memory_order_relaxed);
++            }
++        }
++
++        last = now;
++    }
++}
++
++extern "C" double blitz_rt64_shown(uint32_t *after) {  // since the last call; the longest, in ms
++    for (int i = 0; i < 4; i++) after[i] = RT64::shownAfter[i].exchange(0);
++    return RT64::shownWorstUs.exchange(0) / 1000.0;
++}
++
++extern "C" void blitz_rt64_phase_trace(int on) { RT64::blitzPhaseTrace = on != 0; }
++
++// The last backUs of a thread's phases, as "dl 12.1, upload-gpu 40.2 (longest 38.0)" in ms, those of 1 ms or more. For the log:
++// a phase noted while it's read can be off by one.
++extern "C" void blitz_rt64_phase_sums(int thread, int64_t backUs, char *out, size_t outSize) {
++    using namespace RT64;
++    struct Sum { const char *phase; int64_t us, longest; } sums[24] = {};
++    int kinds = 0;
++    const int64_t now = phaseClockUs(), from = now - backUs;
++    int64_t end = now;
++    const uint32_t count = phaseCount[thread].load(std::memory_order_acquire);
++    for (uint32_t i = 1; i <= count && i < PhaseNotes && end > from; i++) {
++        const PhaseNote &note = phaseNotes[thread][(count - i) % PhaseNotes];
++        const char *phase = note.phase.load(std::memory_order_relaxed);
++        const int64_t start = std::max(note.us.load(std::memory_order_relaxed), from), took = end - start;
++        end = start;
++        if (phase == nullptr || took <= 0) {
++            continue;
++        }
++
++        int k = 0;
++        while (k < kinds && strcmp(sums[k].phase, phase) != 0) k++;
++        if (k == 24) {
++            continue;
++        }
++
++        if (k == kinds) {
++            sums[kinds++].phase = phase;
++        }
++
++        sums[k].us += took;
++        sums[k].longest = std::max(sums[k].longest, took);
++    }
++
++    std::sort(sums, sums + kinds, [](const Sum &a, const Sum &b) { return a.us > b.us; });
++    size_t length = 0;
++    out[0] = 0;
++    for (int k = 0; k < kinds && sums[k].us >= 1000 && length + 48 < outSize; k++) {
++        length += size_t(snprintf(out + length, outSize - length, "%s%s %.1f", (k > 0) ? ", " : "", sums[k].phase, sums[k].us / 1000.0));
++        if (sums[k].us - sums[k].longest >= 1000) {
++            length += size_t(snprintf(out + length, outSize - length, " (longest %.1f)", sums[k].longest / 1000.0));
++        }
++    }
++}
++
+ extern "C" const char *blitz_rt64_watch_phase(int thread, int *tid) {
+     *tid = RT64::blitzWatchTid[thread].load(std::memory_order_relaxed);
+     return RT64::blitzWatchPhase[thread].load(std::memory_order_relaxed);
+diff --git a/src/render/rt64_render_target.cpp b/src/render/rt64_render_target.cpp
+index 81917bc..1f82fdf 100644
+--- a/src/render/rt64_render_target.cpp
++++ b/src/render/rt64_render_target.cpp
+@@ -240,6 +240,7 @@ namespace RT64 {
+ 
+         // Copy scaling attributes from source.
+         resolutionScale = src->resolutionScale;
++        pixelScaleX = src->pixelScaleX;
+         downsampleMultiplier = src->downsampleMultiplier;
+         misalignX = src->misalignX;
+         invMisalignX = src->invMisalignX;
+@@ -289,16 +290,16 @@ namespace RT64 {
+         // Adjust the viewport and scissor to the center.
+         // TODO: Should it query from the FB pair somehow if it's an FB pair that is supposed to have aspect ratio adjustment?
+         float targetWidth, targetHeight, targetLeft, targetTop;
+-        const bool pillarBox = resolutionScale[0] > resolutionScale[1];
++        const bool pillarBox = resolutionScale[0] > pixelScaleX;
+         if (pillarBox) {
+-            targetWidth = fbWidth * resolutionScale.y;
++            targetWidth = fbWidth * pixelScaleX;
+             targetHeight = fbHeight * resolutionScale.y;
+             targetLeft = ((fbWidth * resolutionScale.x) / 2.0f) - (targetWidth / 2.0f);
+             targetTop = rowStart * resolutionScale.y;
+         }
+         else {
+             targetWidth = fbWidth * resolutionScale.x;
+-            targetHeight = fbHeight * resolutionScale.x;
++            targetHeight = fbHeight * resolutionScale.y * (resolutionScale.x / pixelScaleX);
+             targetLeft = 0.0f;
+             targetTop = rowStart * resolutionScale.y + ((fbHeight * resolutionScale.y) / 2.0f) - (targetHeight / 2.0f);
+         }
+@@ -484,15 +485,15 @@ namespace RT64 {
+         return texture == nullptr;
+     }
+ 
+-    void RenderTarget::computeScaledSize(uint32_t nativeWidth, uint32_t nativeHeight, hlslpp::float2 resolutionScale, uint32_t &scaledWidth, uint32_t &scaledHeight, uint32_t &misalignmentX) {
+-        const long nativeColorWidthClamped = std::clamp(lround(nativeWidth * resolutionScale.y), 1L, RenderTarget::MaxDimension);
++    void RenderTarget::computeScaledSize(uint32_t nativeWidth, uint32_t nativeHeight, hlslpp::float2 resolutionScale, float pixelScaleX, uint32_t &scaledWidth, uint32_t &scaledHeight, uint32_t &misalignmentX) {
++        const long nativeColorWidthClamped = std::clamp(lround(nativeWidth * pixelScaleX), 1L, RenderTarget::MaxDimension);
+         const long expandedColorWidthClamped = std::clamp(lround(nativeWidth * resolutionScale.x), 1L, RenderTarget::MaxDimension);
+         const long colorHeightClamped = std::clamp(lround(nativeHeight * resolutionScale.y), 1L, RenderTarget::MaxDimension);
+         scaledWidth = uint32_t(expandedColorWidthClamped);
+         scaledHeight = uint32_t(colorHeightClamped);
+ 
+         const long expandedPixels = std::labs(long(scaledWidth) - nativeColorWidthClamped) / 2;
+-        const long nativeAlignment = std::max(lround(resolutionScale.y), 1L);
++        const long nativeAlignment = std::max(lround(pixelScaleX), 1L);
+         misalignmentX = (nativeAlignment - (expandedPixels % nativeAlignment)) % nativeAlignment;
+     }
+ 
+diff --git a/src/render/rt64_render_target.h b/src/render/rt64_render_target.h
+index 82d8a36..8322bfa 100644
+--- a/src/render/rt64_render_target.h
++++ b/src/render/rt64_render_target.h
+@@ -41,11 +41,15 @@ namespace RT64 {
+         uint64_t textureRevision = 0;
+         Framebuffer::Type type = Framebuffer::Type::None;
+         hlslpp::float2 resolutionScale = { 1.0f, 1.0f };
++        float pixelScaleX = 1.0f; // One framebuffer pixel's width in target pixels before widening: resolutionScale.x / pixelScaleX is the widening.
+         uint32_t downsampleMultiplier = 1;
+         int32_t misalignX = 0;
+         int32_t invMisalignX = 0;
+         bool resolvedTextureDirty = false;
+         bool usesHDR = false;
++        uint64_t depthFrame = 0;             // Blitz: the frame this depth was last drawn with (rt64_framebuffer_renderer.cpp)
++        bool depthClearedThisFrame = false;  // whether that frame cleared all of it before drawing
++        uint32_t depthClearedFrames = 0;     // how many frames in a row did: nothing needs the last frame's depth then
+ 
+         RenderTarget(uint32_t addressForName, Framebuffer::Type type, const RenderMultisampling &multisampling, bool usesHDR);
+         ~RenderTarget();
+@@ -70,7 +74,7 @@ namespace RT64 {
+         RenderTexture *getResolvedTexture() const;
+         RenderTextureView *getResolvedTextureView() const;
+         bool isEmpty() const;
+-        static void computeScaledSize(uint32_t nativeWidth, uint32_t nativeHeight, hlslpp::float2 resolutionScale, uint32_t &scaledWidth, uint32_t &scaledHeight, uint32_t &misalignmentX);
++        static void computeScaledSize(uint32_t nativeWidth, uint32_t nativeHeight, hlslpp::float2 resolutionScale, float pixelScaleX, uint32_t &scaledWidth, uint32_t &scaledHeight, uint32_t &misalignmentX);
+         static hlslpp::float2 computeFixedResolutionScale(uint32_t nativeWidth, hlslpp::float2 resolutionScale);
+         static RenderFormat colorBufferFormat(bool usesHDR);
+         static RenderFormat depthBufferFormat();
+diff --git a/src/render/rt64_render_target_manager.h b/src/render/rt64_render_target_manager.h
+index 7368711..1b4f632 100644
+--- a/src/render/rt64_render_target_manager.h
++++ b/src/render/rt64_render_target_manager.h
+@@ -29,6 +29,7 @@ namespace RT64 {
+         std::unordered_map<uint64_t, RenderTarget *> overrideMap;
+         RenderMultisampling multisampling;
+         bool usesHDR = false;
++        float pixelScaleRatio = 1.0f; // The workload's pixelScaleX over its resolutionScale.y, for targets it only copies.
+ 
+         RenderTargetManager();
+         void setMultisampling(const RenderMultisampling &multisampling);
+diff --git a/src/render/rt64_texture_cache.cpp b/src/render/rt64_texture_cache.cpp
+index 447d5cb..a9de32a 100644
+--- a/src/render/rt64_texture_cache.cpp
++++ b/src/render/rt64_texture_cache.cpp
+@@ -31,6 +31,17 @@
+ namespace RT64 { extern std::atomic<uint64_t> statTextureSlots; }
+ 
+ namespace RT64 {
++    // 1: textures go in the map before the GPU has them (uploadThreadLoop). Live: "RT64 uploads 0|1". Android, for now.
++    static int uploadsEarlyAtStart() {
++        if (const char *v = getenv("BLITZ_UPLOAD_EARLY")) return atoi(v);
++#   if defined(__ANDROID__)
++        return 1;
++#   else
++        return 0;
++#   endif
++    }
++    static std::atomic<int> blitzUploadsEarly{uploadsEarlyAtStart()};
++
+     // ReplacementMap
+     
+     static const interop::float2 IdentityScale = { 1.0f, 1.0f };
+@@ -516,8 +527,15 @@ namespace RT64 {
+         loaderCommandList = copyWorker->commandQueue->createCommandList();
+         loaderCommandFence = copyWorker->device->createCommandFence();
+ 
+-        // Create the semaphore used to synchronize the copy and the direct command queues.
+-        copyToDirectSemaphore = directWorker->device->createCommandSemaphore();
++        // Each batch of uploads has its own command lists, and a semaphore to synchronize the copy and the direct command queues.
++        for (UploadSlot &slot : uploadSlots) {
++            slot.copyList = copyWorker->commandQueue->createCommandList();
++            slot.directList = directWorker->commandQueue->createCommandList();
++            slot.copyFence = copyWorker->device->createCommandFence();
++            slot.directFence = directWorker->device->createCommandFence();
++            slot.copyToDirect = directWorker->device->createCommandSemaphore();
++            freeUploadSlots.push_back(&slot);
++        }
+ 
+         // Create upload pool.
+         RenderPoolDesc poolDesc;
+@@ -527,6 +545,7 @@ namespace RT64 {
+         uploadResourcePool = directWorker->device->createPool(poolDesc);
+ 
+         // Create upload thread.
++        uploadFinishThread = std::make_unique<std::thread>(&TextureCache::uploadFinishLoop, this);
+         uploadThread = std::make_unique<std::thread>(&TextureCache::uploadThreadLoop, this);
+ 
+         // Create streaming threads.
+@@ -548,9 +567,20 @@ namespace RT64 {
+             uploadThread.reset();
+         }
+         
+-        descriptorSets.clear();
+-        tmemUploadResources.clear();
+-        replacementUploadResources.clear();
++        // The batches still on the GPU, then nothing.
++        {
++            std::unique_lock queueLock(uploadQueueMutex);
++            uploadFinishStop = true;
++        }
++
++        uploadSlotSubmitted.notify_all();
++        uploadFinishThread->join();
++        for (UploadSlot &slot : uploadSlots) {
++            slot.descriptorSets.clear();
++            slot.tmemUploadResources.clear();
++            slot.replacementUploadResources.clear();
++        }
++
+         uploadResourcePool.reset(nullptr);
+     }
+ 
+@@ -1097,6 +1127,24 @@ namespace RT64 {
+                 // Create new upload buffers and descriptor heaps to fill out the required size.
+                 const size_t queueSize = queueCopy.size();
+                 const uint64_t TMEMSize = 0x1000;
++
++                // Blitz: a batch's command lists, fence and buffers are its own until the GPU is done with it, so the next one doesn't
++                // wait for it (uploadFinishLoop).
++                blitzPhase(BlitzWatchTexture, "slot");
++                UploadSlot *slot = nullptr;
++                {
++                    std::unique_lock queueLock(uploadQueueMutex);
++                    uploadQueueFinished.wait(queueLock, [this]() { return !freeUploadSlots.empty(); });
++                    slot = freeUploadSlots.back();
++                    freeUploadSlots.pop_back();
++                }
++
++                blitzPhase(BlitzWatchTexture, "upload");
++                RenderCommandList *copyList = slot->copyList.get();
++                RenderCommandList *directList = slot->directList.get();
++                auto &tmemUploadResources = slot->tmemUploadResources;
++                auto &replacementUploadResources = slot->replacementUploadResources;
++                auto &descriptorSets = slot->descriptorSets;
+                 {
+                     std::unique_lock queueLock(uploadResourcePoolMutex);
+                     for (size_t i = tmemUploadResources.size(); i < queueSize; i++) {
+@@ -1111,7 +1159,7 @@ namespace RT64 {
+                 // Upload all textures in the queue using the copy worker. It's worth noting the usage of a copy worker during copy texture operations is intentional
+                 // to avoid issues with drivers that are not very explicit about where they execute the copy texture operations and end up causing subtle synchronization
+                 // issues that can't be accounted for. Using dedicated copy queues for these operations has shown to eliminate these issues entirely.
+-                copyWorker->commandList->begin();
++                copyList->begin();
+                 textureMapAdditions.clear();
+ 
+                 for (size_t i = 0; i < queueSize; i++) {
+@@ -1140,14 +1188,14 @@ namespace RT64 {
+                     beforeCopyBarriers.emplace_back(newTexture->tmem.get(), RenderTextureLayout::COPY_DEST);
+                 }
+ 
+-                copyWorker->commandList->barriers(RenderBarrierStage::COPY, beforeCopyBarriers);
++                copyList->barriers(RenderBarrierStage::COPY, beforeCopyBarriers);
+ 
+                 for (size_t i = 0; i < queueSize; i++) {
+                     const TextureUpload &upload = queueCopy[i];
+                     const uint32_t byteCount = uint32_t(upload.bytesTMEM.size());
+                     Texture *dstTexture = textureMapAdditions[i].texture;
+                     if (byteCount > 0) {
+-                        copyWorker->commandList->copyTextureRegion(
++                        copyList->copyTextureRegion(
+                             RenderTextureCopyLocation::Subresource(dstTexture->tmem.get()),
+                             RenderTextureCopyLocation::PlacedFootprint(tmemUploadResources[i].get(), RenderFormat::R8_UINT, byteCount, 1, 1, byteCount)
+                         );
+@@ -1215,7 +1263,7 @@ namespace RT64 {
+                         // Load the texture directly on this thread (operation was defined as Stall).
+                         else if (textureMap.replacementMap.fileSystems[resolvedPath.fileSystemIndex]->load(resolvedPath.relativePath, replacementBytes)) {
+                             replacementUploadResources.emplace_back();
+-                            replacementTexture = TextureCache::loadTextureFromBytes(copyWorker->device, copyWorker->commandList.get(), replacementBytes, replacementUploadResources.back());
++                            replacementTexture = TextureCache::loadTextureFromBytes(copyWorker->device, copyList, replacementBytes, replacementUploadResources.back());
+                             textureMapMutex.lock();
+                             textureMap.replacementMap.addLoadedTexture(replacementTexture, resolvedPath.fileSystemIndex, resolvedPath.relativePath, true);
+                             textureMapMutex.unlock();
+@@ -1240,20 +1288,20 @@ namespace RT64 {
+                     fprintf(stderr, "[textures] uploads %s\n", on ? "serial (the copy waited for)" : "on a semaphore");
+                     return on;
+                 }();
+-                const RenderCommandList *copyCommandList = copyWorker->commandList.get();
+-                RenderCommandSemaphore *syncSemaphore = copyToDirectSemaphore.get();
+-                copyWorker->commandList->end();
++                const RenderCommandList *copyCommandList = copyList;
++                RenderCommandSemaphore *syncSemaphore = slot->copyToDirect.get();
++                copyList->end();
+                 if (uploadSerial) {
+-                    copyWorker->commandQueue->executeCommandLists(&copyCommandList, 1, nullptr, 0, nullptr, 0, copyWorker->commandFence.get());
+-                    copyWorker->wait();
++                    copyWorker->commandQueue->executeCommandLists(&copyCommandList, 1, nullptr, 0, nullptr, 0, slot->copyFence.get());
++                    copyWorker->commandQueue->waitForCommandFence(slot->copyFence.get());
+                 }
+                 else {
+                     copyWorker->commandQueue->executeCommandLists(&copyCommandList, 1, nullptr, 0, &syncSemaphore, 1);
+                 }
+                 
+                 // Decode all textures using the direct worker and transition all textures to their final layouts.
+-                directWorker->commandList->begin();
+-                directWorker->commandList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, beforeDecodeBarriers);
++                directList->begin();
++                directList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, beforeDecodeBarriers);
+ 
+                 const ShaderRecord &textureDecode = shaderLibrary->textureDecode;
+                 bool pipelineSet = false;
+@@ -1261,8 +1309,8 @@ namespace RT64 {
+                     const TextureUpload &upload = queueCopy[i];
+                     if (upload.decodeTMEM) {
+                         if (!pipelineSet) {
+-                            directWorker->commandList->setPipeline(textureDecode.pipeline.get());
+-                            directWorker->commandList->setComputePipelineLayout(textureDecode.pipelineLayout.get());
++                            directList->setPipeline(textureDecode.pipeline.get());
++                            directList->setComputePipelineLayout(textureDecode.pipelineLayout.get());
+                         }
+ 
+                         interop::TextureDecodeCB decodeCB;
+@@ -1279,29 +1327,43 @@ namespace RT64 {
+                         const uint32_t ThreadGroupSize = 8;
+                         const uint32_t dispatchX = (decodeCB.Resolution.x + ThreadGroupSize - 1) / ThreadGroupSize;
+                         const uint32_t dispatchY = (decodeCB.Resolution.y + ThreadGroupSize - 1) / ThreadGroupSize;
+-                        directWorker->commandList->setComputePushConstants(0, &decodeCB);
+-                        directWorker->commandList->setComputeDescriptorSet(descriptorSets[i]->get(), 0);
+-                        directWorker->commandList->dispatch(dispatchX, dispatchY, 1);
++                        directList->setComputePushConstants(0, &decodeCB);
++                        directList->setComputeDescriptorSet(descriptorSets[i]->get(), 0);
++                        directList->dispatch(dispatchX, dispatchY, 1);
+ 
+                         afterDecodeBarriers.emplace_back(RenderTextureBarrier(textureMapAdditions[i].texture->texture.get(), RenderTextureLayout::SHADER_READ));
+                     }
+                 }
+ 
+                 if (!afterDecodeBarriers.empty()) {
+-                    directWorker->commandList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, afterDecodeBarriers);
++                    directList->barriers(RenderBarrierStage::GRAPHICS_AND_COMPUTE, afterDecodeBarriers);
+                 }
+ 
+                 // Execute the direct worker but make it wait for the copy worker to finish first.
+-                const RenderCommandList *directCommandList = directWorker->commandList.get();
+-                directWorker->commandList->end();
+-                directWorker->commandQueue->executeCommandLists(&directCommandList, 1, uploadSerial ? nullptr : &syncSemaphore, uploadSerial ? 0u : 1u, nullptr, 0, directWorker->commandFence.get());
+-                blitzPhase(BlitzWatchTexture, "gpu");
+-                directWorker->wait();
+-                blitzPhase(BlitzWatchTexture, "upload");
++                const RenderCommandList *directCommandList = directList;
++                directList->end();
++                directWorker->commandQueue->executeCommandLists(&directCommandList, 1, uploadSerial ? nullptr : &syncSemaphore, uploadSerial ? 0u : 1u, nullptr, 0, slot->directFence.get());
++
++                // Blitz: the gfx thread needs the textures in the map, not on the GPU, and the GPU can be a whole frame behind (a
++                // camera cut on an onn tablet, 2026-12-24: 30 to 70 ms of waiting, for as few as two textures, and the game missed its
++                // vblank). Early: in the map as soon as the work is submitted; the workload thread waits for the GPU to have them
++                // right before it submits the draws, so nothing is drawn with a texture that isn't there yet.
++                const bool early = blitzUploadsEarly.load(std::memory_order_relaxed) != 0;
++
++                // Counted before they're in the map, so a thread that finds one there also sees there's a batch to wait for.
++                {
++                    std::unique_lock queueLock(uploadQueueMutex);
++                    slot->batch = ++uploadsSubmitted;
++                    submittedUploadSlots.push_back(slot);
++                }
++
++                uploadSlotSubmitted.notify_all();
++                if (!early) {
++                    blitzPhase(BlitzWatchTexture, "gpu");
++                    waitForUploadsFinished();
++                    blitzPhase(BlitzWatchTexture, "upload");
++                }
+ 
+-                // Delete all the resources used during the upload of replacements.
+-                replacementUploadResources.clear();
+-                
+                 // Add all the textures to the map once they're ready.
+                 {
+                     std::unique_lock lock(textureMapMutex);
+@@ -1330,6 +1392,36 @@ namespace RT64 {
+         }
+     }
+ 
++    // Blitz: waits for the GPU to finish each batch, in the order they went out, and hands its slot back.
++    void TextureCache::uploadFinishLoop() {
++        Thread::setCurrentThreadName("RT64 Uploaded");
++        while (true) {
++            UploadSlot *slot = nullptr;
++            {
++                std::unique_lock queueLock(uploadQueueMutex);
++                uploadSlotSubmitted.wait(queueLock, [this]() { return !submittedUploadSlots.empty() || uploadFinishStop; });
++                if (submittedUploadSlots.empty()) {
++                    return;
++                }
++
++                slot = submittedUploadSlots.front();
++                submittedUploadSlots.pop_front();
++            }
++
++            directWorker->commandQueue->waitForCommandFence(slot->directFence.get());
++
++            // Delete all the resources used during the upload of replacements.
++            slot->replacementUploadResources.clear();
++            {
++                std::unique_lock queueLock(uploadQueueMutex);
++                uploadsFinished = slot->batch;
++                freeUploadSlots.push_back(slot);
++            }
++
++            uploadQueueFinished.notify_all();
++        }
++    }
++
+     void TextureCache::queueGPUUploadTMEM(uint64_t hash, uint64_t creationFrame, const uint8_t *bytes, int bytesCount, int width, int height, uint32_t tlut, const LoadTile &loadTile, bool decodeTMEM) {
+         assert(!decodeTMEM || ((width > 0) && (height > 0)));
+ 
+@@ -1352,6 +1444,21 @@ namespace RT64 {
+     }
+ 
+     void TextureCache::waitForGPUUploads() {
++        std::unique_lock queueLock(uploadQueueMutex);
++        uploadQueueFinished.wait(queueLock, [this]() {
++            return uploadQueue.empty() && (uploadsFinished == uploadsSubmitted);
++        });
++    }
++
++    void TextureCache::waitForUploadsFinished() {
++        std::unique_lock queueLock(uploadQueueMutex);
++        const uint64_t batch = uploadsSubmitted;
++        uploadQueueFinished.wait(queueLock, [this, batch]() {
++            return uploadsFinished >= batch;
++        });
++    }
++
++    void TextureCache::waitForUploadsPublished() {
+         const char *phaseBefore = blitzPhaseNow(BlitzWatchGfx);
+         blitzPhase(BlitzWatchGfx, "uploads");
+         const auto waitStart = std::chrono::steady_clock::now();
+@@ -1875,7 +1982,15 @@ namespace RT64 {
+         std::unique_lock lock(textureMapMutex);
+         lockCounter--;
+ 
+-        if (lockCounter == 0) {
++        // Not while a batch that's already in the map is still on its way to the GPU: the next call deletes them. Asked with the map
++        // locked, so whatever that batch evicted is only seen here together with the batch.
++        bool uploading;
++        {
++            std::unique_lock queueLock(uploadQueueMutex);
++            uploading = (uploadsFinished != uploadsSubmitted);
++        }
++
++        if ((lockCounter == 0) && !uploading) {
+             // Delete evicted textures from texture map.
+             for (Texture *texture : textureMap.evictedTextures) {
+                 delete texture;
+@@ -1942,3 +2057,5 @@ namespace RT64 {
+ extern "C" void blitz_rt64_flush_textures() {
+     RT64::TextureCache::blitzFlushOnce();
+ }
++
++extern "C" void blitz_rt64_uploads_early(int on) { RT64::blitzUploadsEarly = on; }
+diff --git a/src/render/rt64_texture_cache.h b/src/render/rt64_texture_cache.h
+index f53e27b..a859d33 100644
+--- a/src/render/rt64_texture_cache.h
++++ b/src/render/rt64_texture_cache.h
+@@ -4,6 +4,9 @@
+ 
+ #pragma once
+ 
++#include <array>
++#include <deque>
++
+ #include <atomic>
+ #include <condition_variable>
+ #include <filesystem>
+@@ -200,16 +203,32 @@ namespace RT64 {
+             void loop();
+         };
+ 
++        // One batch of uploads, from its recording until the GPU is done with it.
++        struct UploadSlot {
++            std::unique_ptr<RenderCommandList> copyList, directList;
++            std::unique_ptr<RenderCommandFence> copyFence, directFence;
++            std::unique_ptr<RenderCommandSemaphore> copyToDirect;
++            std::vector<std::unique_ptr<RenderBuffer>> tmemUploadResources;
++            std::vector<std::unique_ptr<RenderBuffer>> replacementUploadResources;
++            std::vector<std::unique_ptr<TextureDecodeDescriptorSet>> descriptorSets;
++            uint64_t batch = 0;
++        };
++
+         const ShaderLibrary *shaderLibrary;
+         std::vector<TextureUpload> uploadQueue;
+         std::vector<ReplacementResolvedPath> resolvedPathQueue;
+         std::vector<StreamResult> streamResultQueue;
+-        std::vector<std::unique_ptr<RenderBuffer>> tmemUploadResources;
+-        std::vector<std::unique_ptr<RenderBuffer>> replacementUploadResources;
+-        std::vector<std::unique_ptr<TextureDecodeDescriptorSet>> descriptorSets;
+         std::mutex uploadQueueMutex;
+         std::condition_variable uploadQueueChanged;
+         std::condition_variable uploadQueueFinished;
++        // Under uploadQueueMutex: the batches that went to the GPU, how many of those it's done with, and their slots.
++        uint64_t uploadsSubmitted = 0, uploadsFinished = 0;
++        std::array<UploadSlot, 4> uploadSlots;
++        std::vector<UploadSlot *> freeUploadSlots;
++        std::deque<UploadSlot *> submittedUploadSlots;
++        std::condition_variable uploadSlotSubmitted;
++        std::unique_ptr<std::thread> uploadFinishThread;
++        bool uploadFinishStop = false;
+         std::unique_ptr<std::thread> uploadThread;
+         std::atomic<bool> uploadThreadRunning;
+         std::stack<StreamDescription> streamDescStack;
+@@ -226,7 +245,6 @@ namespace RT64 {
+         RenderWorker *copyWorker;
+         std::unique_ptr<RenderCommandList> loaderCommandList;
+         std::unique_ptr<RenderCommandFence> loaderCommandFence;
+-        std::unique_ptr<RenderCommandSemaphore> copyToDirectSemaphore;
+         std::unique_ptr<RenderPool> uploadResourcePool;
+         std::mutex uploadResourcePoolMutex;
+         uint32_t lockCounter;
+@@ -237,8 +255,11 @@ namespace RT64 {
+         TextureCache(RenderWorker *directWorker, RenderWorker *copyWorker, uint32_t threadCount, const ShaderLibrary *shaderLibrary);
+         ~TextureCache();
+         void uploadThreadLoop();
++        void uploadFinishLoop();
+         void queueGPUUploadTMEM(uint64_t hash, uint64_t creationFrame, const uint8_t *bytes, int bytesCount, int width, int height, uint32_t tlut, const LoadTile &loadTile, bool decodeTMEM);
+-        void waitForGPUUploads();
++        void waitForGPUUploads();         // every texture asked for is in the map, and the GPU has it
++        void waitForUploadsPublished();   // in the map; the GPU may still be at it: waitForUploadsFinished before drawing with them
++        void waitForUploadsFinished();    // the GPU has every texture that was in the map when this was called
+         void addResolvedPaths(uint64_t hash, uint32_t width, uint32_t height, uint32_t tlut, const LoadTile &loadTile, const std::vector<uint8_t> &bytesTMEM, bool decodeTMEM, std::vector<ReplacementResolvedPath> &resolvedPaths, uint64_t exclusiveDbHash = 0);
+         bool useTexture(uint64_t hash, uint64_t submissionFrame, uint32_t &textureIndex, interop::float2 &textureScale, interop::float3 &textureDimensions, bool &textureReplaced, bool &hasMipmaps, bool &shiftedByHalf);
+         bool useTexture(uint64_t hash, uint64_t submissionFrame, uint32_t &textureIndex);
+diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
+index bcf1d22..eed0170 100644
+--- a/src/render/rt64_vi_renderer.cpp
++++ b/src/render/rt64_vi_renderer.cpp
+@@ -46,6 +46,10 @@ namespace RT64 {
+     // border colour at each side, and the rounded scissor can stop short of the window's edge: on two screens they show as a
+     // line down each side (team, RG DS). The game sets it (ds_view.cpp); 0 leaves the picture as it was.
+     extern "C" { volatile int blitz_edge_trim_px = 0; }
++    // Blitz: the game never draws its frame's last row, so every picture had a dark line along the bottom, 4 to 5 px on a
++    // 1080 screen and in every clip (team, Retroid Pocket Duo and Mac, 2026-12-24). That row, and what filtering spreads of it,
++    // goes past the picture's bottom edge. "RT64 bottom 0" shows it again.
++    extern "C" { volatile int blitz_bottom_trim = 1; }
+ 
+     void VIRenderer::render(const RenderParams &p) {
+         const ShaderRecord *shader = nullptr;
+@@ -75,7 +79,7 @@ namespace RT64 {
+ 
+         RenderViewport viewport;
+         RenderRect scissor;
+-        getViewportAndScissor(p.swapChain, *p.vi, p.resolutionScale, p.downsamplingScale, p.removeBlackBorders, viewport, scissor);
++        getViewportAndScissor(p.swapChain, *p.vi, p.resolutionScale, p.pixelScaleX, p.downsamplingScale, p.removeBlackBorders, viewport, scissor);
+         if (p.fit && !p.part && !p.stored && (p.targetWidth > 0) && (p.targetHeight > 0)) {
+             // What the window shows (the scissor) scaled about the target's middle so it fits whole: the viewport moves with it.
+             const float targetWidth = float(p.targetWidth);
+@@ -150,11 +154,16 @@ namespace RT64 {
+             if (scissor.right >= edgeLeft + int32_t(targetWidth) - 2) scissor.right = edgeLeft + int32_t(targetWidth);
+         }
+ 
+-        // The same at the bottom, for the picture over two screens: the game's last rows are its border colour too, ~10 px
+-        // under a Surface Duo's lower screen, and they flickered (team, 2026-11-26). Every screen's part takes the same stretch
+-        // from the picture's top, so the halves still meet at the hinge.
+-        if ((trim > 0.0f) && p.part && !p.stored && (viewport.height > 8.0f * trim)) {
+-            viewport.height += trim;
++        // The bottom: the picture stretched down from its top, the scissor left alone, so the last row falls outside it. The
++        // same share for every part of a picture over two screens, so the halves still meet at the hinge; there the trim above
++        // can be the larger (a Surface Duo's lower screen flickered, the team, 2026-11-26).
++        if (!p.stored) {
++            const float rows = std::max(float(p.vi->fbSize().y), 1.0f);
++            float down = ((blitz_bottom_trim != 0) && (rows > 100.0f)) ? (viewport.height * 1.25f / (rows - 1.25f)) : 0.0f;
++            if ((trim > 0.0f) && p.part && (viewport.height > 8.0f * trim)) {
++                down = std::max(down, trim);
++            }
++            viewport.height += down;
+         }
+ 
+         p.commandList->setViewports(viewport);
+@@ -194,7 +203,7 @@ namespace RT64 {
+         p.commandList->drawInstanced(3, 1, 0, 0);
+     }
+ 
+-    void VIRenderer::getViewportAndScissor(const RenderSwapChain *swapChain, const VI &vi, hlslpp::float2 resolutionScale, uint32_t downsamplingScale, bool removeBlackBorders, RenderViewport &viewport, RenderRect &scissor) {
++    void VIRenderer::getViewportAndScissor(const RenderSwapChain *swapChain, const VI &vi, hlslpp::float2 resolutionScale, float pixelScaleX, uint32_t downsamplingScale, bool removeBlackBorders, RenderViewport &viewport, RenderRect &scissor) {
+         // We define three different coordinate spaces to work with to translate the VI parameters into the Window.
+         //
+         // VideoSD: This corresponds to the SD TV Scanline space, which is what the VI natively works on.
+@@ -213,8 +222,8 @@ namespace RT64 {
+         if (removeBlackBorders) {
+             // Give the virtual TV the shape the VI shows the buffer at (VI::displayAspectRatio), not the buffer's own
+             // width/height: a 512x256 buffer that the VI stretches over a 4:3 screen must not be letterboxed to 2:1.
+-            // Keep the widening chosen for the frame (Expand): resolutionScale.x / resolutionScale.y is its aspect ratio scale.
+-            hdSize.x = hdSize.y * vi.displayAspectRatio() * (resolutionScale.x / resolutionScale.y);
++            // Keep the widening chosen for the frame (Expand): resolutionScale.x / pixelScaleX is its aspect ratio scale.
++            hdSize.x = hdSize.y * vi.displayAspectRatio() * (resolutionScale.x / pixelScaleX);
+         }
+         const hlslpp::float2 windowSize = { float(swapChain->getWidth()), float(swapChain->getHeight()) };
+ 
+diff --git a/src/render/rt64_vi_renderer.h b/src/render/rt64_vi_renderer.h
+index 07e4b1a..b7fc51e 100644
+--- a/src/render/rt64_vi_renderer.h
++++ b/src/render/rt64_vi_renderer.h
+@@ -23,6 +23,7 @@ namespace RT64 {
+             const ShaderLibrary *shaderLibrary = nullptr;
+             RenderFormat textureFormat = RenderFormat::UNKNOWN;
+             hlslpp::float2 resolutionScale;
++            float pixelScaleX = 1.0f;  // RenderTarget::pixelScaleX
+             uint32_t downsamplingScale = 0;
+             uint32_t textureWidth = 0;
+             uint32_t textureHeight = 0;
+@@ -58,6 +59,6 @@ namespace RT64 {
+         VIRenderer();
+         ~VIRenderer();
+         void render(const RenderParams &p);
+-        static void getViewportAndScissor(const RenderSwapChain *swapChain, const VI &vi, hlslpp::float2 resolutionScale, uint32_t downsamplingScale, bool removeBlackBorders, RenderViewport &viewport, RenderRect &scissor);
++        static void getViewportAndScissor(const RenderSwapChain *swapChain, const VI &vi, hlslpp::float2 resolutionScale, float pixelScaleX, uint32_t downsamplingScale, bool removeBlackBorders, RenderViewport &viewport, RenderRect &scissor);
+     };
+ };
+\ No newline at end of file
+diff --git a/src/shaders/RasterPS.hlsl b/src/shaders/RasterPS.hlsl
+index 731f182..16b3a1f 100644
+--- a/src/shaders/RasterPS.hlsl
++++ b/src/shaders/RasterPS.hlsl
+@@ -100,7 +100,7 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+             dz = instanceRDPParams[instanceIndex].primDepth.y;
+         }
+         else {
+-            dz = (abs(ddx(vertexPosition.z)) + abs(ddy(vertexPosition.z))) * FbParams.resolutionScale.y;
++            dz = abs(ddx(vertexPosition.z)) * FbParams.pixelScaleX + abs(ddy(vertexPosition.z)) * FbParams.resolutionScale.y;
+         }
+ 
+         // Perform the decal depth tolerance check.
+@@ -117,18 +117,20 @@ LIBRARY_EXPORT bool RasterPS(const RenderParams rp, float4 vertexPosition, float
+     if (!renderFlagUpscale2D(rp.flags)) {
+         float2 screenPos = floor(vertexPosition.xy);
+         screenPos.x += FbParams.horizontalMisalignment;
+-        lowResUV -= fmod(screenPos.xy, FbParams.resolutionScale.yy) * float2(ddxVertexUV.x, ddyVertexUV.y);
++        lowResUV -= fmod(screenPos.xy, float2(FbParams.pixelScaleX, FbParams.resolutionScale.y)) * float2(ddxVertexUV.x, ddyVertexUV.y);
+     }
+     
+     int tileIndex0 = 0;
+     int tileIndex1 = 1;
+     float lodFraction;
+-    float lodScale = 1.0f;
++    float2 lodDdxUV = ddxVertexUV;
++    float2 lodDdyUV = ddyVertexUV;
+     if (!renderFlagUpscaleLOD(rp.flags)) {
+-        lodScale = FbParams.resolutionScale.y;
++        lodDdxUV *= FbParams.pixelScaleX;
++        lodDdyUV *= FbParams.resolutionScale.y;
+     }
+     
+-    computeLOD(otherMode, instanceRenderIndices[gConstants.renderIndex].rdpTileCount, instanceRDPParams[instanceIndex].primLOD, lodScale, ddxVertexUV, ddyVertexUV, tileIndex0, tileIndex1, lodFraction);
++    computeLOD(otherMode, instanceRenderIndices[gConstants.renderIndex].rdpTileCount, instanceRDPParams[instanceIndex].primLOD, 1.0f, lodDdxUV, lodDdyUV, tileIndex0, tileIndex1, lodFraction);
+ 
+     float4 texVal0 = float4(0.0f, 0.0f, 0.0f, 1.0f);
+     float4 texVal1 = float4(0.0f, 0.0f, 0.0f, 1.0f);
+diff --git a/src/shared/rt64_framebuffer_params.h b/src/shared/rt64_framebuffer_params.h
+index f5ef627..3971858 100644
+--- a/src/shared/rt64_framebuffer_params.h
++++ b/src/shared/rt64_framebuffer_params.h
+@@ -13,6 +13,7 @@ namespace interop {
+         float2 resolution;
+         float2 resolutionScale;
+         float horizontalMisalignment;
++        float pixelScaleX; // How many target pixels wide one framebuffer pixel is, before any widening (resolutionScale.y unless the width is fitted to the screen).
+     };
+ #ifdef HLSL_CPU
+ };

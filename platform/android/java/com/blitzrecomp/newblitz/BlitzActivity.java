@@ -1326,6 +1326,27 @@ public class BlitzActivity extends SDLActivity {
                 + " pss " + (x.getPss() >> 10) + " MB rss " + (x.getRss() >> 10) + " MB: " + x.getDescription();
     }
 
+    // A freeze ("New Blitz isn't responding"): Android's own dump of what every thread was waiting for, kept once in the app
+    // folder as freeze-<pid>-<time>.txt.gz, the newest three. It's the only thing that says which locks were crossed.
+    private void keepFreezeTrace(ApplicationExitInfo x) {
+        try (InputStream in = x.getTraceInputStream()) {
+            if (in == null || x.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE) return;  // a crash's is a tombstone, not text
+            File out = new File(appFolder(), "freeze-" + x.getPid() + "-" + x.getTimestamp() / 1000 + ".txt.gz");
+            if (out.isFile()) return;
+            try (OutputStream o = new java.util.zip.GZIPOutputStream(new FileOutputStream(out))) {
+                byte[] buf = new byte[1 << 16];
+                long left = 16 << 20;
+                for (int n; left > 0 && (n = in.read(buf)) > 0; left -= n) o.write(buf, 0, n);
+            }
+            report("[device] freeze trace kept: " + out.getName() + ", " + out.length() + " bytes");
+            File[] kept = appFolder().listFiles((d, n) -> n.startsWith("freeze-") && n.endsWith(".txt.gz"));
+            if (kept != null && kept.length > 3) {
+                java.util.Arrays.sort(kept, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+                for (int i = 0; i < kept.length - 3; i++) kept[i].delete();
+            }
+        } catch (Exception e) { report("[device] freeze trace: " + e); }
+    }
+
     // The end of a log, into something being sent. Stale: not from the launch being reported, and it says so.
     private static void writeLogTail(OutputStream o, File log, boolean stale) throws java.io.IOException {
         if (!log.isFile()) return;
@@ -1397,6 +1418,7 @@ public class BlitzActivity extends SDLActivity {
                 List<ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(null, 0, 3);
                 for (ApplicationExitInfo x : exits) {
                     report("[device] earlier exit: " + describeExit(x));
+                    keepFreezeTrace(x);
                 }
             } catch (Exception e) { report("[device] exit reasons: " + e); }
         }

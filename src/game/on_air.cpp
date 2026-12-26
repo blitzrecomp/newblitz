@@ -10,9 +10,12 @@
 //    (gfx_ext.cpp's hide_sprite). The game goes on as if it were there, and its own word for whether it's up (0x80367D90,
 //    0: shown) says when ours is. Its down and distance (1ST AND 30) goes too, while ours is saying it.
 //  - Anything missing (the art, a font, a team's letters), or a picture this can't draw on (two screens' tall view, a clip
-//    being recorded, which has no menus or overlays in it), and the game's own score stays. Never both, never neither:
+//    of both screens), and the game's own score stays. Never both, never neither:
 //    `cover` is what the game thread hides by, and the bug is put up or taken down a few frames after it changes, once
 //    those frames have reached the screen.
+//  - A clip being recorded (Creator Mode) has no menus or overlays in it, but it has the bug: the same one, put together
+//    here a second time for the clip's own size and shape, where television has it (none of the touch controls' squeezing),
+//    and drawn into each of its frames (recompui::set_clip_pictures).
 //  - What the game pops up after a play (14 YARD PASS, FIRST DOWN!, INTERCEPTION) shows on the bug's card instead: its
 //    words are read from the very sprites that aren't drawn, so the two can't disagree, and nothing else about them
 //    changes (the game still runs them: their sounds, and how long they hold it up). TOUCHDOWN! stays, over the field.
@@ -43,6 +46,9 @@
 #include "SDL2/SDL.h"
 
 #include "../../lib/rt64/src/contrib/stb/stb_image.h"  // declarations only; RT64 builds the decoder
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "../../lib/rt64/src/contrib/stb/stb_truetype.h"  // the words in a clip
 #include "recomp.h"
 #include "../main/recorder.h"
 #include "recompui/recompui.h"
@@ -391,8 +397,13 @@ namespace {
     }
 
     // One group on screen: its picture and its words.
+    struct Fading {
+        bool up = false;      // wanted
+        float at = 0.0f;      // 0 away, 1 up
+        Uint32 last = 0;
+    };
     struct Words { const Layer* layer = nullptr; Label* label = nullptr; Label* shadow = nullptr; std::string text; bool on = true; };
-    struct Shown {
+    struct Shown : Fading {
         const Group* group = nullptr;
         Element* holder = nullptr;
         Image* image = nullptr;
@@ -402,10 +413,7 @@ namespace {
         std::string texture;  // the queued picture's name
         std::vector<Words> words;
         std::string baked;    // what the picture was made from
-        bool up = false;      // wanted
-        float at = 0.0f;      // 0 away, 1 up
         bool displayed = false;
-        Uint32 last = 0;
         std::string placed;
     };
 
@@ -504,11 +512,10 @@ namespace {
         float x = 0, y = 0, w = 0, h = 0;  // the picture itself, in the UI's units
         float whole = 1;                   // scale, before a bug at the bottom is made to fit its room
     };
-    bool place_for(SDL_Window* window, bool tv, Place& out) {
-        int w = 0, h = 0;
-        SDL_GetWindowSizeInPixels(window, &w, &h);
+    // The game's picture, that shape, in the middle of w x h (the window, or a clip).
+    bool place_in(int w, int h, float ratio, bool tv, Place& out) {
         if (w <= 0 || h <= 0) return false;
-        const float ratio = blitz::game_picture_ratio(window), dp = 1080.0f / (float)h;
+        const float dp = 1080.0f / (float)h;
         if (!std::isfinite(ratio) || ratio < 1.0f) return false;
         float pw = (float)w, ph = (float)h;
         if (pw / ph > ratio) pw = ph * ratio;
@@ -533,10 +540,15 @@ namespace {
         if (tv) out.size += "/tv";
         return true;
     }
+    bool place_for(SDL_Window* window, bool tv, Place& out) {
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(window, &w, &h);
+        return place_in(w, h, blitz::game_picture_ratio(window), tv, out);
+    }
 
     // A layout for the bottom of the screen in the picture's middle, whatever the picture's shape (they're drawn for 16:9 and
     // 4:3); on a phone's touch controls, small enough for the room between them.
-    void place_bottom(Place& place, const Package& p) {
+    void place_bottom(Place& place, const Package& p, bool touch) {
         int left = p.w, right = 0;
         for (const char* name : {"bug", "mini"}) {
             auto g = p.groups.find(name);
@@ -548,7 +560,7 @@ namespace {
         if (wide <= 0.0f) return;
         float middle = place.x + place.w * 0.5f, scale = std::min(place.scale, place.w * 0.98f / wide);
         float a = 0, b = 0;
-        if (blitz::touch_controls_touch_mode() && blitz::touch_controls_middle(&a, &b) && b - a > 100.0f) {
+        if (touch && blitz::touch_controls_middle(&a, &b) && b - a > 100.0f) {
             constexpr float least = 0.6f;  // any smaller and it can't be read: then it goes under the buttons' edges
             const float centred = 2.0f * std::min(middle - a, b - middle) / wide;
             if (centred >= 0.68f * place.scale) scale = std::min(scale, centred);
@@ -643,6 +655,8 @@ namespace {
         rails = size >= 0.8f ? 1 : 2;
     }
 
+    void hide_clip();
+
     // Everything off the screen (context closed).
     void hide_all() {
         if (field.context_shown) {
@@ -650,6 +664,7 @@ namespace {
             field.context_shown = false;
         }
         for (auto& [name, s] : field.shown) { s.at = 0.0f; s.up = false; }
+        hide_clip();
     }
 
     // The teams' marks and colours.
@@ -734,33 +749,44 @@ namespace {
         return flags;
     }
 
+    // Is a group up? player: whose turbo meter it is, or -1.
+    bool wanted(const Scene& sc, const std::string& name, int player) {
+        const auto net = sc.flags.find("network");
+        const bool network = net != sc.flags.end() && net->second;
+        return sc.up && (name.rfind("event", 0) == 0 ? name == sc.look
+                         : player >= 0 ? sc.own_meters && sc.meters[(size_t)player] >= 0.0f
+                         : sc.alone && name != "bug" ? name == "station" && network
+                         : name == "mini" ? !sc.full
+                         : name == "bug" ? sc.full
+                         : sc.full && (!sc.touch || network));
+    }
+
+    // On its way there or away. was_up: a bug was up a moment ago, so another takes its place at once.
+    void fade(Fading& s, const std::string& name, bool want, const Scene& sc, bool was_up, Uint32 now) {
+        if (want != s.up) { s.up = want; s.last = now; }
+        const bool event = name.rfind("event", 0) == 0;
+        const float rate = event ? (want ? 110.0f : 90.0f) : (want ? 150.0f : 100.0f);
+        const float step = (float)(now - s.last) / rate;
+        s.last = now;
+        s.at = std::clamp(s.at + (want ? step : -step), 0.0f, 1.0f);
+        // The bug and its small version change places at once: no moment with neither.
+        if (name == "bug" || name == "mini") {
+            if (sc.up && !want) s.at = 0.0f;
+            if (want && was_up) s.at = 1.0f;
+        }
+        // The game cuts to play select, a pause or its doors, and its own score goes at once: so does the bug.
+        if (!sc.up && !sc.alone) s.at = 0.0f;
+    }
+
     // One frame of a bug on its stage: whether any of it's up.
     bool draw(Stage& st, const Scene& sc, Uint32 now) {
         st.context.open();
         bool any = false;
-        const auto net = sc.flags.find("network");
-        const bool network = net != sc.flags.end() && net->second;
         for (auto& [name, s] : st.shown) {
             const bool event = name.rfind("event", 0) == 0, meter = s.fill != nullptr;
             const size_t player = meter ? (size_t)(name.back() - '1') : 0;
-            const bool want = sc.up && (event   ? name == sc.look
-                                     : meter ? sc.own_meters && sc.meters[player] >= 0.0f
-                                     : sc.alone && name != "bug" ? name == "station" && network
-                                     : name == "mini" ? !sc.full
-                                     : name == "bug" ? sc.full
-                                     : sc.full && (!sc.touch || network));
-            if (want != s.up) { s.up = want; s.last = now; }
-            const float rate = event ? (want ? 110.0f : 90.0f) : (want ? 150.0f : 100.0f);
-            const float step = (float)(now - s.last) / rate;
-            s.last = now;
-            s.at = std::clamp(s.at + (want ? step : -step), 0.0f, 1.0f);
-            // The bug and its small version change places at once: no moment with neither.
-            if (name == "bug" || name == "mini") {
-                if (sc.up && !want) s.at = 0.0f;
-                if (want && st.context_shown && now - st.last_up < 400) s.at = 1.0f;
-            }
-            // The game cuts to play select, a pause or its doors, and its own score goes at once: so does the bug.
-            if (!sc.up && !sc.alone) s.at = 0.0f;
+            const bool want = wanted(sc, name, meter ? (int)player : -1);
+            fade(s, name, want, sc, st.context_shown && now - st.last_up < 400, now);
             const bool display = s.at > 0.0f;
             any = any || display;
             if (display != s.displayed) {
@@ -884,6 +910,193 @@ namespace {
         st.context.close();
         return any;
     }
+    // ---- In a clip (Creator Mode) ---------------------------------------------------------------------------------------
+    // The bug again for the clip being recorded, whose frames have none of the UI: laid out for the clip's own size and
+    // shape, each group one picture with its words in it, drawn over the game's by the recorder.
+    struct ClipPart : Fading {
+        std::string plate_key, key;  // what they were made from
+        Pixels plate;                // the group without its words
+        uint64_t id = 0;
+        std::shared_ptr<const std::vector<uint8_t>> rgba;
+    };
+    struct Clip {
+        std::unique_ptr<Package> package;
+        std::string failed;
+        std::map<std::string, ClipPart> parts;
+        Uint32 last_up = 0;
+        bool shown = false;
+    } clip;
+
+    void hide_clip() {
+        if (!clip.shown) return;
+        clip.shown = false;
+        for (auto& [name, s] : clip.parts) { s.at = 0.0f; s.up = false; }
+        recompui::set_clip_pictures({});
+    }
+
+    const stbtt_fontinfo* font_file(const std::string& key) {
+        struct File { std::vector<uint8_t> bytes; stbtt_fontinfo info{}; bool ok = false; };
+        static std::map<std::string, File> files;
+        auto [it, fresh] = files.try_emplace(key);
+        File& file = it->second;
+        if (fresh) {
+            std::ifstream f(styles_dir() / "fonts" / (fonts().at(key).family + ".ttf"), std::ios::binary);
+            file.bytes.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            file.ok = !file.bytes.empty() && stbtt_InitFont(&file.info, file.bytes.data(), stbtt_GetFontOffsetForIndex(file.bytes.data(), 0)) != 0;
+            if (!file.ok) fprintf(stderr, "[on air] clip: can't read the font %s\n", key.c_str());
+        }
+        return file.ok ? &file.info : nullptr;
+    }
+
+    // A layer's words, in the middle of its box as the screen's label has them (a line as high as the box), down by dy.
+    void write_words(Pixels& out, const Layer& l, const std::string& text, Rgba ink, float dy) {
+        const stbtt_fontinfo* font = font_file(l.font);
+        if (font == nullptr || text.empty()) return;
+        const float em = stbtt_ScaleForMappingEmToPixels(font, l.px), fit = squeeze(l, text);
+        int ascent = 0, descent = 0, gap = 0;
+        stbtt_GetFontVMetrics(font, &ascent, &descent, &gap);
+        const float a = std::ceil((float)ascent * em), d = std::ceil((float)-descent * em);
+        const float base = std::round((float)l.box.y + ((float)l.box.h - (a + d)) * 0.5f + a + dy);
+        float width = 0;
+        for (unsigned char c : text) {
+            int advance = 0, bearing = 0;
+            stbtt_GetCodepointHMetrics(font, c, &advance, &bearing);
+            width += (float)advance * em * fit;
+        }
+        float pen = (float)l.box.x + ((float)l.box.w - width) * 0.5f;
+        std::vector<uint8_t> mask;
+        for (unsigned char c : text) {
+            int advance = 0, bearing = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            stbtt_GetCodepointHMetrics(font, c, &advance, &bearing);
+            const float left = std::floor(pen), part = pen - left;
+            stbtt_GetCodepointBitmapBoxSubpixel(font, c, em * fit, em, part, 0, &x0, &y0, &x1, &y1);
+            const int w = x1 - x0, h = y1 - y0;
+            if (w > 0 && h > 0) {
+                mask.assign((size_t)w * (size_t)h, 0);
+                stbtt_MakeCodepointBitmapSubpixel(font, mask.data(), w, h, w, em * fit, em, part, 0, c);
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        const uint8_t m = mask[(size_t)y * (size_t)w + (size_t)x];
+                        if (m == 0) continue;
+                        const float s[4] = {(float)ink.r, (float)ink.g, (float)ink.b, (float)m / 255.0f * (float)ink.a / 255.0f};
+                        blend(out, (int)left + x0 + x, (int)base + y0 + y, s);
+                    }
+                }
+            }
+            pen += (float)advance * em * fit;
+        }
+    }
+
+    // A group's picture, made again only when something in it changed.
+    void paint_clip_part(ClipPart& s, const Package& p, const Group& g, const Scene& sc, int player) {
+        Palette pal = sc.pal;
+        for (const auto& [k, v] : g.palette) pal[k] = hex(v);
+        const auto on = [&](const Layer& l) { auto f = sc.flags.find(l.when); return f != sc.flags.end() && f->second; };
+        const auto named = [](Rgba c) { char t[12]; snprintf(t, sizeof(t), "%02x%02x%02x", c.r, c.g, c.b); return std::string(t); };
+        std::string plate_key, key;
+        for (const Layer& l : g.layers) {
+            if (l.sprite.empty() && l.runtime.empty()) {
+                auto d = sc.data.find(l.field);
+                if (on(l) && d != sc.data.end()) key += d->second + named(colour(pal, l.color));
+                key += '|';
+                continue;
+            }
+            plate_key += on(l) ? '1' : '0';
+            if (!l.tint.empty()) plate_key += named(colour(pal, l.tint));
+            if (!l.runtime.empty()) plate_key += std::to_string(sc.marks->ids[l.runtime == "logoB" ? 1 : 0]);
+        }
+        const Meter* m = player >= 0 ? &p.meters[(size_t)player] : nullptr;
+        const Pixels* full = m != nullptr ? &p.pictures.at(m->fill_sprite) : nullptr;
+        const int part = full != nullptr ? (int)std::lround((float)full->w * std::clamp(sc.meters[(size_t)player], 0.0f, 1.0f)) : 0;
+        key += std::to_string(part);
+        if (s.rgba != nullptr && plate_key == s.plate_key && key == s.key) return;
+        if (s.plate.px.empty() || plate_key != s.plate_key) s.plate = bake(p, g, sc.flags, pal, sc.marks->logos);
+        s.plate_key = plate_key;
+        s.key = key;
+        Pixels px = s.plate;
+        if (part > 0) {
+            Pixels left = *full;
+            for (int y = 0; y < left.h; y++) std::fill(left.px.begin() + (y * left.w + part) * 4, left.px.begin() + (y + 1) * left.w * 4, 0);
+            draw(px, left, (float)m->fill.x, (float)m->fill.y, (float)m->fill.w, (float)m->fill.h, {255, 255, 255, 255});
+        }
+        for (const Layer& l : g.layers) {
+            auto d = sc.data.find(l.field);
+            if (l.field.empty() || !on(l) || d == sc.data.end()) continue;
+            if (l.shadow > 0) write_words(px, l, d->second, {0, 0, 0, 207}, l.shadow);
+            write_words(px, l, d->second, colour(pal, l.color), 0);
+        }
+        static uint64_t made = 0;
+        s.id = ++made;
+        s.rgba = std::make_shared<const std::vector<uint8_t>>(std::move(px.px));
+    }
+
+    // w x h: the clip (0: none's being recorded). ratio: the game's picture fitted whole in it, that shape; 0: it covers it.
+    void draw_clip(Scene sc, int w, int h, float ratio, Uint32 now) {
+        if (w <= 0 || h <= 0 || field.package == nullptr) return hide_clip();
+        Place place;
+        if (!place_in(w, h, ratio > 0.0f ? ratio : (float)w / (float)h, sc.tv, place)) return hide_clip();
+        const std::string want = field.package->style + " " + place.size;
+        if (clip.package == nullptr || clip.package->style + " " + clip.package->size != want) {
+            if (clip.failed == want) return hide_clip();
+            auto p = load_package(field.package->style, place.size);
+            if (p == nullptr) {
+                clip.failed = want;
+                return hide_clip();
+            }
+            clip.parts.clear();
+            clip.package = std::move(p);
+            clip.failed.clear();
+            fprintf(stderr, "[on air] in the clip, %dx%d: %s\n", w, h, want.c_str());
+        }
+        const Package& p = *clip.package;
+        if (sc.tv) place_bottom(place, p, false);
+        sc.touch = false;
+        sc.place = place;
+        const float dots = (float)h / 1080.0f;  // the clip's pixels in one of the UI's units
+        const bool was_up = clip.shown && now - clip.last_up < 400;
+        std::vector<recompui::ClipPicture> pictures;
+        for (const auto& [name, group] : p.groups) {
+            ClipPart& s = clip.parts[name];
+            const bool event = name.rfind("event", 0) == 0;
+            const int player = name.rfind("meter", 0) == 0 ? name.back() - '1' : -1;
+            const bool want_it = wanted(sc, name, player);
+            fade(s, name, want_it, sc, was_up, now);
+            if (s.at <= 0.0f) continue;
+            if (want_it || s.rgba == nullptr) paint_clip_part(s, p, group, sc, player);  // leaving: as it was
+            const Box& at = event ? p.event_boxes.at(sc.side == 0 ? "A" : sc.side == 1 ? "B" : "center") : group.box;
+            float k = place.scale, x = place.left + (float)at.x * k, y = place.top + (float)at.y * k;
+            const float away = 1.0f - s.at;
+            if (player >= 0) {
+                const MeterPlace m = meter_place(p, place, (size_t)player, false, sc.tv, sc.meters);
+                x = m.left;
+                y = m.top - 12.0f * away;
+                k = m.scale;
+            }
+            else if (sc.tv && name == "station") {
+                k = place.whole;
+                x = place.x + place.w - (float)(p.w - at.x) * k;
+                y = place.y + (float)at.y * k + (want_it ? 20.0f : 12.0f) * away;
+            }
+            else if (event) y += (sc.tv ? 6.0f : -6.0f) * away;
+            else if (sc.tv) y += (want_it ? 20.0f : 12.0f) * away;
+            else x -= (want_it ? 20.0f : 12.0f) * away;
+            recompui::ClipPicture one;
+            one.id = s.id;
+            one.width = group.box.w;
+            one.height = group.box.h;
+            one.rgba = s.rgba;
+            one.x = std::round(x * dots);
+            one.y = std::round(y * dots);
+            one.w = (float)group.box.w * k * dots;
+            one.h = (float)group.box.h * k * dots;
+            one.alpha = s.at;
+            pictures.push_back(std::move(one));
+        }
+        if (sc.up) clip.last_up = now;
+        clip.shown = !pictures.empty();
+        recompui::set_clip_pictures(std::move(pictures));
+    }
+
     // A style at a size on a stage, if it isn't there already; false if it can't be.
     bool stage_style(Stage& st, const std::string& style, const std::string& size) {
         if (st.package != nullptr && st.package->style == style && st.package->size == size) return true;
@@ -1340,7 +1553,9 @@ namespace blitz {
         Place place;
         const bool tv = !style.empty() && at_the_bottom(style);
         const int stage = live.valid ? rd(rdram, game_stage) : 0;  // 2 a game, 3 between quarters: not the attract demo (7)
-        bool can = (stage == 2 || stage == 3) && !style.empty() && live.valid && !original_game() && live.team[0][0] != 0 && live.team[1][0] != 0 && !recorder::active() &&
+        int clip_w = 0, clip_h = 0;  // a clip being recorded has the bug too
+        bool clip_fill = false;
+        bool can = (stage == 2 || stage == 3) && !style.empty() && live.valid && !original_game() && live.team[0][0] != 0 && live.team[1][0] != 0 && (!recorder::active() || recorder::game_clip(clip_w, clip_h, clip_fill)) &&
                    (!blitz_ds_active() || blitz_ds_mode == 2) && place_for(window, tv, place);
         // Turned on in Settings: it waits for them to close, so as not to come up over them.
         if (can && !field.context_shown && recompui::is_context_capturing_input()) can = false;
@@ -1353,7 +1568,7 @@ namespace blitz {
                 fprintf(stderr, "[on air] %s %s: read in %u ms\n", style.c_str(), place.size.c_str(), SDL_GetTicks() - now);
                 if (cover.load()) changed_at = frames.load() - 3;
             }
-            if (can && tv) place_bottom(place, *field.package);
+            if (can && tv) place_bottom(place, *field.package, touch_controls_touch_mode());
             else if (can && touch_controls_touch_mode()) place.left += 150.0f - (float)field.package->groups.at("bug").box.x * place.scale;  // clear of ☰
         }
         at_bottom = can && tv;
@@ -1507,6 +1722,7 @@ namespace blitz {
             {"quarter", quarters[std::clamp(live.quarter, 0, 6)]}, {"down", down}, {"event", card.what.text}, {"series", "BLITZ"}, {"clock", clock}};
 
         const bool any = draw(field, scene, now);
+        draw_clip(scene, clip_w, clip_h, clip_fill ? 0.0f : place.ratio, now);
         if (swapped != 0 && any) {
             if (logging) fprintf(stderr, "[on air] up %u ms after the change\n", SDL_GetTicks() - swapped);
             swapped = 0;
@@ -1635,7 +1851,9 @@ namespace {
                 return 0;
             }
             const bool down = t.size() >= 3 && t[0] >= '1' && t[0] <= '4' && (t.compare(1, 2, "ST") == 0 || t.compare(1, 2, "ND") == 0 || t.compare(1, 2, "RD") == 0 || t.compare(1, 2, "TH") == 0);
-            const bool where = t.rfind("BALL GOES", 0) == 0;  // TOUCHBACK's second line: the bug's down line says it next
+            // TOUCHBACK's second line, BALL GOES TO THE 20 YARD LINE: the bug's down line says it next. After its font and
+            // colour the sprite's name has room for only the first few letters ("BALL"), so as many as there are.
+            const bool where = t.size() >= 4 && std::string("BALL GOES TO THE").rfind(t, 0) == 0;
             if (!down && !where && !big_now) {
                 const std::string all = fumble ? t : whole(t);
                 if (all.empty()) {

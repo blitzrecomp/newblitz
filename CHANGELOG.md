@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.6
+
+A fix release after the holidays: Instant Replay on Android, a lighter game everywhere, and score bugs in Creator Mode clips.
+
+- **Creator Mode clips have the score bug in them.** With one picked in Settings → Graphics → On Air, a clip has the
+  whole of it: the score, the results that come up over it, the turbo meters and, with Network Logos on, the network's
+  mark in the corner. It's laid out for the clip's own shape, at full size, without making room for touch buttons. With
+  On Air off, and in clips of both screens, it's the game's own score as before.
+- **Much lighter to run.** On a Mac, the same play takes about half the processor work and less than half the energy it did, with less
+  graphics work too. Phones and handhelds should run cooler and longer on a charge. How it was measured, and what each change
+  does, is in docs/PERFORMANCE.md.
+- **Android: the picture finds its own best again.** On a device that couldn't keep up, the game made the picture simpler and
+  left it that way for good. After this update it measures again, and once a session has run smoothly the next one tries a
+  step sharper. If that's too slow it goes back and leaves it. It never gets sharper in the middle of a game.
+- **Android: Instant Replay no longer freezes the game.** Pressing a button while a replay was up could lock New Blitz for good
+  ("New Blitz isn't responding").
+- **Android: steadier motion.** The game now keeps to the phone's or tablet's fast processor cores. On a budget tablet, uneven
+  frames during plays went from about 1 in 7 to about 1 in 45.
+- **Android: smoother starts.** Graphics the game has prepared once are kept for the next launch, and new textures hold up the
+  picture less.
+- **Less graphics memory on wide screens:** the field is no longer drawn far wider than the screen can show.
+- **Onside Assist no longer listens for × and □ together.** It was too easy to press by accident and get an onside kick
+  you didn't want. **Up and all three buttons** still calls one any time between your score and the kickoff, and phones
+  keep the **ONSIDE** button (tap again to cancel).
+- **A touchback shows once with a score bug on,** on the bug's card. The game's own box came up as well.
+- **The dark line along the bottom of the picture is gone,** on every screen and in clips. It was the last row of the
+  game's own picture, which it never draws.
+
 ## 1.1.5
 
 The Christmas Eve update: TV-style score bugs, and five companion screens for two-screen handhelds. It was put together

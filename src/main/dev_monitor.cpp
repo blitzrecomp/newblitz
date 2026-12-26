@@ -258,7 +258,12 @@ extern "C" int blitz_ps_sleep_skip(void) {
 // rows shown (config.cpp show_development → blitz_hitch_log_set). Without them the hooks return at once; the [fps] line
 // still counts the hitches every few seconds.
 static std::atomic<bool> hitch_log_dev{false};
-extern "C" void blitz_hitch_log_set(int on) { hitch_log_dev = on != 0; }
+extern "C" void blitz_rt64_phase_trace(int on);  // rt64_raster_shader_cache.cpp
+extern "C" int blitz_hitch_log(void);
+extern "C" void blitz_hitch_log_set(int on) {
+    hitch_log_dev = on != 0;
+    blitz_rt64_phase_trace(blitz_hitch_log());
+}
 extern "C" int blitz_hitch_log(void) {
     static const bool env = [] { const char* e = getenv("BLITZ_HITCH_LOG"); return e != nullptr && e[0] == '1'; }();
     return (env || hitch_log_dev.load(std::memory_order_relaxed)) ? 1 : 0;

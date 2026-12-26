@@ -1,0 +1,227 @@
+diff --git a/recompui/include/recompui/recompui.h b/recompui/include/recompui/recompui.h
+index 80cce34..44f7b78 100644
+--- a/recompui/include/recompui/recompui.h
++++ b/recompui/include/recompui/recompui.h
+@@ -150,6 +150,15 @@ namespace recompui {
+     // as it's next drawn. Back from the background on iOS, where an upload the GPU refused left a texture undefined: magenta
+     // panels for the rest of the session (the team's iPhone, 2026-11-26). Any thread.
+     void renew_textures();
++    // BlitzRecomp: pictures over the game's in the clip being recorded (Creator Mode; On Air's score bug), in the clip's
++    // pixels, first at the back. The same id is the same picture: it's uploaded once. Any thread; empty: none.
++    struct ClipPicture {
++        uint64_t id = 0;
++        int width = 0, height = 0;
++        std::shared_ptr<const std::vector<uint8_t>> rgba;  // straight alpha, top row first
++        float x = 0, y = 0, w = 0, h = 0, alpha = 1;
++    };
++    void set_clip_pictures(std::vector<ClipPicture> pictures);
+ 
+     void drop_files(const std::list<std::filesystem::path> &file_list);
+ 
+diff --git a/recompui/src/renderer/ui_renderer.cpp b/recompui/src/renderer/ui_renderer.cpp
+index 5857a9e..e35f1f5 100644
+--- a/recompui/src/renderer/ui_renderer.cpp
++++ b/recompui/src/renderer/ui_renderer.cpp
+@@ -3,8 +3,11 @@
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+ 
++#include <algorithm>
+ #include <fstream>
+ #include <map>
++#include <memory>
++#include <mutex>
+ #include <filesystem>
+ 
+ #include <concurrentqueue.h>
+@@ -777,3 +780,190 @@ void recompui::RmlRenderInterface_RT64::queue_image_from_bytes_rgba32(const std:
+ 
+     impl->queue_image_from_bytes_rgba32(src, bytes, width, height);
+ }
++
++// ---- BlitzRecomp: pictures over the game's in a clip (recompui::set_clip_pictures) ---------------------------------------
++// On the UI's own shaders, in RT64's command list for the frame, into the clip's picture (rt64_blitz_record.cpp).
++extern "C" {
++    typedef void (*BlitzRecordOver)(plume::RenderDevice*, const char*, plume::RenderCommandList*, uint32_t, uint32_t, plume::RenderFormat, int);
++    extern BlitzRecordOver blitz_rt64_record_over;
++}
++
++namespace {
++    std::mutex clip_mutex;
++    std::vector<recompui::ClipPicture> clip_pictures;  // with the lock
++
++    // The present thread's.
++    struct ClipDrawer {
++        plume::RenderDevice* device = nullptr;
++        std::unique_ptr<plume::RenderSampler> sampler;
++        std::unique_ptr<plume::RenderShader> vertex_shader, pixel_shader;
++        std::unique_ptr<plume::RenderDescriptorSet> sampler_set;
++        std::unique_ptr<plume::RenderDescriptorSetBuilder> texture_set;
++        std::unique_ptr<plume::RenderPipelineLayout> layout;
++        std::map<plume::RenderFormat, std::unique_ptr<plume::RenderPipeline>> pipelines;
++        std::unordered_map<uint64_t, TextureHandle> textures;
++        std::vector<std::unique_ptr<plume::RenderBuffer>> uploads;  // the last frame's, until the next
++        std::unique_ptr<plume::RenderBuffer> vertices;
++        size_t vertex_room = 0;
++        std::vector<recompui::ClipPicture> frame;  // this frame's
++        uint32_t texture_index = 0;
++        plume::RenderInputSlot slot{ 0, sizeof(Rml::Vertex) };
++
++        void make(plume::RenderDevice* d, const std::string& api) {
++            device = d;
++            const plume::RenderShaderFormat format = api == "Metal" ? plume::RenderShaderFormat::METAL : api == "D3D12" ? plume::RenderShaderFormat::DXIL : plume::RenderShaderFormat::SPIRV;
++            plume::RenderSamplerDesc sd;
++            sd.minFilter = plume::RenderFilter::LINEAR;
++            sd.magFilter = plume::RenderFilter::LINEAR;
++            sd.addressU = sd.addressV = sd.addressW = plume::RenderTextureAddressMode::CLAMP;
++            sampler = d->createSampler(sd);
++            vertex_shader = d->createShader(GET_SHADER_BLOB(InterfaceVS, format), GET_SHADER_SIZE(InterfaceVS, format), "VSMain", format);
++            pixel_shader = d->createShader(GET_SHADER_BLOB(InterfacePS, format), GET_SHADER_SIZE(InterfacePS, format), "PSMain", format);
++            // As RmlRenderInterface_RT64_impl's.
++            plume::RenderDescriptorSetBuilder samplers{};
++            samplers.begin();
++            samplers.addImmutableSampler(1, sampler.get());
++            samplers.addConstantBuffer(3, 1);
++            samplers.end();
++            sampler_set = samplers.create(d);
++            texture_set = std::make_unique<plume::RenderDescriptorSetBuilder>();
++            texture_set->begin();
++            texture_index = texture_set->addTexture(2);
++            texture_set->end();
++            plume::RenderPipelineLayoutBuilder lb{};
++            lb.begin(false, true);
++            lb.addPushConstant(0, 0, sizeof(RmlPushConstants), plume::RenderShaderStageFlag::VERTEX);
++            lb.addDescriptorSet(samplers);
++            lb.addDescriptorSet(*texture_set);
++            lb.end();
++            layout = lb.create(d);
++        }
++
++        plume::RenderPipeline* pipeline(plume::RenderFormat format) {
++            auto& made = pipelines[format];
++            if (made == nullptr) {
++                const plume::RenderInputElement elements[] = {
++                    { "POSITION", 0, 0, plume::RenderFormat::R32G32_FLOAT, 0, offsetof(Rml::Vertex, position) },
++                    { "COLOR", 0, 1, plume::RenderFormat::R8G8B8A8_UNORM, 0, offsetof(Rml::Vertex, colour) },
++                    { "TEXCOORD", 0, 2, plume::RenderFormat::R32G32_FLOAT, 0, offsetof(Rml::Vertex, tex_coord) },
++                };
++                plume::RenderGraphicsPipelineDesc desc{};
++                desc.renderTargetBlend[0] = plume::RenderBlendDesc {
++                    .blendEnabled = true,
++                    .srcBlend = plume::RenderBlend::SRC_ALPHA,
++                    .dstBlend = plume::RenderBlend::INV_SRC_ALPHA,
++                    .blendOp = plume::RenderBlendOperation::ADD,
++                    .srcBlendAlpha = plume::RenderBlend::ONE,
++                    .dstBlendAlpha = plume::RenderBlend::INV_SRC_ALPHA,
++                    .blendOpAlpha = plume::RenderBlendOperation::ADD,
++                };
++                desc.renderTargetFormat[0] = format;
++                desc.renderTargetCount = 1;
++                desc.cullMode = plume::RenderCullMode::NONE;
++                desc.inputSlots = &slot;
++                desc.inputSlotsCount = 1;
++                desc.inputElements = elements;
++                desc.inputElementsCount = uint32_t(std::size(elements));
++                desc.pipelineLayout = layout.get();
++                desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
++                desc.vertexShader = vertex_shader.get();
++                desc.pixelShader = pixel_shader.get();
++                made = device->createGraphicsPipeline(desc);
++            }
++            return made.get();
++        }
++
++        void upload(plume::RenderCommandList* list, const recompui::ClipPicture& p) {
++            const uint32_t row = uint32_t(p.width) * 4;
++            uint32_t row_width, row_padding;
++            CalculateTextureRowWidthPadding(row, row_width, row_padding);
++            auto texture = device->createTexture(plume::RenderTextureDesc::Texture2D(p.width, p.height, 1, plume::RenderFormat::R8G8B8A8_UNORM));
++            auto buffer = device->createBuffer(plume::RenderBufferDesc::UploadBuffer(uint64_t(row_width) * p.height));
++            if (texture == nullptr || buffer == nullptr) return;
++            uint8_t* to = reinterpret_cast<uint8_t*>(buffer->map());
++            for (int y = 0; y < p.height; y++) memcpy(to + size_t(y) * row_width, p.rgba->data() + size_t(y) * row, row);
++            buffer->unmap();
++            list->barriers(plume::RenderBarrierStage::COPY, plume::RenderTextureBarrier(texture.get(), plume::RenderTextureLayout::COPY_DEST));
++            list->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(texture.get()),
++                plume::RenderTextureCopyLocation::PlacedFootprint(buffer.get(), plume::RenderFormat::R8G8B8A8_UNORM, p.width, p.height, 1, row_width / 4));
++            list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(texture.get(), plume::RenderTextureLayout::SHADER_READ));
++            auto set = texture_set->create(device);
++            set->setTexture(texture_index, texture.get(), plume::RenderTextureLayout::SHADER_READ);
++            textures.emplace(p.id, TextureHandle{ std::move(texture), std::move(set), true });
++            uploads.push_back(std::move(buffer));
++        }
++
++        void begin(plume::RenderDevice* d, const char* api, plume::RenderCommandList* list) {
++            {
++                std::lock_guard lock{ clip_mutex };
++                frame = clip_pictures;
++            }
++            uploads.clear();
++            std::erase_if(textures, [&](const auto& t) {
++                return std::none_of(frame.begin(), frame.end(), [&](const recompui::ClipPicture& p) { return p.id == t.first; });
++            });
++            if (frame.empty()) return;
++            if (device != d) {
++                *this = ClipDrawer{ .frame = std::move(frame) };
++                make(d, api != nullptr ? api : "");
++            }
++            for (const recompui::ClipPicture& p : frame) if (!textures.contains(p.id)) upload(list, p);
++            const size_t bytes = frame.size() * 6 * sizeof(Rml::Vertex);
++            if (bytes > vertex_room) {
++                vertex_room = bytes * 2;
++                vertices = device->createBuffer(plume::RenderBufferDesc::VertexBuffer(vertex_room, plume::RenderHeapType::UPLOAD));
++            }
++            Rml::Vertex* v = reinterpret_cast<Rml::Vertex*>(vertices->map());
++            for (const recompui::ClipPicture& p : frame) {
++                const auto a = Rml::byte(std::clamp(p.alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
++                const Rml::ColourbPremultiplied white(255, 255, 255, a);
++                const auto at = [&](float u, float w) { return Rml::Vertex{ Rml::Vector2f(p.x + p.w * u, p.y + p.h * w), white, Rml::Vector2f(u, w) }; };
++                for (const Rml::Vertex& one : { at(0, 0), at(1, 0), at(0, 1), at(0, 1), at(1, 0), at(1, 1) }) *v++ = one;
++            }
++            vertices->unmap();
++        }
++
++        void draw(plume::RenderCommandList* list, uint32_t width, uint32_t height, plume::RenderFormat format) {
++            plume::RenderPipeline* with = frame.empty() ? nullptr : pipeline(format);
++            if (with == nullptr) return;
++            list->setPipeline(with);
++            list->setGraphicsPipelineLayout(layout.get());
++            list->setGraphicsDescriptorSet(sampler_set.get(), 0);
++            list->setViewports(plume::RenderViewport{ 0, 0, float(width), float(height) });
++            list->setScissors(plume::RenderRect{ 0, 0, int32_t(width), int32_t(height) });
++            plume::RenderVertexBufferView view(vertices.get(), uint32_t(frame.size() * 6 * sizeof(Rml::Vertex)));
++            list->setVertexBuffers(0, &view, 1, &slot);
++            const RmlPushConstants constants{ .transform = Rml::Matrix4f::ProjectOrtho(0.0f, float(width), float(height), 0.0f, -10000, 10000), .translation = Rml::Vector2f(0.0f, 0.0f) };
++            for (size_t i = 0; i < frame.size(); i++) {
++                auto t = textures.find(frame[i].id);
++                if (t == textures.end()) continue;
++                list->setGraphicsDescriptorSet(t->second.set.get(), 1);
++                list->setGraphicsPushConstants(0, &constants);
++                list->drawInstanced(6, 1, uint32_t(i * 6), 0);
++            }
++        }
++    };
++
++    void clip_over(plume::RenderDevice* device, const char* api, plume::RenderCommandList* list, uint32_t width, uint32_t height, plume::RenderFormat format, int phase) {
++        static ClipDrawer* drawer = nullptr;  // made with the first clip that needs it, gone with its end
++        if (phase == 2) {
++            delete drawer;
++            drawer = nullptr;
++            return;
++        }
++        if (drawer == nullptr) {
++            std::lock_guard lock{ clip_mutex };
++            if (clip_pictures.empty()) return;
++            drawer = new ClipDrawer();
++        }
++        if (phase == 0) drawer->begin(device, api, list);
++        else drawer->draw(list, width, height, format);
++    }
++}
++
++void recompui::set_clip_pictures(std::vector<ClipPicture> pictures) {
++    std::erase_if(pictures, [](const ClipPicture& p) { return p.rgba == nullptr || p.width <= 0 || p.height <= 0 || p.rgba->size() < size_t(p.width) * size_t(p.height) * 4; });
++    std::lock_guard lock{ clip_mutex };
++    clip_pictures = std::move(pictures);
++    blitz_rt64_record_over = clip_over;
++}

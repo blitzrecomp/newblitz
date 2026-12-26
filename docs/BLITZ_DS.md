@@ -362,6 +362,13 @@ can't undo these limits.
 The two screens share the game's lines, so 1x would be half of them per screen, and the scoreboard can't be read. Auto
 counts both screens' heights.
 
+**Since 1.1.6 (`src/game/quality_ladder.h`, `make test-quality`):** the steps are the original resolution, 2x, 720 lines (one
+screen taller than that), the screen's own, and that with antialiasing. Too slow (under 26 fps for three checks 5 s apart) goes down one;
+a launch with two smooth minutes of play lets the next launch try one up, which has to hold 28; a step that failed isn't tried
+again until `RENDERER` goes up, and then every device starts over from 2x or what it had, whichever is higher. Log lines: `[gfx] quality:`
+and `[ds] too slow`. The file's line: `<screens> <lean> <antialiasing off> <resolution, 3 for 720 lines> <renderer> <failed> <smooth>
+<trying> <tries>`; four numbers still pin the most. What follows is how it was before, and still the first launch's start.
+
 **First launch on Android, away from Potato Mode:** with no `gfx_limits.txt` it runs at 2x with no antialiasing, the RP5's
 measured best, as Auto works out 11x or 12x over two unequal panels. Moving the file aside gives that same 2x. To let Auto back
 in for a run that measures more, it needs a line for that run's screen count: `1 0 0 2` on one screen, `2 0 0 2` on two, with a

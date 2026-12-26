@@ -47,6 +47,9 @@ namespace blitz::recorder {
     // marker file in the app folder), for the one-time "not tested on Windows yet" note. Always false elsewhere. Any thread.
     bool windows_first_use();
     bool active();
+    // The clip being recorded has the game's picture alone, which On Air's score bug is drawn into: its size, and whether the
+    // picture covers it (fill) or is fitted whole. False without a clip, or with both screens in it.
+    bool game_clip(int& width, int& height, bool& fill);
     std::string status();
 
     // Pause and resume (the phone's recorder pill, live RECORD pause / resume): any thread. While paused nothing is written

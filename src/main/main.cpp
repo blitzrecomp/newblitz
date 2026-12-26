@@ -157,6 +157,13 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
     }
 
     fprintf(stdout, "SDL Video Driver: %s\n", SDL_GetCurrentVideoDriver());
+#if defined(__linux__) && !defined(__ANDROID__)
+    // A Steam Deck started 1.1.5 with neither X11 nor Wayland in reach: SDL took KMSDRM, which had no surface to give, and it
+    // crashed at the first present (report, 2026-12-26). Which of these the launcher left out, for the next one. Set or not only.
+    fprintf(stderr, "[display] DISPLAY %d, WAYLAND_DISPLAY %d, XDG_RUNTIME_DIR %d, GAMESCOPE_WAYLAND_DISPLAY %d\n",
+            getenv("DISPLAY") != nullptr, getenv("WAYLAND_DISPLAY") != nullptr, getenv("XDG_RUNTIME_DIR") != nullptr,
+            getenv("GAMESCOPE_WAYLAND_DISPLAY") != nullptr);
+#endif
     blitz::controllers_init();
     SDL_AddEventWatch([](void*, SDL_Event* e) { blitz::capture_event(*e); return 0; }, nullptr);  // F12: screenshot
     // Window changes go in the log: an open bug (team, 2026-10-18) has the window alternate between a frame and solid
@@ -605,6 +612,9 @@ namespace blitz {
     }
 }
 
+#ifdef __ANDROID__
+extern "C" void blitz_thread_care_start(void);  // thread_care.cpp: the frame's threads first, on the fast cores
+#endif
 // `--game blitz2000` skips the launcher and starts the stored ROM (dev runs, tools/run_dev.sh).
 static bool autostart_game = false;
 // Settings → Restart: quit normally, then main replaces the process with a fresh copy that starts the
@@ -2168,6 +2178,9 @@ int main(int argc, char** argv) {
 #endif
     };
 
+#ifdef __ANDROID__
+    blitz_thread_care_start();
+#endif
     ultramodern::threads::callbacks_t threads_callbacks{
         .get_game_thread_name = blitz::get_game_thread_name,
     };

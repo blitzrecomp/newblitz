@@ -12,10 +12,10 @@
 //
 // The assist: from a score until that check, the kicking side's human calls it, and the check (a hook at 0x802FFCC8,
 // before the mask: the game's own rule about which kickoffs allow it stays) takes the call:
-//   - Up + A + B + Z (the help screen's combo), each within 0.3 s of the others, at any time in that window;
-//   - x + square held at once (the game's A + B, in any order; once per chord), on the screens between (not while a
-//     play is on: the conversion try): it toggles (with Up held too it only calls);
-//   - a phone's touch controls: an ONSIDE pill (touch_controls.cpp) in that window, lit while called.
+//   - Up + A + B + Z (the help screen's combo), each within 0.3 s of the others, at any time in that window. It only
+//     calls: there's no cancel on a controller (team, 2026-12-26);
+//   - a phone's touch controls: an ONSIDE pill (touch_controls.cpp) in that window, lit while called; a tap toggles it.
+// (x + square alone called it too, 1.0.8 to 1.1.5: too easy to do by accident, so it's gone.)
 // No toasts (team): the pill shows the state; [onside] log lines say what happened.
 #include <algorithm>
 #include <atomic>
@@ -75,8 +75,7 @@ namespace {
     State st;
     std::mutex mutex;
     [[maybe_unused]] const bool registered = blitz::savestate_register_pod("onside", &st);
-    std::atomic<bool> live{false};  // a play is on (the simple call and the pill wait)
-    double closed_at = -100;        // when the last window closed (now_s)
+    std::atomic<bool> live{false};  // a play is on (the pill waits)
 
     int total(uint8_t* rdram, int side) {
         int t = 0;
@@ -84,12 +83,11 @@ namespace {
         return t;
     }
 
-    // Per controller: when each part of the combo was last down, and the A / B presses.
+    // Per controller: when each part of the combo was last down.
     struct Pad {
         uint16_t prev = 0;
         bool up_prev = false;
         double up_at = -1, a_at = -1, b_at = -1, z_at = -1;  // last seen down (s)
-        bool chord_armed = true;                              // A and B both up since the last chord
     };
     Pad pads[4];
 
@@ -155,9 +153,9 @@ namespace blitz {
     // Settings → Rules (house_rules.cpp).
     void add_onside_option(recomp::config::Config& c) {
         c.add_bool_option("onside_assist", "Onside Assist",
-                          "Call an onside kick any time after your team scores, before the kickoff: <b>✕</b> and <b>□</b> "
-                          "together (again calls it off), or the game's own <b>Up</b> + all three buttons, early or late. "
-                          "On a phone, the touch controls show an <b>ONSIDE</b> button then (lit while it's called). "
+                          "Call an onside kick any time after your team scores, before the kickoff: the game's own <b>Up</b> + "
+                          "all three buttons, pressed together, early or late. "
+                          "On a phone, the touch controls show an <b>ONSIDE</b> button then (lit while it's called; tap again to cancel). "
                           "Off: only the game's own way (hold Up and press all three as the kickoff screen ends).",
                           true);
     }
@@ -180,35 +178,23 @@ namespace blitz {
         if (up) p.up_at = t;
         p.prev = b;
         p.up_prev = up;
-        // x + square: both held at once, in any order and at any pace (the team's touch thumb: square, then x while it's down),
-        // Z either way. Once per chord: both let go before the next.
-        const bool chord = (b & A) && (b & B) && p.chord_armed;
-        if (chord) p.chord_armed = false;
-        if (!(b & A) && !(b & B)) p.chord_armed = true;
         // Up + the three, within 0.3 s of each other (the latest just pressed).
         const double first = std::min({p.up_at, p.a_at, p.b_at, p.z_at});
         const bool natural = fresh && first >= 0 && t - first <= 0.3;
-        if (!chord && !natural) return;
+        if (!natural) return;
         const char* why = !st.window ? "no score to kick off after" : !enabled() ? "Onside Assist is off"
                         : autopilot_engaged() ? "Autopilot" : side_of(rdram, port) != st.side ? "not the kicking side"
                         : nullptr;
-        if (why == nullptr && natural) {
+        if (why == nullptr) {
             set_called(true, "Up + all three", port);
             return;
         }
-        if (why == nullptr && live) why = "a play is on";
-        // No window: news only just after one closed (a press a moment too late); Up + the three in play is a hurdle.
-        const bool news = st.window || (!natural && t - closed_at < 5.0);
-        if (why != nullptr && news) {
-            static int said = 0;
-            if (said++ < 40) {
-                fprintf(stderr, "[onside] ignored: %s (%s, player %d, buttons %04X, play phase %d, play select %d)\n", why,
-                        natural ? "Up + all three" : "x + square", port + 1, b, rd(rdram, play_phase), blitz_play_select_on_screen());
-            }
+        if (!st.window) return;  // Up + the three in play is a hurdle: no news
+        static int said = 0;
+        if (said++ < 40) {
+            fprintf(stderr, "[onside] ignored: %s (Up + all three, player %d, buttons %04X, play phase %d, play select %d)\n", why,
+                    port + 1, b, rd(rdram, play_phase), blitz_play_select_on_screen());
         }
-        if (why != nullptr) return;
-        // Up held with the chord is the game's combo on its way: a call, never a cancel.
-        set_called(up ? true : !st.called, "x + square", port);
     }
 
     // The touch controls (UI thread): the pill shows while player 1 (touch_port) may call it, lit while called.
@@ -258,7 +244,6 @@ extern "C" int32_t blitz_onside_decide(uint8_t* rdram, recomp_context* ctx) {
         fprintf(stderr, "[onside] kickoff by side %d: %s\n", kicking, what);
         if (allowed && !s0 && st.called && st.side == kicking && enabled() && !blitz::autopilot_engaged()) s0 = 1;
     }
-    if (st.window) closed_at = now_s();
     st.window = 0;
     st.called = 0;
     st.side = -1;

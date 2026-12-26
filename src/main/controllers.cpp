@@ -687,6 +687,7 @@ namespace {
 }
 
 // RecompFrontend's ui_state.cpp and replay_screen.cpp: a controller press while this says yes is a hotkey combo's, not the menu's.
+// Never from an SDL event watch: it waits on pads_mutex, held here while SDL's joystick lock is asked for (replay_screen.cpp).
 // Live from the pads' own state (not the tick's last look), so Select itself, whose press the menu would otherwise take the
 // moment it comes, is already the hotkey when its event arrives. Select's tap is let through on its release (controllers_update).
 extern "C" int blitz_hotkey_held(void) {
@@ -695,6 +696,15 @@ extern "C" int blitz_hotkey_held(void) {
         if (hotkey_down(p.controller)) return 1;
     }
     return 0;
+}
+
+// The hotkey itself, without a lock (safe in an event watch).
+extern "C" int blitz_hotkey_pad_button(void) {
+    switch (hotkey_mode.load()) {
+        case 1: return SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+        case 2: return SDL_CONTROLLER_BUTTON_LEFTSTICK;
+        default: return SDL_CONTROLLER_BUTTON_BACK;
+    }
 }
 
 // The hotkey's name for the words that tell the player (Settings, hints, toasts).

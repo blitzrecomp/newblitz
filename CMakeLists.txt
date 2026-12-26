@@ -61,6 +61,24 @@ if (BLITZ_RELEASE)
         add_link_options("LINKER:-S")
     endif()
 endif()
+# How hard the compiler works (docs/PERFORMANCE.md). BLITZ_OPTIMIZE: -O3 and one optimization pass over the whole program at
+# the link (thin LTO), 6% fewer instructions on the field than -O2 and a smaller app. On for Apple, where it's measured.
+# Windows builds get /Ob2 (inline what's worth it), since CMake's RelWithDebInfo says /Ob1: only what's marked inline.
+option(BLITZ_OPTIMIZE "-O3 and thin LTO" ${APPLE})
+foreach(lang C CXX OBJC OBJCXX)
+    if (DEFINED CMAKE_${lang}_FLAGS_RELWITHDEBINFO)
+        if (MSVC)
+            string(REPLACE "/Ob1" "/Ob2" CMAKE_${lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}")
+        elseif (BLITZ_OPTIMIZE)
+            string(REPLACE "-O2" "-O3" CMAKE_${lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}")
+            string(APPEND CMAKE_${lang}_FLAGS_RELWITHDEBINFO " -flto=thin")
+        endif()
+    endif()
+endforeach()
+if (BLITZ_OPTIMIZE AND APPLE)
+    # Only what changed is optimized again; and the linked code's own objects are kept, or a crash report has no names.
+    add_link_options("LINKER:-cache_path_lto,${CMAKE_BINARY_DIR}/lto-cache" "LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/lto-objects")
+endif()
 # BLITZ_MACOS marks the Mac's own code paths (Finder, screencapture, spawning the other engine): __APPLE__ alone also
 # covers an iOS build (BLITZ_IOS).
 if (APPLE AND NOT IOS)
@@ -416,6 +434,7 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/main/replay_gif.cpp
     ${CMAKE_SOURCE_DIR}/src/main/touch_controls.cpp
     ${CMAKE_SOURCE_DIR}/src/main/fps_counter.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/thread_care.cpp
     ${CMAKE_SOURCE_DIR}/src/main/hints.cpp
     ${CMAKE_SOURCE_DIR}/src/main/install_expiry.cpp
     ${CMAKE_SOURCE_DIR}/src/main/experience.cpp

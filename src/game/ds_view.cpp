@@ -51,6 +51,7 @@
 #include "ultramodern/ultramodern.hpp"
 #include <map>
 #include "ds_layout.h"
+#include "quality_ladder.h"
 #include "ds_stylus_view.h"
 #include "ds_map.h"
 #include "drive_rules.h"
@@ -67,6 +68,7 @@ extern "C" {
     extern volatile int blitz_ds_panel_first;     // ui_state.cpp
     extern volatile int blitz_ds_second_icons;    // rt64_present_queue.cpp
     extern volatile int blitz_ds_screen_mode;     // tall_view.cpp: 0 both screens, 1 game + companion, 2 stylus
+    extern volatile int blitz_one_res_max;        // lib/rt64 rt64_workload_queue.cpp: Auto's most on one screen, 0 for the screen's own
     extern volatile int blitz_ds_res_max;         // lib/rt64 rt64_workload_queue.cpp: Auto's most over two screens
     extern volatile uint64_t blitz_ds_second_frames;
     extern volatile uint64_t blitz_ds_second_failures;
@@ -986,6 +988,7 @@ namespace blitz {
     bool hints_for_upper_screen(std::string& title, std::string& body_rml);  // hints.cpp
     void hints_touched();                                                      // hints.cpp
     uint8_t* monitor_rdram();    // dev_monitor.cpp
+    float late_frames();         // fps_counter.cpp: the share of those frames that came late
     float fps_last_second();     // fps_counter.cpp: the game's latest frame rate, 0 if not known
 }
 extern "C" int blitz_play_mode(void);     // savestate.cpp: 1 play select, 2 a play
@@ -4197,6 +4200,10 @@ namespace blitz {
         ultramodern::renderer::Resolution quality_cap = ultramodern::renderer::Resolution::Auto;
         bool quality_no_msaa = false;
 
+        // The resolution and antialiasing the player chose, before any limit: Settings' Apply, or a second screen, starts from them.
+        ultramodern::renderer::GraphicsConfig chosen{};
+        bool chosen_known = false;
+
         int res_rank(ultramodern::renderer::Resolution r) {
             using ultramodern::renderer::Resolution;
             return r == Resolution::Original ? 0 : r == Resolution::Original2x ? 1 : 2;
@@ -4205,6 +4212,11 @@ namespace blitz {
         void hold_caps() {
             using namespace ultramodern::renderer;
             GraphicsConfig c = get_graphics_config();
+            static GraphicsConfig held{};
+            if (!chosen_known || c.res_option != held.res_option || c.msaa_option != held.msaa_option) {
+                chosen = c;
+                chosen_known = true;
+            }
             bool change = false;
             bool exact = false;
 #ifdef __ANDROID__
@@ -4228,6 +4240,7 @@ namespace blitz {
                 fprintf(stderr, "[ds] quality limits held\n");
                 set_graphics_config(c);
             }
+            held = c;
         }
     }
 
@@ -4267,59 +4280,67 @@ namespace blitz {
     }
 
 #ifdef __ANDROID__
-    // What a handheld stepped down to, for the next run: it doesn't have to play slowly to find out again.
-    // To try Auto again, <app folder>/gfx_limits.txt needs a line for the run's screen count: "1 0 0 2" or "2 0 0 2" (third
-    // number 1: with antialiasing off). "0 2" only speaks for one screen. With no line, or no file, load_limits starts at 2x.
-    // A line per screen count and Potato Mode or not, which never expires: "<screens> <lean> <antialiasing off> <resolution>".
-    // Two numbers are from before those keys, on one screen and out of Potato Mode: a Retroid's pin stays, an RG DS's old one doesn't.
-    struct SavedLimits { int screens, lean, msaa, res; };
+    // How sharp this device plays, kept in <app folder>/gfx_limits.txt and stepped by quality_ladder.h: down at once when play is too
+    // slow, up one step at a later launch once it's been smooth, and measured again when the renderer gets faster. A line per screen
+    // count and Potato Mode or not; to pin the most, "1 0 0 2" or "2 0 0 2".
+    static quality::Line quality_line;
+    static quality::Watch quality_watch;
+    static quality::Limits quality_limits;
     static std::filesystem::path limits_file() { return recomp::get_config_path() / "gfx_limits.txt"; }
-    static std::vector<SavedLimits> read_limits() {
-        std::vector<SavedLimits> all;
-        std::ifstream f{limits_file()};
-        std::string line;
-        while (std::getline(f, line)) {
-            int a = 0, b = 0, c = 0, d = 0;
-            const int n = sscanf(line.c_str(), "%d %d %d %d", &a, &b, &c, &d);
-            if (n == 2) all.push_back(SavedLimits{1, 0, a, b});
-            else if (n == 4) all.push_back(SavedLimits{a, b, c, d});
+    static void save_quality() {
+        std::vector<std::string> lines;
+        {
+            std::ifstream f{limits_file()};
+            quality::Line other;
+            for (std::string line; std::getline(f, line);) {
+                if (quality::read(line, other) && (other.screens != quality_line.screens || other.lean != quality_line.lean)) lines.push_back(line);
+            }
         }
-        return all;
-    }
-    static void save_limits() {
-        const int screens = have_second.load() ? 2 : 1, lean = getenv("BLITZ_LEAN") != nullptr ? 1 : 0;
-        const std::vector<SavedLimits> all = read_limits();
+        lines.push_back(quality::write(quality_line));
         std::ofstream f{limits_file()};
-        for (const SavedLimits& l : all) {
-            if (l.screens != screens || l.lean != lean) f << l.screens << ' ' << l.lean << ' ' << l.msaa << ' ' << l.res << '\n';
-        }
-        f << screens << ' ' << lean << ' ' << (no_msaa ? 1 : 0) << ' ' << res_rank(res_cap) << '\n';
+        for (const std::string& line : lines) f << line << '\n';
     }
-    static void load_limits() {
+    // The step's own limits, for hold_caps.
+    static void draw_at(int step) {
         using ultramodern::renderer::Resolution;
-        const int screens = have_second.load() ? 2 : 1;
-        const bool lean = getenv("BLITZ_LEAN") != nullptr;
-        for (const SavedLimits& l : read_limits()) {
-            if (l.screens != screens || l.lean != (lean ? 1 : 0)) continue;
-            const Resolution saved = l.res == 0 ? Resolution::Original : l.res == 1 ? Resolution::Original2x : Resolution::Auto;
-            // Potato Mode's own limits (ds_set_quality) are the ceiling: a saved line only goes lower.
-            if (!lean || res_rank(saved) < res_rank(res_cap)) res_cap = saved;
-            no_msaa = no_msaa || l.msaa != 0;
-            fprintf(stderr, "[gfx] limits from earlier runs (%d screens, lean %d): antialiasing %s, resolution %d (0 original, 1 2x, 2 auto)\n", screens, lean ? 1 : 0, no_msaa ? "off" : "as saved", l.res);
-            return;
+        // 720 lines on a screen with no more than that, or on two: the step below it.
+        if (step == quality::Three && !quality_limits.three) step = quality::Twice;
+        res_cap = step == quality::Original ? Resolution::Original : step == quality::Twice ? Resolution::Original2x : Resolution::Auto;
+        if (res_rank(res_cap) > res_rank(quality_cap)) res_cap = quality_cap;
+        no_msaa = quality_no_msaa || step != quality::Smooth;
+        blitz_one_res_max = step == quality::Three ? 3 : 0;
+    }
+    static const char* step_name(int step) {
+        static const char* const names[] = {"original resolution", "2x", "720 lines", "the screen's resolution", "the screen's resolution with antialiasing"};
+        return step >= 0 && step <= quality::Smooth ? names[step] : "?";
+    }
+    static void load_quality(int screens, int screen_lines, bool recipe) {
+        using namespace ultramodern::renderer;
+        const bool lean = getenv("BLITZ_LEAN") != nullptr, test = getenv("BLITZ_DS_PROFILE") != nullptr, safe = getenv("BLITZ_SAFE_START") != nullptr;
+        quality_limits.resolution = std::min(res_rank(chosen.res_option), res_rank(quality_cap));
+        quality_limits.antialiasing = chosen.msaa_option != Antialiasing::None && !quality_no_msaa;
+        quality_limits.three = screens == 1 && screen_lines > 720;
+        quality_watch = quality::Watch{};
+        quality_line = quality::Line{};
+        quality::Line l;
+        std::ifstream f{limits_file()};
+        for (std::string line; std::getline(f, line);) {
+            if (quality::read(line, l) && l.screens == screens && l.lean == (lean ? 1 : 0)) quality_line = l;
         }
-        // Nothing measured on this device yet. Auto would work out 11x or 12x over two unequal panels, so a strong one starts
-        // at the RP5's measured best and moves up from real runs. Potato Mode has its own limits (ds_set_quality).
-        if (!lean && getenv("BLITZ_DS_PROFILE") == nullptr) {
-            no_msaa = true;
-            res_cap = Resolution::Original2x;
-            fprintf(stderr, "[gfx] first run here: 2x, antialiasing off\n");
-        }
+        quality_line.screens = screens;
+        quality_line.lean = lean ? 1 : 0;
+        if (test) quality_line.step = quality::Smooth;
+        const std::string before = quality::write(quality_line);
+        const int step = quality::launch(quality_line, quality_limits, !lean && !test && !safe && !recipe);
+        draw_at(step);
+        if (!test && !safe && !recipe) save_quality();
+        fprintf(stderr, "[gfx] quality: %s%s (%d screens, lean %d, %d lines; was \"%s\", now \"%s\")\n", step_name(step),
+                quality_line.trying >= 0 ? ", being tried" : "", screens, lean ? 1 : 0, screen_lines, before.c_str(), quality::write(quality_line).c_str());
     }
 #endif
 
     // Too slow during play: one step down, and a while to see if it helped. Never back up in a run.
-    static void hold_frame_rate(bool playing) {
+    static void hold_frame_rate(bool playing, [[maybe_unused]] int screen_lines = 0, [[maybe_unused]] bool recipe = false) {
         using namespace ultramodern::renderer;
         using clock = std::chrono::steady_clock;
 #ifdef __ANDROID__
@@ -4327,12 +4348,18 @@ namespace blitz {
         static int loaded_screens = 0;
         const int screens = have_second.load() ? 2 : 1;
         if (loaded_screens != screens) {
-            if (loaded_screens != 0) {
-                res_cap = quality_cap;
-                no_msaa = quality_no_msaa;
+            if (!chosen_known) {
+                chosen = get_graphics_config();
+                chosen_known = true;
+            }
+            load_quality(screens, screen_lines, recipe);
+            if (loaded_screens != 0) {  // from what the player chose, not from the other count's limits
+                GraphicsConfig c = get_graphics_config();
+                c.res_option = chosen.res_option;
+                c.msaa_option = chosen.msaa_option;
+                set_graphics_config(c);
             }
             loaded_screens = screens;
-            load_limits();
         }
 #endif
         hold_caps();
@@ -4347,15 +4374,28 @@ namespace blitz {
         next = clock::now() + std::chrono::seconds(5);
         float fps = fps_last_second();
         if (fps <= 0.0f) return;
+#ifdef __ANDROID__
+        if (!blitz_ds_clip_enabled) {
+            const int was = quality_watch.step(quality_line);
+            if (!quality_watch.check(quality_line, quality_limits, fps, floor_fps, late_frames())) return;
+            const int now = quality_watch.step(quality_line);
+            save_quality();
+            if (now == was) {
+                fprintf(stderr, "[gfx] quality: %s plays smoothly\n", step_name(now));
+                return;
+            }
+            next = clock::now() + std::chrono::seconds(30);
+            draw_at(now);
+            hold_caps();
+            fprintf(stderr, "[ds] too slow (%.1f fps) at %s: %s\n", fps, step_name(was), step_name(now));
+            return;
+        }
+#endif
         slow = fps < floor_fps ? slow + 1 : 0;
         if (slow < 3) return;
         slow = 0;
         next = clock::now() + std::chrono::seconds(30);
         GraphicsConfig c = get_graphics_config();
-#ifdef __ANDROID__
-        const bool was_no_msaa = no_msaa;
-        const Resolution was_cap = res_cap;
-#endif
         if (blitz_ds_clip_enabled) {
             blitz_ds_clip_enabled = 0;
             fprintf(stderr, "[ds] too slow (%.1f fps): last-play clip off\n", fps);
@@ -4373,12 +4413,6 @@ namespace blitz {
             fprintf(stderr, "[ds] too slow (%.1f fps): original resolution, the last step\n", fps);
         }
         hold_caps();
-#ifdef __ANDROID__
-        // Only a step that held: one hold_caps refused, saved, would be back to fight it at every launch.
-        const GraphicsConfig held = get_graphics_config();
-        const bool took = res_rank(held.res_option) <= res_rank(res_cap) && (!no_msaa || held.msaa_option == Antialiasing::None);
-        if (took && (no_msaa != was_no_msaa || res_cap != was_cap)) save_limits();
-#endif
     }
 
 #ifdef __ANDROID__
@@ -4507,7 +4541,9 @@ namespace blitz {
             }
             // A Potato Mode run that's had two screens (one gone for a moment is no reason to step down) and a recipe's run don't
             // step at all: Sharpness or the recipe chose, and a slow experiment mustn't be saved for the runs after it.
-            hold_frame_rate(blitz_play_mode() == 2 && !replay_is_open() && !recipe_run && !(lean && second_seen));
+            int screen_w = 0, screen_lines = 0;
+            SDL_GetWindowSizeInPixels(window, &screen_w, &screen_lines);
+            hold_frame_rate(blitz_play_mode() == 2 && !replay_is_open() && !recipe_run && !(lean && second_seen), std::min(screen_w, screen_lines), recipe_run);
         }
 #endif
         if (!have_second.load()) return;
@@ -4768,7 +4804,7 @@ namespace blitz {
         else recompui::ds_panel_set(panel_title(full) + second_mark(full));
 
         // Still called with stepping off: it loads the limits and holds the caps. In Potato Mode Sharpness chose, as a recipe does.
-        hold_frame_rate(show == Show::Play && !recipe_run && !lean);
+        hold_frame_rate(show == Show::Play && !recipe_run && !lean, h, recipe_run);
 
         using clock = std::chrono::steady_clock;
         static clock::time_point next = clock::now() + std::chrono::seconds(5);

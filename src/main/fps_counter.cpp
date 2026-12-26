@@ -33,6 +33,8 @@
 #include <cstdint>
 #include <cstdlib>
 extern "C" void plume_save_pipeline_cache();  // lib/rt64's Plume
+extern "C" void plume_pipeline_cache_good();
+extern "C" double blitz_rt64_shown(uint32_t* after);  // rt64_raster_shader_cache.cpp
 extern "C" void blitz_frame_build_stats(uint64_t* builds, double* max_gap_ms);  // gfx_ext.cpp
 extern "C" uint32_t blitz_peek32(uint32_t addr);
 extern "C" int blitz_hitch_log(void);  // dev_monitor.cpp: the hitch hunt's lines wanted
@@ -51,6 +53,7 @@ struct BlitzRt64Watch {
     uint64_t uiSkips;
 };
 extern "C" void blitz_rt64_watch_read(BlitzRt64Watch* w);
+extern "C" void blitz_rt64_phase_sums(int thread, int64_t back_us, char* out, size_t out_size);
 
 // The stall watchdog, the [render] line and [frames]: Potato Mode on Android, always on iOS (the team's iPhone felt choppy on
 // 2026-11-28 and its log could say how long a stall was, not what the renderer was doing).
@@ -78,7 +81,7 @@ namespace blitz { void rescue_watch(double frames_away_s); }  // savestate.cpp: 
 using blitz::replay_is_open;
 
 namespace {
-    std::atomic<float> latest_fps{0.0f};
+    std::atomic<float> latest_fps{0.0f}, latest_late{0.0f};
     using Clock = std::chrono::steady_clock;
 
     // The present queue over an interval (rt64_present_queue.cpp): presents picked, drawn and dropped, how
@@ -412,10 +415,11 @@ namespace {
 }
 
 namespace blitz {
+    float late_frames() { return latest_late.load(); }  // the share of them held 3 vblanks or more, over the same seconds
     float fps_last_second() { return latest_fps.load(); }  // BLITZ DS holds to it (ds_view.cpp); a 5-second average
     // The game's frames (framebuffer swaps) this launch: savestate.cpp's resume guard waits for them after a resume.
     uint64_t game_frames() { return swaps_total.load(std::memory_order_relaxed); }
-    // The UI thread's ticks (update_gfx, about one a millisecond), for the PS5's stall watch (platform_ps5.cpp).
+    // The UI thread's ticks (update_gfx, one every few milliseconds), for the PS5's stall watch (platform_ps5.cpp).
     static std::atomic<uint64_t> ui_ticks_total{0};
     void ui_tick() { ui_ticks_total.fetch_add(1, std::memory_order_relaxed); }
     uint64_t ui_ticks() { return ui_ticks_total.load(std::memory_order_relaxed); }
@@ -490,6 +494,22 @@ namespace blitz {
                     double max_build_gap = 0;
                     blitz_frame_build_stats(&builds, &max_build_gap);
                     blitz_sp_task_counts(&gfx, &audio);
+                    static BlitzRt64Watch work_at{};
+                    BlitzRt64Watch work{};
+                    blitz_rt64_watch_read(&work);
+                    // Where the renderer's three threads were, from a frame before the one that was late.
+                    if (gap > 58.3 && gap < 1000 && ultramodern::is_game_started()) {
+                        char gfx_did[400], drew[400], showed[400], loaded[400];
+                        const int64_t back = (int64_t)((gap + 33.0) * 1000.0);
+                        blitz_rt64_phase_sums(0, back, gfx_did, sizeof(gfx_did));
+                        blitz_rt64_phase_sums(2, back, drew, sizeof(drew));
+                        blitz_rt64_phase_sums(1, back, showed, sizeof(showed));
+                        blitz_rt64_phase_sums(3, back, loaded, sizeof(loaded));
+                        fprintf(stderr, "[gapwhy] %.0f ms: gfx {%s} workload {%s} present {%s} texture {%s}; uploads %llu waited %.1f, compiled %llu ms, evicted %llu\n",
+                                gap + 33.0, gfx_did, drew, showed, loaded, (unsigned long long)(work.uploads - work_at.uploads), (work.uploadWaitUs - work_at.uploadWaitUs) / 1000.0,
+                                (unsigned long long)(work.compileMs - work_at.compileMs), (unsigned long long)(work.evictions - work_at.evictions));
+                    }
+                    work_at = work;
                     if (gap > 58.3 && ultramodern::is_game_started())
                         fprintf(stderr, "[gap] %.0f ms, %d VIs: frames built %llu, gfx tasks %llu, audio tasks %llu, longest between builds %.0f ms; per VI %s\n", gap,
                                 vis_this_frame, (unsigned long long)(builds - builds_at), (unsigned long long)(gfx - gfx_at), (unsigned long long)(audio - audio_at), max_build_gap, gate_trace);
@@ -522,6 +542,29 @@ namespace blitz {
             static const bool potato = true;  // the [render] line only: no pipeline cache on Metal
 #else
             static const bool potato = getenv("BLITZ_LEAN") != nullptr;
+#endif
+            if (hitch_log && ultramodern::is_game_started()) {
+                uint32_t after[4];
+                const double worst = blitz_rt64_shown(after);
+                fprintf(stderr, "[shown] to the screen, vblanks since the last 1/2/3/4+: %u/%u/%u/%u, longest %.0f ms\n", after[0], after[1], after[2], after[3], worst);
+            }
+#ifdef __ANDROID__
+            // The compiled pipelines, for the next launch: once none have been compiled for 5 s, and once a minute at most. Potato Mode's
+            // own is below.
+            if (ultramodern::is_game_started()) {
+                static int played = 0;
+                if (++played == 3) plume_pipeline_cache_good();
+                static uint64_t saved_ms = 0, last_ms = 0;
+                static Clock::time_point saved_at{};
+                BlitzRt64Watch w{};
+                blitz_rt64_watch_read(&w);
+                if (!potato && w.compileMs != saved_ms && w.compileMs == last_ms && now - saved_at > std::chrono::seconds(60) && !watch_saving.exchange(true)) {
+                    saved_ms = w.compileMs;
+                    saved_at = now;
+                    if (!start_detached(save_pipeline_cache_thread)) watch_saving = false;
+                }
+                last_ms = w.compileMs;
+            }
 #endif
             if (potato && ultramodern::is_game_started()) {
                 uint64_t queued, compiled, compile_ms, uber, fast, gpu_wait_ms, slots, frame_gpu_ms, frame_wait_ms, ram_passes, ram_skips;
@@ -560,6 +603,7 @@ namespace blitz {
             static bool stalled = false;
             if (ultramodern::is_game_started() && log_frames > 0) {
                 latest_fps = (float)(log_frames / secs);
+                latest_late = (float)(log_held3 + log_hitches) / (float)log_frames;
                 fprintf(stderr, "[fps] %.1f fps, worst gap %.0f ms, %d frames held 3 vblanks, %d hitches; VIs per frame 1/2/3/4+: %d/%d/%d/%d\n",
                         log_frames / secs, log_worst_ms, log_held3, log_hitches, log_ticks[0], log_ticks[1], log_ticks[2], log_ticks[3]);
                 stalled = false;
@@ -606,11 +650,13 @@ namespace blitz {
     // and no in-between frames (the game's own 30), for this session only (graphics.json is never touched); the player's
     // own two settings come back when the capture ends. Checked about once a second, on the UI thread (UIKit's).
     void capture_profile_update() {
-        static int ticks = 0, captured = 0;
+        static int captured = 0;
+        static std::chrono::steady_clock::time_point checked{};
         static ultramodern::renderer::Antialiasing saved_msaa{};
         static ultramodern::renderer::RefreshRate saved_rr{};
-        if (++ticks < 1000) return;  // update_gfx runs about once a millisecond
-        ticks = 0;
+        const auto tick_now = std::chrono::steady_clock::now();
+        if (tick_now - checked < std::chrono::seconds(1)) return;
+        checked = tick_now;
         const int now = blitz_ios_screen_captured();
         if (now == captured) return;
         captured = now;

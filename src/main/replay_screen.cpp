@@ -40,7 +40,8 @@
 #include "replay_gif.h"
 #include "ui_kit.h"
 
-extern "C" int blitz_hotkey_held(void);  // controllers.cpp: the hotkey (R3, or L3 on a one-stick handheld) held
+namespace blitz { extern std::atomic<bool> hotkey_held; }  // controllers.cpp: the hotkey held, as of the main thread's last look
+extern "C" int blitz_hotkey_pad_button(void);              // controllers.cpp: the hotkey, an SDL_GameControllerButton
 extern "C" {
     extern volatile int blitz_ds_mode;
     extern volatile int blitz_ds_second_on_top;
@@ -629,6 +630,9 @@ namespace {
         press_step = 0;
 
         if (context == ContextId::null()) build();
+        // Asked before the UI's lock is taken: SDL's joystick lock can be held by a pad's event that waits on that (ds_view.cpp's
+        // pending taps, docs/POTATO_PERF.md).
+        const bool pad = SDL_NumJoysticks() > 0;
         context.open();
         const double span = std::max(last_ms() - first_ms(), 1.0);
         for (int i = 0; i < max_ticks; i++) {
@@ -637,7 +641,6 @@ namespace {
             if (on) ticks[i]->set_left((float)(100.0 * (frames[(size_t)marks[(size_t)i]].ms - first_ms()) / span), Unit::Percent);
         }
         // Glyphs for what's at hand: a controller's if there is one, else the keyboard's, and none for a finger.
-        const bool pad = SDL_NumJoysticks() > 0;
         for (const Glyph& g : glyphs) {
             std::string text;
             if (pad && g.pad != SDL_CONTROLLER_BUTTON_INVALID) text = recompinput::InputField::controller_digital(g.pad).to_string();
@@ -951,7 +954,11 @@ namespace blitz {
             case SDL_CONTROLLERBUTTONUP: {
                 const bool down = e.type == SDL_CONTROLLERBUTTONDOWN;
                 const auto b = e.cbutton.button;
-                if (down && blitz_hotkey_held()) break;  // L3 / R3 held: the press is a hotkey combo's, not the replay's
+                // The hotkey held: the press is a hotkey combo's, not the replay's. The main thread's last look, or the hotkey's own
+                // press. Never blitz_hotkey_held() here: this runs in SDL's event watch, on Android on its UI thread with SDL's
+                // joystick lock held, and that takes pads_mutex, which controllers_update holds while it reads a stick, waiting
+                // for the joystick lock. Any press in a replay could freeze the game for good (two devices, 2026-12-24).
+                if (down && (blitz::hotkey_held.load() || b == blitz_hotkey_pad_button())) break;
                 touched = true;
                 if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
                     const int d = b == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 1;

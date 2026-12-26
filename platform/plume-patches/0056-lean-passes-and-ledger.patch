@@ -1,0 +1,620 @@
+diff --git a/plume_apple.mm b/plume_apple.mm
+index bf96529..a048d8f 100644
+--- a/plume_apple.mm
++++ b/plume_apple.mm
+@@ -127,7 +127,9 @@ namespace plume {
+ #ifdef PLUME_APPLE_RETINA_ENABLED
+         return [nsWindow backingScaleFactor];
+ #else
+-        return 1.0f;
++        // BlitzRecomp: BLITZ_RETINA=1 draws a Retina Mac's own pixels, to measure a phone's picture size on a Mac.
++        static const bool retina = getenv("BLITZ_RETINA") != nullptr;
++        return retina ? [nsWindow backingScaleFactor] : 1.0f;
+ #endif
+     }
+ 
+diff --git a/plume_metal.cpp b/plume_metal.cpp
+index a4774ec..8e30612 100644
+--- a/plume_metal.cpp
++++ b/plume_metal.cpp
+@@ -9,6 +9,10 @@
+ #define CA_PRIVATE_IMPLEMENTATION
+ #define MTL_PRIVATE_IMPLEMENTATION
+ 
++#include <cstdlib>
++#include <string>
++#include <vector>
++#include <map>
+ #include <Foundation/Foundation.hpp>
+ #include <Metal/Metal.hpp>
+ #include <QuartzCore/QuartzCore.hpp>
+@@ -1132,6 +1136,46 @@ namespace plume {
+         }
+     }
+ 
++    // BlitzRecomp: fewer and lighter render passes (docs/PERFORMANCE.md). A phone's GPU keeps the picture in its tiles during a
++    // pass, so each load and store of a whole target is memory traffic, and so heat. With this on: a clear waits for the pass that
++    // draws, rather than being a pass of its own; and depth nobody reads again isn't written out (discardTexture).
++    // BLITZ_LEAN_PASSES=0, or the live command "RT64 passes 0", is as it was.
++    static std::atomic<int> leanPasses{[]() { const char *v = getenv("BLITZ_LEAN_PASSES"); return (v != nullptr) ? atoi(v) : 1; }()};
++    extern "C" void plume_lean_passes(int on) { leanPasses = on; }
++    extern "C" int plume_lean_passes_on() { return leanPasses.load(std::memory_order_relaxed); }
++
++    // BlitzRecomp: what the GPU's memory goes to (BLITZ_MEM_LEDGER=1; the live command "RT64 mem" prints it): every texture and
++    // buffer alive, summed by what it is. Off, it's one test of a bool.
++    struct MemoryLedger {
++        bool on = getenv("BLITZ_MEM_LEDGER") != nullptr;
++        std::mutex mutex;
++        std::map<std::string, std::pair<int, size_t>> kinds;
++        std::map<const void *, std::pair<std::string, size_t>> alive;
++        void add(const void *p, std::string kind, size_t bytes) {
++            std::lock_guard<std::mutex> lock(mutex);
++            auto &k = kinds[kind]; k.first++; k.second += bytes;
++            alive[p] = { std::move(kind), bytes };
++        }
++        void remove(const void *p) {
++            std::lock_guard<std::mutex> lock(mutex);
++            auto it = alive.find(p);
++            if (it == alive.end()) return;
++            auto &k = kinds[it->second.first]; k.first--; k.second -= it->second.second;
++            alive.erase(it);
++        }
++        void print() {
++            std::lock_guard<std::mutex> lock(mutex);
++            std::vector<std::pair<size_t, std::string>> rows; size_t total = 0;
++            for (auto &[kind, k] : kinds) if (k.first > 0) { rows.emplace_back(k.second, std::to_string(k.first) + " x " + kind); total += k.second; }
++            std::sort(rows.rbegin(), rows.rend());
++            fprintf(stderr, "[mem] %.1f MB of textures and buffers\n", total / 1048576.0);
++            for (size_t i = 0; i < rows.size() && i < 24; i++) fprintf(stderr, "[mem] %8.1f MB  %s\n", rows[i].first / 1048576.0, rows[i].second.c_str());
++        }
++    };
++    static MemoryLedger memoryLedger;
++    static std::atomic<int> tracePasses{0};  // with the ledger: the next passes, what each loads and stores
++    extern "C" void blitz_plume_print_memory() { memoryLedger.print(); tracePasses = 48; }
++
+     // MetalBuffer
+ 
+     MetalBuffer::MetalBuffer(MetalDevice *device, MetalPool *pool, const RenderBufferDesc &desc) {
+@@ -1146,10 +1190,13 @@ namespace plume {
+ 
+         addressable = desc.flags & RenderBufferFlag::DEVICE_ADDRESSABLE;
+         device->addResource(mtl, addressable);
++        if (memoryLedger.on) memoryLedger.add(mtl, std::string("buffer, ") + (desc.heapType == RenderHeapType::DEFAULT ? "GPU" : desc.heapType == RenderHeapType::READBACK ? "readback" : "upload") +
++            (desc.size >= (1u << 20) ? ", " + std::to_string(desc.size >> 20) + " MB" : ", under 1 MB"), mtl->allocatedSize());
+     }
+ 
+     MetalBuffer::~MetalBuffer() {
+         MetalAutoreleasePool releasePool;
++        if (memoryLedger.on) memoryLedger.remove(mtl);
+         device->removeResource(mtl, addressable);
+         mtl->release();
+     }
+@@ -1247,6 +1294,9 @@ namespace plume {
+ 
+         this->mtl = device->mtl->newTexture(descriptor);
+         device->addResource(mtl);
++        if (memoryLedger.on) memoryLedger.add(mtl, (desc.width >= 1024 || desc.height >= 1024 || desc.multisampling.sampleCount > 1) ?
++            "texture " + std::to_string(desc.width) + "x" + std::to_string(desc.height) + " format " + std::to_string(int(desc.format)) + ", " + std::to_string(int(desc.multisampling.sampleCount)) + " samples, " + std::to_string(desc.mipLevels) + " mips" :
++            "small textures, format " + std::to_string(int(desc.format)), mtl->allocatedSize());
+ 
+         // Release resources
+         descriptor->release();
+@@ -1254,6 +1304,7 @@ namespace plume {
+ 
+     MetalTexture::~MetalTexture() {
+         MetalAutoreleasePool releasePool;
++        if (memoryLedger.on) memoryLedger.remove(mtl);
+         device->removeResource(mtl);
+         mtl->release();
+     }
+@@ -2427,6 +2478,9 @@ namespace plume {
+         uint64_t srcStageMask = 0;
+         const uint64_t destStageMask = toStageMask(stages);
+ 
++        // A clear that's waiting has to happen now only if something is about to read what it clears.
++        bool readsPendingClear = (plume_lean_passes_on() == 0);
++
+         for (int i = 0; i < bufferBarriersCount; i++) {
+             const RenderBufferBarrier &bufferBarrier = bufferBarriers[i];
+             MetalBuffer *interfaceBuffer = static_cast<MetalBuffer *>(bufferBarrier.buffer);
+@@ -2441,13 +2495,27 @@ namespace plume {
+ 
+             srcStageMask |= toStageMask(interfaceTexture->barrierStages);
+             interfaceTexture->barrierStages = stages;
++
++            if (pendingClears.active && !readsPendingClear && (textureBarrier.layout != RenderTextureLayout::COLOR_WRITE) && (textureBarrier.layout != RenderTextureLayout::DEPTH_WRITE)) {
++                const MTL::Texture *barrierTexture = interfaceTexture->getTexture();
++                for (const MetalAttachment &attachment : targetFramebuffer->colorAttachments) {
++                    readsPendingClear = readsPendingClear || (attachment.getTexture() == barrierTexture);
++                }
++
++                if (targetFramebuffer->depthAttachment.format != RenderFormat::UNKNOWN) {
++                    readsPendingClear = readsPendingClear || (targetFramebuffer->depthAttachment.getTexture() == barrierTexture);
++                }
++            }
++
+             // Ignore layout transitions on Metal
+             // interfaceTexture->layout = textureBarrier.layout;
+         }
+ 
+         // End passes on all barriers to finish work and update the appropriate barrier fences.
+         endOtherEncoders(EncoderType::None);
+-        handlePendingClears();
++        if (readsPendingClear) {
++            handlePendingClears();
++        }
+ 
+         setBarrier(srcStageMask, destStageMask);
+     }
+@@ -2751,6 +2819,19 @@ namespace plume {
+         MetalAutoreleasePool releasePool;
+         endOtherEncoders(EncoderType::Render);
+         endActiveRenderEncoder();
++
++        // A depth buffer cleared on its own, and drawn with next: the drawing's pass starts with it cleared.
++        bool carryDepthClear = false;
++        float carriedDepth = 1.0f;
++        if (pendingClears.active && (framebuffer != nullptr) && (plume_lean_passes_on() != 0) && targetFramebuffer->colorAttachments.empty() && (pendingClears.initialAction[0] == MTL::LoadActionClear)) {
++            const MetalFramebuffer *next = static_cast<const MetalFramebuffer *>(framebuffer);
++            if ((next->depthAttachment.format != RenderFormat::UNKNOWN) && !RenderFormatIsStencil(next->depthAttachment.format) && (next->depthAttachment.getTexture() == targetFramebuffer->depthAttachment.getTexture())) {
++                carryDepthClear = true;
++                carriedDepth = pendingClears.clearValues[0].depth;
++                pendingClears.active = false;
++            }
++        }
++
+         handlePendingClears();
+         activeType = EncoderType::Render;
+ 
+@@ -2768,6 +2849,12 @@ namespace plume {
+             const size_t totalAttachments = interfaceFramebuffer->colorAttachments.size() + 2;
+             pendingClears.initialAction.resize(totalAttachments, MTL::LoadActionLoad);
+             pendingClears.clearValues.resize(totalAttachments);
++
++            if (carryDepthClear) {
++                pendingClears.initialAction[interfaceFramebuffer->colorAttachments.size()] = MTL::LoadActionClear;
++                pendingClears.clearValues[interfaceFramebuffer->colorAttachments.size()].depth = carriedDepth;
++                pendingClears.active = true;
++            }
+         } else {
+             targetFramebuffer = nullptr;
+         }
+@@ -3148,6 +3235,11 @@ namespace plume {
+         handlePendingClears();
+         activeType = EncoderType::Render;
+ 
++        if (tracePasses.load(std::memory_order_relaxed) > 0) {
++            const int left = tracePasses--;
++            fprintf(stderr, "[pass] %2d list %p %ux%u resolve\n", 48 - left, (void *)(this), src->desc.width, src->desc.height);
++        }
++
+         const MTL::RenderPassDescriptor *renderPassDescriptor = MTL::RenderPassDescriptor::renderPassDescriptor();
+         MTL::RenderPassColorAttachmentDescriptor *colorAttachment = renderPassDescriptor->colorAttachments()->object(0);
+ 
+@@ -3239,7 +3331,11 @@ namespace plume {
+     }
+ 
+     void MetalCommandList::discardTexture(const RenderTexture* texture) {
+-        // Not required in Metal.
++        // Not required in Metal. BlitzRecomp: the depth of the pass being recorded isn't stored when the pass ends.
++        if ((plume_lean_passes_on() != 0) && (activeRenderEncoder != nullptr) && activeDepthStoreDeferred && (targetFramebuffer != nullptr) &&
++            (static_cast<const MetalTexture *>(texture)->mtl == targetFramebuffer->depthAttachment.getTexture())) {
++            activeDepthDiscarded = true;
++        }
+     }
+ 
+     void MetalCommandList::resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) {
+@@ -3407,7 +3503,9 @@ namespace plume {
+                 depthAttachment->setTexture(targetFramebuffer->depthAttachment.getTexture());
+                 depthAttachment->setLoadAction(pendingClears.initialAction[depthIndex]);
+                 depthAttachment->setClearDepth(pendingClears.clearValues[depthIndex].depth);
+-                depthAttachment->setStoreAction(MTL::StoreActionStore);
++                activeDepthStoreDeferred = (plume_lean_passes_on() != 0);
++                activeDepthDiscarded = false;
++                depthAttachment->setStoreAction(activeDepthStoreDeferred ? MTL::StoreActionUnknown : MTL::StoreActionStore);
+ 
+                 if (RenderFormatIsStencil(targetFramebuffer->depthAttachment.format)) {
+                     MTL::RenderPassStencilAttachmentDescriptor *stencilAttachment = renderDescriptor->stencilAttachment();
+@@ -3422,6 +3520,14 @@ namespace plume {
+                 renderDescriptor->setSamplePositions(targetFramebuffer->samplePositions, targetFramebuffer->sampleCount);
+             }
+ 
++            if (tracePasses.load(std::memory_order_relaxed) > 0) {
++                const int left = tracePasses--;
++                const bool hasColor = !targetFramebuffer->colorAttachments.empty(), hasDepth = targetFramebuffer->depthAttachment.format != RenderFormat::UNKNOWN;
++                auto action = [](MTL::LoadAction a) { return (a == MTL::LoadActionLoad) ? "load" : (a == MTL::LoadActionClear) ? "clear" : "none"; };
++                fprintf(stderr, "[pass] %2d list %p %ux%u %u samples, color %s, depth %s\n", 48 - left, (void *)(this), targetFramebuffer->width, targetFramebuffer->height, uint32_t(targetFramebuffer->sampleCount),
++                    hasColor ? action(pendingClears.initialAction[0]) : "-", hasDepth ? action(pendingClears.initialAction[targetFramebuffer->colorAttachments.size()]) : "-");
++            }
++
+             activeRenderEncoder = mtl->renderCommandEncoder(renderDescriptor);
+             activeRenderEncoder->setLabel(MTLSTR("Graphics Render Encoder"));
+ 
+@@ -3567,6 +3673,13 @@ namespace plume {
+ 
+     void MetalCommandList::endActiveRenderEncoder() {
+         if (activeRenderEncoder != nullptr) {
++            const bool discardedDepth = activeDepthStoreDeferred && activeDepthDiscarded;
++            if (activeDepthStoreDeferred) {
++                activeRenderEncoder->setDepthStoreAction(activeDepthDiscarded ? MTL::StoreActionDontCare : MTL::StoreActionStore);
++                activeDepthStoreDeferred = activeDepthDiscarded = false;
++            }
++
++            if (tracePasses.load(std::memory_order_relaxed) > 0) fprintf(stderr, "[pass]    ends, depth %s\n", discardedDepth ? "thrown away" : "stored or none");
+             bindEncoderResources(activeRenderEncoder, false);
+             barrierUpdate(MetalBarrierStage::GRAPHICS, activeRenderEncoder);
+             activeRenderEncoder->updateFence(timestampQueryFence, MTL::RenderStageVertex | MTL::RenderStageFragment);
+diff --git a/plume_metal.h b/plume_metal.h
+index 59ae129..9acaeaa 100644
+--- a/plume_metal.h
++++ b/plume_metal.h
+@@ -366,6 +366,9 @@ namespace plume {
+             bool active = false;
+         } pendingClears;
+ 
++        bool activeDepthStoreDeferred = false;  // BlitzRecomp: whether the open pass stores its depth is said when it ends
++        bool activeDepthDiscarded = false;
++
+         // State cache to track last-bound values and avoid redundant encoder calls
+         struct StateCache {
+             // Pipeline state
+diff --git a/plume_render_interface.h b/plume_render_interface.h
+index 2048557..237b4ec 100644
+--- a/plume_render_interface.h
++++ b/plume_render_interface.h
+@@ -148,6 +148,7 @@ namespace plume {
+         virtual void buildBottomLevelAS(const RenderAccelerationStructure *dstAccelerationStructure, RenderBufferReference scratchBuffer, const RenderBottomLevelASBuildInfo &buildInfo) = 0;
+         virtual void buildTopLevelAS(const RenderAccelerationStructure *dstAccelerationStructure, RenderBufferReference scratchBuffer, RenderBufferReference instancesBuffer, const RenderTopLevelASBuildInfo &buildInfo) = 0;
+         virtual void discardTexture(const RenderTexture* texture) = 0; // D3D12 only.
++        virtual void discardDepthAfterPass(const RenderTexture* texture) { } // Blitz: Vulkan only, before the pass's first draw or clear.
+         virtual void resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) = 0;
+         virtual void writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) = 0;
+ 
+diff --git a/plume_vulkan.cpp b/plume_vulkan.cpp
+index a31823a..fbd6e18 100644
+--- a/plume_vulkan.cpp
++++ b/plume_vulkan.cpp
+@@ -51,6 +51,22 @@ static unsigned long long blitzVmaSmallHeapMax() {
+ // TODO:
+ // - Fix resource pools.
+ 
++// Blitz: lean passes (docs/PERFORMANCE.md). A pass that starts with a clear says so when it begins, rather than reading the old
++// picture in and clearing over it, and depth nobody reads again isn't written out. On a tile-based GPU, that's memory traffic saved
++// on every pass. On for Android; a PC's graphics card has nothing to gain. On a Mac the switch is plume_metal.cpp's.
++#if defined(__APPLE__)
++extern "C" int plume_lean_passes_on();
++#else
++#   if defined(__ANDROID__)
++#       define BLITZ_LEAN_PASSES_DEFAULT 1
++#   else
++#       define BLITZ_LEAN_PASSES_DEFAULT 0
++#   endif
++static std::atomic<int> blitzLeanPasses{[]() { const char *v = getenv("BLITZ_LEAN_PASSES"); return ((v != nullptr) && (v[0] != 0)) ? atoi(v) : BLITZ_LEAN_PASSES_DEFAULT; }()};
++extern "C" void plume_lean_passes(int on) { blitzLeanPasses = on; }
++extern "C" int plume_lean_passes_on() { return blitzLeanPasses.load(std::memory_order_relaxed); }
++#endif
++
+ namespace plume {
+     // Potato Mode (BLITZ_LEAN) or BLITZ_VMA_LOG: where the GPU memory goes. Allocations of 512 KB or more as they're made, and
+     // VMA's totals every 10 s from present: what its blocks hold against what they reserve.
+@@ -3217,6 +3233,8 @@ namespace plume {
+             attachments.emplace_back(attachment);
+         }
+ 
++        attachmentDescriptions = attachments;
++
+         VkSubpassDescription subpass = {};
+         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+         subpass.pColorAttachments = !colorReferences.empty() ? colorReferences.data() : nullptr;
+@@ -3263,6 +3281,71 @@ namespace plume {
+         if (renderPass != VK_NULL_HANDLE) {
+             vkDestroyRenderPass(device->vk, renderPass, nullptr);
+         }
++
++        for (const auto &pass : leanPasses) {
++            vkDestroyRenderPass(device->vk, pass.second, nullptr);
++        }
++    }
++
++    VkRenderPass VulkanFramebuffer::leanPass(uint32_t bits) const {
++        if (bits == 0) {
++            return renderPass;
++        }
++
++        const std::scoped_lock lock(leanPassesMutex);
++        for (const auto &pass : leanPasses) {
++            if (pass.first == bits) {
++                return pass.second;
++            }
++        }
++
++        std::vector<VkAttachmentDescription> attachments = attachmentDescriptions;
++        std::vector<VkAttachmentReference> colorReferences;
++        for (uint32_t i = 0; i < colorAttachments.size(); i++) {
++            colorReferences.emplace_back(VkAttachmentReference{ i, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL });
++            if (bits & (1U << i)) {
++                attachments[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
++            }
++        }
++
++        VkAttachmentReference depthReference = {};
++        if (depthAttachment != nullptr) {
++            VkAttachmentDescription &depth = attachments.back();
++            depthReference.attachment = uint32_t(attachments.size() - 1);
++            depthReference.layout = depth.initialLayout;
++            if (bits & PassClearDepth) {
++                depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
++                depth.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
++            }
++
++            if (bits & PassDropDepth) {
++                depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
++                depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
++            }
++        }
++
++        VkSubpassDescription subpass = {};
++        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
++        subpass.pColorAttachments = !colorReferences.empty() ? colorReferences.data() : nullptr;
++        subpass.colorAttachmentCount = uint32_t(colorReferences.size());
++        subpass.pDepthStencilAttachment = (depthAttachment != nullptr) ? &depthReference : nullptr;
++
++        VkRenderPassCreateInfo passInfo = {};
++        passInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
++        passInfo.pAttachments = attachments.data();
++        passInfo.attachmentCount = uint32_t(attachments.size());
++        passInfo.pSubpasses = &subpass;
++        passInfo.subpassCount = 1;
++
++        VkRenderPass pass = VK_NULL_HANDLE;
++        VkResult res = vkCreateRenderPass(device->vk, &passInfo, nullptr, &pass);
++        if (res != VK_SUCCESS) {
++            fprintf(stderr, "vkCreateRenderPass failed with error code 0x%X.\n", res);
++            return VK_NULL_HANDLE;
++        }
++
++        leanPasses.emplace_back(bits, pass);
++        return pass;
+     }
+ 
+     uint32_t VulkanFramebuffer::getWidth() const {
+@@ -3415,7 +3498,9 @@ namespace plume {
+     }
+ 
+     void VulkanCommandList::end() {
++        flushPendingClears();
+         endActiveRenderPass();
++        dropDepthTexture = nullptr;
+ 
+         VkResult res = vkEndCommandBuffer(vk);
+         if (res != VK_SUCCESS) {
+@@ -3437,6 +3522,15 @@ namespace plume {
+             return;
+         }
+ 
++        // Blitz: a clear that's waiting has to happen first only if what it clears is about to be used some other way than drawn to.
++        for (uint32_t i = 0; (pendingClears != 0) && (i < textureBarriersCount); i++) {
++            const RenderTextureLayout layout = textureBarriers[i].layout;
++            const VulkanTexture *texture = static_cast<const VulkanTexture *>(textureBarriers[i].texture);
++            if (targetFramebuffer->contains(texture) && (layout != ((texture == targetFramebuffer->depthAttachment) ? RenderTextureLayout::DEPTH_WRITE : RenderTextureLayout::COLOR_WRITE))) {
++                flushPendingClears();
++            }
++        }
++
+         endActiveRenderPass();
+ 
+         const bool geometryEnabled = queue->device->capabilities.geometryShader;
+@@ -3753,7 +3847,17 @@ namespace plume {
+     }
+ 
+     void VulkanCommandList::setFramebuffer(const RenderFramebuffer *framebuffer) {
++        // Blitz: depth cleared on its own stays waiting if the next framebuffer draws with that depth, and becomes the start of its pass.
++        const VulkanFramebuffer *nextFramebuffer = static_cast<const VulkanFramebuffer *>(framebuffer);
++        const bool carryDepth = (pendingClears == VulkanFramebuffer::PassClearDepth) && (nextFramebuffer != nullptr) && targetFramebuffer->colorAttachments.empty() &&
++            (nextFramebuffer->depthAttachment == targetFramebuffer->depthAttachment) && !nextFramebuffer->depthAttachmentReadOnly &&
++            (nextFramebuffer->width == targetFramebuffer->width) && (nextFramebuffer->height == targetFramebuffer->height);
++        if (!carryDepth) {
++            flushPendingClears();
++        }
++
+         endActiveRenderPass();
++        dropDepthTexture = nullptr;
+ 
+         if (framebuffer != nullptr) {
+             const VulkanFramebuffer *interfaceFramebuffer = static_cast<const VulkanFramebuffer *>(framebuffer);
+@@ -3803,11 +3907,22 @@ namespace plume {
+         }
+     }
+ 
++    // Blitz: whether a clear covers all of the framebuffer, so it can be how the pass starts.
++    static bool clearsWholeTarget(const VulkanFramebuffer *framebuffer, const RenderRect *clearRects, uint32_t clearRectsCount) {
++        return (clearRectsCount == 0) || ((clearRectsCount == 1) && (clearRects[0].left <= 0) && (clearRects[0].top <= 0) && (clearRects[0].right >= int32_t(framebuffer->width)) && (clearRects[0].bottom >= int32_t(framebuffer->height)));
++    }
++
+     void VulkanCommandList::clearColor(uint32_t attachmentIndex, RenderColor colorValue, const RenderRect *clearRects, uint32_t clearRectsCount) {
+         assert(targetFramebuffer != nullptr);
+         assert(attachmentIndex < targetFramebuffer->colorAttachments.size());
+         assert((clearRectsCount == 0) || (clearRects != nullptr));
+ 
++        if ((activeRenderPass == VK_NULL_HANDLE) && (attachmentIndex < pendingColorValues.size()) && (plume_lean_passes_on() != 0) && clearsWholeTarget(targetFramebuffer, clearRects, clearRectsCount)) {
++            pendingColorValues[attachmentIndex].color = { { colorValue.r, colorValue.g, colorValue.b, colorValue.a } };
++            pendingClears |= 1U << attachmentIndex;
++            return;
++        }
++
+         checkActiveRenderPass();
+ 
+         thread_local std::vector<VkClearRect> rectVector;
+@@ -3828,6 +3943,14 @@ namespace plume {
+         assert(targetFramebuffer != nullptr);
+         assert((clearRectsCount == 0) || (clearRects != nullptr));
+ 
++        if ((activeRenderPass == VK_NULL_HANDLE) && clearDepth && !clearStencil && (plume_lean_passes_on() != 0) && (targetFramebuffer->depthAttachment != nullptr) && !targetFramebuffer->depthAttachmentReadOnly &&
++            !RenderFormatIsStencil(targetFramebuffer->depthAttachment->desc.format) && clearsWholeTarget(targetFramebuffer, clearRects, clearRectsCount))
++        {
++            pendingDepthValue.depthStencil = { depthValue, 0 };
++            pendingClears |= VulkanFramebuffer::PassClearDepth;
++            return;
++        }
++
+         checkActiveRenderPass();
+ 
+         thread_local std::vector<VkClearRect> rectVector;
+@@ -4135,6 +4258,11 @@ namespace plume {
+         // Not required in Vulkan.
+     }
+ 
++    void VulkanCommandList::discardDepthAfterPass(const RenderTexture* texture) {
++        // Blitz: Vulkan has to know as the pass begins, so the renderer calls this first, and only if one pass will do all the drawing.
++        dropDepthTexture = ((activeRenderPass == VK_NULL_HANDLE) && (plume_lean_passes_on() != 0)) ? static_cast<const VulkanTexture *>(texture) : nullptr;
++    }
++
+     void VulkanCommandList::resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) {
+         assert(queryPool != nullptr);
+ 
+@@ -4159,11 +4287,38 @@ namespace plume {
+             beginInfo.framebuffer = targetFramebuffer->vk;
+             beginInfo.renderArea.extent.width = targetFramebuffer->width;
+             beginInfo.renderArea.extent.height = targetFramebuffer->height;
++
++            // Blitz: start from the clears that waited, and leave depth unwritten if it was said to be done with after this pass.
++            std::array<VkClearValue, 9> clearValues;
++            uint32_t bits = pendingClears;
++            if ((dropDepthTexture != nullptr) && (dropDepthTexture == targetFramebuffer->depthAttachment)) {
++                bits |= VulkanFramebuffer::PassDropDepth;
++            }
++
++            if (bits != 0) {
++                const uint32_t colorCount = std::min(uint32_t(targetFramebuffer->colorAttachments.size()), uint32_t(pendingColorValues.size()));
++                std::copy_n(pendingColorValues.begin(), colorCount, clearValues.begin());
++                clearValues[colorCount] = pendingDepthValue;
++                beginInfo.pClearValues = clearValues.data();
++                beginInfo.clearValueCount = colorCount + ((targetFramebuffer->depthAttachment != nullptr) ? 1 : 0);
++                beginInfo.renderPass = targetFramebuffer->leanPass(bits);
++                pendingClears = 0;
++                dropDepthTexture = nullptr;
++            }
++
+             vkCmdBeginRenderPass(vk, &beginInfo, VkSubpassContents::VK_SUBPASS_CONTENTS_INLINE);
+             activeRenderPass = targetFramebuffer->renderPass;
+         }
+     }
+ 
++    void VulkanCommandList::flushPendingClears() {
++        if (pendingClears != 0) {
++            dropDepthTexture = nullptr; // Nothing's been drawn with it yet.
++            checkActiveRenderPass();
++            endActiveRenderPass();
++        }
++    }
++
+     void VulkanCommandList::endActiveRenderPass() {
+         if (activeRenderPass != VK_NULL_HANDLE) {
+             vkCmdEndRenderPass(vk);
+@@ -4899,14 +5054,39 @@ namespace plume {
+             return;
+         }
+ 
+-        // Potato Mode: the driver's compiled pipelines, kept between launches (a weak CPU spends a minute on them).
+-        if (const char *folder = (getenv("BLITZ_LEAN") != nullptr) ? getenv("APP_FOLDER_PATH") : nullptr) {
++        // The driver's compiled pipelines, kept between launches: a weak CPU spends a minute on them. On every Android device since
++        // 1.1.6, not only in Potato Mode: until they're compiled the heavy shader draws in their place, and an onn tablet played its
++        // first 10 to 15 s at 15 to 27 fps on every launch (2026-12-24). BLITZ_PIPELINE_CACHE=0: only in Potato Mode, as before.
++        const char *keepPipelines = getenv("BLITZ_PIPELINE_CACHE");
++#   if defined(__ANDROID__)
++        const bool keepByDefault = true;
++#   else
++        const bool keepByDefault = getenv("BLITZ_LEAN") != nullptr;
++#   endif
++        const bool keep = ((keepPipelines != nullptr) ? (atoi(keepPipelines) != 0) : keepByDefault) || (getenv("BLITZ_LEAN") != nullptr);
++        if (const char *folder = keep ? getenv("APP_FOLDER_PATH") : nullptr) {
+             pipelineCachePath = std::string(folder) + "/pipeline_cache.bin";
+             std::vector<char> saved;
++            // A driver can crash on a file it doesn't like. The mark is there from before it's read until the game has played for a few
++            // seconds (plume_pipeline_cache_good): still there at a start, the last one died in between, and this one goes without.
++            const std::string mark = pipelineCachePath + ".trying";
++            if (FILE *f = fopen(mark.c_str(), "rb")) {
++                fclose(f);
++                std::remove(mark.c_str());
++                if (std::rename(pipelineCachePath.c_str(), (pipelineCachePath + ".refused").c_str()) == 0) {
++                    fprintf(stderr, "[vulkan] pipeline cache: the last start with it ended early, so it's set aside\n");
++                }
++            }
+             if (FILE *f = fopen(pipelineCachePath.c_str(), "rb")) {
+                 char chunk[1 << 16];
+                 for (size_t n; (n = fread(chunk, 1, sizeof(chunk), f)) > 0; ) saved.insert(saved.end(), chunk, chunk + n);
+                 fclose(f);
++                if (saved.size() > (size_t(48) << 20)) {  // years of updates' shaders: start again
++                    saved.clear();
++                }
++                else if (FILE *m = fopen(mark.c_str(), "wb")) {
++                    fclose(m);
++                }
+             }
+             VkPipelineCacheCreateInfo cacheInfo = {};
+             cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+@@ -5596,6 +5776,14 @@ extern "C" const char *plume_device_lost() {
+     return plume::deviceLostAt.load();
+ }
+ 
++// The game has played for a few seconds with the pipelines from earlier runs: they're good.
++extern "C" void plume_pipeline_cache_good() {
++    const std::scoped_lock cacheLock(plume::savedCacheMutex);
++    if (plume::savedCacheDevice != nullptr) {
++        std::remove((plume::savedCacheDevice->pipelineCachePath + ".trying").c_str());
++    }
++}
++
+ extern "C" void plume_save_pipeline_cache() {
+     const std::scoped_lock cacheLock(plume::savedCacheMutex);
+     if (plume::savedCacheDevice != nullptr) {
+diff --git a/plume_vulkan.h b/plume_vulkan.h
+index 7c45071..9f32754 100644
+--- a/plume_vulkan.h
++++ b/plume_vulkan.h
+@@ -9,6 +9,7 @@
+ 
+ #include "plume_render_interface.h"
+ 
++#include <array>
+ #include <mutex>
+ #include <set>
+ #include <unordered_map>
+@@ -280,6 +281,15 @@ namespace plume {
+         uint32_t width = 0;
+         uint32_t height = 0;
+ 
++        // Blitz: the same pass, but starting from cleared attachments or not writing depth out at the end (lean passes). Made when first
++        // needed; they're compatible with renderPass, so the framebuffer and the pipelines are shared.
++        static constexpr uint32_t PassClearDepth = 1U << 8;
++        static constexpr uint32_t PassDropDepth = 1U << 9;
++        std::vector<VkAttachmentDescription> attachmentDescriptions;
++        mutable std::mutex leanPassesMutex;
++        mutable std::vector<std::pair<uint32_t, VkRenderPass>> leanPasses;
++        VkRenderPass leanPass(uint32_t bits) const; // bits: 1 << color attachment to clear, and the above.
++
+         VulkanFramebuffer(VulkanDevice *device, const RenderFramebufferDesc &desc);
+         ~VulkanFramebuffer() override;
+         uint32_t getWidth() const override;
+@@ -311,6 +321,13 @@ namespace plume {
+         const VulkanPipelineLayout *activeRaytracingPipelineLayout = nullptr;
+         VkRenderPass activeRenderPass = VK_NULL_HANDLE;
+ 
++        // Blitz: whole clears wait here for the pass to start, which then has nothing to load (lean passes).
++        uint32_t pendingClears = 0; // As leanPass's bits.
++        std::array<VkClearValue, 8> pendingColorValues = {};
++        VkClearValue pendingDepthValue = {};
++        const VulkanTexture *dropDepthTexture = nullptr;
++        void flushPendingClears();
++
+         VulkanCommandList(VulkanCommandQueue *queue);
+         ~VulkanCommandList() override;
+         void begin() override;
+@@ -348,6 +365,7 @@ namespace plume {
+         void buildBottomLevelAS(const RenderAccelerationStructure *dstAccelerationStructure, RenderBufferReference scratchBuffer, const RenderBottomLevelASBuildInfo &buildInfo) override;
+         void buildTopLevelAS(const RenderAccelerationStructure *dstAccelerationStructure, RenderBufferReference scratchBuffer, RenderBufferReference instancesBuffer, const RenderTopLevelASBuildInfo &buildInfo) override;
+         void discardTexture(const RenderTexture* texture) override;
++        void discardDepthAfterPass(const RenderTexture* texture) override;
+         void resetQueryPool(const RenderQueryPool *queryPool, uint32_t queryFirstIndex, uint32_t queryCount) override;
+         void writeTimestamp(const RenderQueryPool *queryPool, uint32_t queryIndex) override;
+         void checkActiveRenderPass();

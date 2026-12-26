@@ -10,7 +10,10 @@ never run on a real PC: the first clip or the first look at the Media tab (which
 Log and internal names stay `[record]`, recorder.cpp, `BLITZ_RECORD_*`.
 
 Clips for creators: the game's own frames, without the UI drawn over them, with the game's own sound, on the hardware
-encoder. (Before 1.0.8 it was hidden: no Settings entry, no menu, nothing in the players' docs.) Branches `recorder` (the Mac) and `recorder-ios` (the mic, the camera, the iPhone's ways in).
+encoder. The one thing drawn in is On Air's score bug (1.1.6), if one's picked: on_air.cpp's `draw_clip` lays the style out
+a second time for the clip's size and shape, one picture a group with its words in it (stb_truetype), and gives them to
+`recompui::set_clip_pictures`; RT64's frame source calls that back (`blitz_rt64_record_over`, rt64 patch 0062,
+RecompFrontend patch 0067) to draw them over the game's picture on every path. Not in clips of both screens (`layout` 1, 2). (Before 1.0.8 it was hidden: no Settings entry, no menu, nothing in the players' docs.) Branches `recorder` (the Mac) and `recorder-ios` (the mic, the camera, the iPhone's ways in).
 
 Why not the system's screen recording: on an iPhone it captures the composited screen at full size and 120 Hz (RT64's
 interpolated frames included), and made a 15 Pro stutter. This encodes only the game's real frames (30 a second; the

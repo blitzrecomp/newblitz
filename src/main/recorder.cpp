@@ -623,6 +623,15 @@ namespace blitz::recorder {
         return state == State::Recording;
     }
 
+    bool game_clip(int& width, int& height, bool& fill) {
+        std::lock_guard lock(mutex);
+        if (state != State::Recording || config.layout != Layout::Game) return false;
+        width = config.width;
+        height = config.height;
+        fill = config.fill;
+        return true;
+    }
+
     std::string status() {
         std::lock_guard lock(mutex);
         if (state == State::Idle) return "idle";

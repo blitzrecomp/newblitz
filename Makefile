@@ -11,8 +11,23 @@ venv:           ## Python tools: ROM analysis (splat, spimdisasm), Pillow, dmgbu
 	$(VENV)/bin/pip install -q --upgrade pip
 	$(VENV)/bin/pip install -q -r requirements.txt
 
-test: test-adv test-playoff test-ot test-crew test-pak test-screens test-sync test-cloud test-cloud-ask test-content-ask test-league test-sync-worker test-rom-upgrade test-coop test-companion
+test: test-adv test-playoff test-ot test-crew test-pak test-screens test-sync test-cloud test-cloud-ask test-content-ask test-league test-sync-worker test-rom-upgrade test-coop test-companion test-quality test-remote test-threads
 	$(VENV)/bin/python -m unittest discover -s tests -v
+
+test-quality:   ## Unit tests for when a handheld's picture gets sharper or simpler (src/game/quality_ladder.h)
+	@mkdir -p build/tests
+	clang++ -std=c++20 -O1 -g -Wall -Wextra tests/quality_ladder_test.cpp -o build/tests/quality_ladder_test
+	build/tests/quality_ladder_test
+
+test-threads:   ## Unit tests for the cores and priorities the game's threads get on Android (src/main/thread_care.h)
+	@mkdir -p build/tests
+	clang++ -std=c++20 -O1 -g -Wall -Wextra tests/thread_care_test.cpp -o build/tests/thread_care_test
+	build/tests/thread_care_test
+
+test-remote:    ## Unit tests for what the Windows remote test may do (tools/windows/remote_test/rules.h)
+	@mkdir -p build/tests
+	clang++ -std=c++20 -O1 -g -Wall -Wextra tests/remote_rules_test.cpp -o build/tests/remote_rules_test
+	build/tests/remote_rules_test
 
 test-coop:      ## Unit tests for Co-op Season (src/game/season_coop.h): which Controller Select results are kept, right moves held at the middle
 	@mkdir -p build/tests

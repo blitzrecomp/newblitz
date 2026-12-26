@@ -20,6 +20,9 @@
 // "RECORD start|stop|status|pause|resume|mute|unmute|camoff|camon|discard|hold|settings|back" runs the hidden in-game recorder (recorder.cpp, docs/RECORDER.md).
 // On a PS5 the live file is /data/blitzrecomp/live.txt, if it's there when the title starts (lines appended over FTP).
 #include <atomic>
+extern "C" void blitz_hitch_log_set(int on);  // dev_monitor.cpp: HITCH
+extern "C" volatile int blitz_bottom_trim;  // lib/rt64 rt64_vi_renderer.cpp: RT64 bottom
+extern "C" volatile int blitz_one_res_max;  // lib/rt64 rt64_workload_queue.cpp: GFX onemax
 extern "C" volatile int blitz_ds_res_max;  // lib/rt64 rt64_workload_queue.cpp: GFX dsmax
 extern "C" void blitz_savestate_mark(int op, const char* name);  // savestate.cpp: MARK
 extern "C" void blitz_checkpoint_test_clock(uint32_t clock);     // checkpoint.cpp: CLOCK
@@ -32,9 +35,11 @@ extern "C" void blitz_savestate_quiet(int on);
 #include <filesystem>
 #ifdef __ANDROID__
 #include <sched.h>
+extern "C" void blitz_thread_care(int mode);  // thread_care.cpp: CARE
 #endif
 #include "SDL2/SDL.h"
 
+#include "blockingconcurrentqueue.h"
 #include "ultramodern/ultramodern.hpp"
 #include <fstream>
 #include <thread>
@@ -56,7 +61,16 @@ extern "C" void blitz_savestate_quiet(int on);
 extern "C" void blitz_savestate_request(int op);  // savestate.cpp
 extern "C" void blitz_menu_step_input(int port, uint16_t* buttons);
 extern "C" void blitz_replay_input(int port, uint16_t* buttons, float* x, float* y);  // replay.cpp
+extern "C" void blitz_rt64_idle_work(int on);         // rt64_workload_queue.cpp
+extern "C" void blitz_rt64_fit_width(int on);         // rt64_workload_queue.cpp
+extern "C" void plume_lean_passes(int on);               // plume_metal.cpp, plume_vulkan.cpp
+#ifdef __APPLE__
+extern "C" void blitz_plume_print_memory();              // plume_metal.cpp
+#endif
+extern std::atomic<int> blitz_gfx_wait_ms;            // ultramodern's events.cpp
+extern "C" volatile int blitz_main_loop_ms;           // librecomp's recomp.cpp
 extern "C" void blitz_rt64_render_to_ram(int mode);  // rt64_raster_shader_cache.cpp
+extern "C" void blitz_rt64_uploads_early(int on);    // rt64_texture_cache.cpp
 extern "C" void blitz_test_background(int on, int no_vis);  // savestate.cpp
 extern "C" void blitz_rt64_fast_filter(int mode);     // rt64_framebuffer_renderer.cpp (BLITZ_FAST_FILTER)
 extern "C" void blitz_rt64_present_skip(int rule);    // rt64_present_queue.cpp (BLITZ_PRESENT_SKIP)
@@ -250,6 +264,11 @@ namespace {
         else if (key == "res") {
             cfg.res_option = value == "Original" ? Resolution::Original : value == "2x" ? Resolution::Original2x : Resolution::Auto;
         }
+        else if (key == "onemax") {  // the most over one screen, Auto only: 3 is 720 lines; 0: no limit
+            blitz_one_res_max = atoi(value.c_str());
+            fprintf(stderr, "[dev] gfx onemax=%d\n", blitz_one_res_max);
+            return;
+        }
         else if (key == "dsmax") {  // the tall picture's most over two screens, Auto only (rt64_workload_queue.cpp); 0: no limit
             blitz_ds_res_max = atoi(value.c_str());
             fprintf(stderr, "[dev] gfx dsmax=%d\n", blitz_ds_res_max);
@@ -324,6 +343,12 @@ namespace {
             return true;
         }
 #ifdef __ANDROID__
+        if (word == "CARE") {  // "CARE 3": how the threads that make a frame are treated (thread_care.h's bits; 0: as any other)
+            int mode = 3;
+            ss >> mode;
+            blitz_thread_care(mode);
+            return true;
+        }
         if (word == "CPUS") {  // "CPUS 0x0F": the game on those cores only, standing in for a weaker chip; "CPUS 0xFF": all again
             std::string m;
             ss >> m;
@@ -348,16 +373,50 @@ namespace {
             return true;
         }
 #endif
+        if (word == "GFXWAIT") {  // "GFXWAIT 1": how long the graphics thread waits for work before it looks whether to quit (ms)
+            int ms = 20;
+            ss >> ms;
+            blitz_gfx_wait_ms = std::max(1, ms);
+            return true;
+        }
+        if (word == "HITCH") {  // "HITCH 1": the hitch hunt's [gap] [mark] [draw] lines, this session (dev_monitor.cpp)
+            int on = 1;
+            ss >> on;
+            blitz_hitch_log_set(on);
+            return true;
+        }
         if (word == "RT64") {  // "RT64 ram 0": the second drawing of each frame, into the N64's RAM (0 when read, 1 always, 2 never)
             std::string what;  // "RT64 filter 1": BLITZ_FAST_FILTER for this run (0 exact, 1 one bilinear fetch, 2 not on rectangles)
             int on = 1;
             ss >> what >> on;
+            if (what == "passes") plume_lean_passes(on);         // "RT64 passes 0": render passes as they were (BLITZ_LEAN_PASSES)
+#ifdef __APPLE__
+            if (what == "mem") blitz_plume_print_memory();       // "RT64 mem 0": what the GPU's memory goes to (with BLITZ_MEM_LEDGER=1)
+#endif
             if (what == "ram") blitz_rt64_render_to_ram(on);
+            if (what == "uploads") blitz_rt64_uploads_early(on);  // "RT64 uploads 0": the gfx thread waits for the GPU to have new textures (BLITZ_UPLOAD_EARLY)
             if (what == "filter") blitz_rt64_fast_filter(on);
             if (what == "skip") blitz_rt64_present_skip(on);
+            if (what == "idle") blitz_rt64_idle_work(on);        // "RT64 idle 1": work of no use that keeps the GPU's clock up (BLITZ_IDLE_WORK)
+            if (what == "fit") blitz_rt64_fit_width(on);         // "RT64 fit 0": the width drawn at the height's scale (BLITZ_FIT_WIDTH)
+            if (what == "bottom") blitz_bottom_trim = on;        // "RT64 bottom 0": the game's empty last row back in the picture
             if (what == "pfirst") blitz_rt64_picture_first(on);  // "RT64 pfirst 1": Stylus draws the picture's screen first
             if (what == "uievery") blitz_rt64_ui_every(on);      // "RT64 uievery 3": and the UI's screen every 3rd frame, or when it changes
             fprintf(stderr, "[input] RT64 %s %d\n", what.c_str(), on);
+            return true;
+        }
+        if (word == "LOOP") {  // "LOOP 1": milliseconds between the main thread's passes (BLITZ_LOOP_MS)
+            int ms = 4;
+            ss >> ms;
+            blitz_main_loop_ms = ms;
+            fprintf(stderr, "[input] main loop every %d ms\n", ms);
+            return true;
+        }
+        if (word == "SPINS") {  // "SPINS 0": how long a wait spins before it sleeps (BLITZ_SEMA_SPINS)
+            int n = 10000;
+            ss >> n;
+            moodycamel::blitz_sema_spins = n;
+            fprintf(stderr, "[input] waits spin %d times\n", n);
             return true;
         }
         if (word == "TALL") {  // "TALL tilt 0.5": BLITZ DS's camera, for this run (tall_view.cpp)

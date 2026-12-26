@@ -89,3 +89,13 @@ docs/LAUNCH.md
 docs/TRAILER_SHOTS.md
 docs/design/TRAILER_GRAPHICS_PROMPT.md
 docs/design/GITHUB_BANNER_BRIEF.md
+
+# The website's old deploy script and its notes (2026-12-26): newblitz.com is not published from this repository.
+site/deploy.sh
+site/README.md
+
+# The Windows remote test (2026-12-24): our own testing tool and its notes. Its rules.h stays, for make test.
+docs/WINDOWS_REMOTE.md
+tools/windows/remote_test/build.sh
+tools/windows/remote_test/package.sh
+tools/windows/remote_test/remote_test.cpp

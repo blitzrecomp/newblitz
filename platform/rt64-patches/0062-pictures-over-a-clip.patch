@@ -1,0 +1,54 @@
+diff --git a/src/hle/rt64_blitz_record.cpp b/src/hle/rt64_blitz_record.cpp
+index 1a54808..66572f1 100644
+--- a/src/hle/rt64_blitz_record.cpp
++++ b/src/hle/rt64_blitz_record.cpp
+@@ -79,6 +79,14 @@ extern "C" {
+     typedef void (*BlitzShotDone)(void *user, const uint8_t *bgra, uint32_t width, uint32_t height, uint32_t stride);
+     void blitz_rt64_shot_request(uint32_t max_edge, BlitzShotDone done, void *user);
+ 
++    // Pictures of the app's own over the game's in a clip (On Air's score bug), or null: RecompFrontend's ui_renderer.cpp
++    // sets it. Called on the present thread for every recorded frame of the game's picture alone (layout 0). phase 0: before
++    // the clip's framebuffer is bound (uploads); 1: that framebuffer bound, the game's picture drawn; 2: no clip any more (let
++    // go of everything; commandList is null). What it made for an earlier frame isn't in use: that present was waited for.
++    typedef void (*BlitzRecordOver)(plume::RenderDevice *device, const char *api, plume::RenderCommandList *commandList, uint32_t width, uint32_t height,
++        plume::RenderFormat format, int phase);
++    BlitzRecordOver blitz_rt64_record_over = nullptr;
++
+     extern volatile int blitz_ds_mode;           // rt64_present_queue.cpp: 0 one screen, 1 the picture over both, 2 Companion, 3 Stylus
+     extern volatile int blitz_ds_second_on_top;  // the second window is the upper screen
+     extern volatile float blitz_ds_split;        // the upper screen's share of the picture's height
+@@ -528,6 +536,10 @@ namespace RT64 {
+             r.device = device;
+             r.resourcesGeneration = r.generation;
+             if (!r.sinkSet) {
++                if (blitz_rt64_record_over != nullptr) {
++                    blitz_rt64_record_over(device, api, nullptr, 0, 0, recordFormat, 2);
++                }
++
+                 return;
+             }
+         }
+@@ -632,6 +644,12 @@ namespace RT64 {
+         const auto hookStart = std::chrono::steady_clock::now();
+         const int mode = blitz_ds_mode;
+         const Halves halves = halvesFor(r.sink.layout, mode, width, height);
++        const BlitzRecordOver over = (r.sink.layout == 0) ? blitz_rt64_record_over : nullptr;
++        const RenderFormat drawFormat = (drawTarget == target) ? recordFormat : ownFormat;
++        if (over != nullptr) {
++            over(device, api, commandList, width, height, drawFormat, 0);
++        }
++
+         commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(drawTarget, RenderTextureLayout::COLOR_WRITE));
+         commandList->setFramebuffer(drawFramebuffer);
+         if (!halves.split || (mode != r.lastMode)) {
+@@ -688,6 +706,10 @@ namespace RT64 {
+             r.renderer->render(c);
+         }
+ 
++        if (over != nullptr) {
++            over(device, api, commandList, width, height, drawFormat, 1);
++        }
++
+         if (gpu && layered) {
+             const RenderTextureBarrier toCopy[] = { RenderTextureBarrier(drawTarget, RenderTextureLayout::COPY_SOURCE), RenderTextureBarrier(target, RenderTextureLayout::COPY_DEST) };
+             commandList->barriers(RenderBarrierStage::COPY, toCopy, 2);
