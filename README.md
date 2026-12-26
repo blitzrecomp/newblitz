@@ -121,12 +121,12 @@ reports, once). Phones, handhelds and the PS5 have no Builder of their own. Each
 ## Paks
 
 Paks are add-ons the Builder installs: season rosters, uniform sets, team art, announcer calls, rules, and leagues (CFL 2026, Pac-12 2026; choose one under Settings → Teams → League). Paks update themselves; **Add-Ons → Check** looks now. The 2026 Season
-pak is the one-click download above. Community paks are shared on our [Discord](https://discord.gg/AtcKN9dY5). To make
+pak is the one-click download above. Community paks are shared on our [Discord](https://newblitz.com/discord). To make
 one, or to bring New Blitz to another device, see the [contributor guide](https://newblitz.com/contribute).
 
 ## Community
 
-- **Discord:** [discord.gg/AtcKN9dY5](https://discord.gg/AtcKN9dY5): help, paks, bugs and showcase.
+- **Discord:** [newblitz.com/discord](https://newblitz.com/discord): help, paks, bugs and showcase.
 - **YouTube:** [@BlitzRecomp](https://www.youtube.com/@BlitzRecomp): the trailer, a feature reel, and setup videos for
   [Mac](https://youtu.be/uc_qAcu2bHk) and [Windows](https://youtu.be/Lv3aSgbUPi0).
 - **X:** [@blitzrecomp](https://x.com/blitzrecomp).
@@ -164,7 +164,7 @@ and hundreds of hours of hands-on playtesting. AI helped ship it, but we don't t
 original Blitz, we think this is the best way to Blitz today.
 
 Every release is checked by a test suite, a scan that keeps game data and private details out of the downloads, and
-someone playing it. If something's broken, tell us in #bugs on the [Discord](https://discord.gg/AtcKN9dY5). What's new
+someone playing it. If something's broken, tell us in #bugs on the [Discord](https://newblitz.com/discord). What's new
 in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## Building from source
