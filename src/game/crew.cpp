@@ -49,6 +49,7 @@
 #include "elements/ui_scroll_container.h"
 #include "ultramodern/ultramodern.hpp"
 #include "rosters_live.h"
+#include "custom_store.h"
 #include "../main/ui_kit.h"
 #include "team_store.h"
 #include "season_pak.h"
@@ -123,8 +124,11 @@ namespace {
     }
 
     // Where a team's saved crew lives in crews.json: the franchise, as always, or "league:<pak>/<team>", so a pick
-    // made for one league's team never reaches another league's (CFP's "TEX", say) and back.
+    // made for one league's team never reaches another league's (CFP's "TEX", say) and back. With Lineups on Custom it's
+    // "custom:BUF" (Pro Bowl crews too): a crew picked before would cover the players you made, and one picked from them
+    // means nothing to the other lineups.
     std::string save_key(const std::string& f) {
+        if (!league() && !f.empty() && blitz::lineups_custom()) return "custom:" + f;
         if (!league() || f.empty() || f.rfind("PRO_", 0) == 0) return f;
         return "league:" + blitz::active_pack_id() + "/" + f;
     }
@@ -352,6 +356,18 @@ namespace {
         t.base = crew_lineup(f, lineup_week.load());
         t.full = crew_full(f);
         auto saved = saved_crew(f);
+        // A custom team with a bench of its own (or 15 starters of its own) doesn't offer today's backups there.
+        if (!league() && blitz::lineups_custom()) {
+            auto mine = blitz::custom::saved();
+            if (auto own = mine->find(f); own != mine->end()) {
+                std::erase_if(t.roster, [&](const blitz::RosterPlayer& p) {
+                    if (blitz::custom::where(p.id) || !blitz::custom::bench_covers(own->second, p.pos)) return false;
+                    return std::find(t.base.begin(), t.base.end(), p.id) == t.base.end() &&
+                           std::find(t.full.begin(), t.full.end(), p.id) == t.full.end() &&
+                           std::none_of(saved.begin(), saved.end(), [&](const auto& pick) { return pick.second == p.id; });
+                });
+            }
+        }
         for (int r = 0; r < RowCount; r++) {
             for (int s : rows[r].slots) {
                 std::string id = saved.count(s) ? saved[s] : t.base[(size_t)s];
@@ -462,7 +478,7 @@ namespace {
             for (const auto& [id, sl] : t.slot_of) if (sl == 14) kickers.push_back(id);
             if (!kickers.empty()) {
                 std::lock_guard lock{crews_mutex};
-                crews[key]["14"] = kickers[std::uniform_int_distribution<size_t>(0, kickers.size() - 1)(rng())];
+                crews[save_key(key)]["14"] = kickers[std::uniform_int_distribution<size_t>(0, kickers.size() - 1)(rng())];
                 save_crews();
             }
         }
@@ -558,7 +574,13 @@ namespace {
     bool faces_allowed() { return league() ? blitz::league_headshots_allowed() : blitz::headshots_allowed(); }
     fs::path face_file(const std::string& id) { return blitz::rosters_dir() / "faces" / (face_key(id) + ".jpg"); }
     fs::path bundled_face(const std::string& id) { return recompui::file::get_program_path() / "rosters" / "faces" / (face_key(id) + ".jpg"); }
-    std::string face_src(const std::string& id) { return "?/crew/" + id; }
+    // What the renderer knows a player's face by. It keeps an image by its name for the run, so a custom player's name
+    // has his looks in it: a new picture or skin tone is a new image.
+    std::string face_name(const std::string& id) {
+        auto p = blitz::custom::playing(id);
+        return p ? id + "-" + blitz::custom::hex16(blitz::custom::fnv(blitz::custom::look_of(*p))) : id;
+    }
+    std::string face_src(const std::string& id) { return "?/crew/" + face_name(id); }
     std::string face_url(const std::string& id) {
         std::string key = face_key(id);
         if (!blitz::league_headshots::athlete_of_key(key).empty()) return blitz::league_headshots::url_of_key(key);
@@ -743,17 +765,7 @@ namespace {
 
     // Main thread: hands a saved headshot to the renderer; false if it isn't on disk yet. An image can be used
     // from the next tick (set as a source the same tick, it loads before the renderer has it, and stays blank).
-    bool queue_face(const std::string& id) {
-        if (faces_queued.count(id)) return true;
-        if (!espn_id(id)) return false;
-        if (!faces_allowed()) return false;  // switched off: not the saved photos either
-        std::ifstream in{face_file(id), std::ios::binary};
-        // Else the app's own copy (Resources/rosters/faces, tools/roster_headshots.py at build time): a console or an
-        // offline phone has faces without downloading any.
-        if (!in) in = std::ifstream{bundled_face(id), std::ios::binary};
-        if (!in) return false;
-        std::vector<char> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-        if (bytes.size() < 100) return false;
+    bool queue_pixels(const std::string& id, const std::string& bytes) {
         // The renderer reads PNG and DDS files only, so a JPEG goes in as pixels.
         int w = 0, h = 0;
         stbi_uc* rgba = stbi_load_from_memory((const stbi_uc*)bytes.data(), (int)bytes.size(), &w, &h, nullptr, 4);
@@ -761,28 +773,47 @@ namespace {
         std::vector<char> pixels((const char*)rgba, (const char*)rgba + (size_t)w * h * 4);
         stbi_image_free(rgba);
         recompui::queue_image_from_bytes_rgba32(face_src(id), pixels, (uint32_t)w, (uint32_t)h);
-        faces_queued[id] = ui_tick;
+        faces_queued[face_name(id)] = ui_tick;
         return true;
+    }
+    bool queue_face(const std::string& id) {
+        if (faces_queued.count(face_name(id))) return true;
+        if (!espn_id(id)) return false;
+        if (!faces_allowed()) return false;  // switched off: not the saved photos either
+        std::ifstream in{face_file(id), std::ios::binary};
+        // Else the app's own copy (Resources/rosters/faces, tools/roster_headshots.py at build time): a console or an
+        // offline phone has faces without downloading any.
+        if (!in) in = std::ifstream{bundled_face(id), std::ios::binary};
+        if (!in) return false;
+        std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        return bytes.size() >= 100 && queue_pixels(id, bytes);
     }
 
     // Main thread: his Blitz portrait in place of a photo; false without the ROM's faces.
     bool queue_portrait(const std::string& id) {
-        if (faces_queued.count(id)) return true;
+        if (faces_queued.count(face_name(id))) return true;
         auto p = crew_player(id);
         std::vector<char> pixels;
         uint32_t w = 0, h = 0;
         if (!blitz::blitz_portrait(p ? p->skin : -1, p ? p->team : "", pixels, w, h)) return false;
         recompui::queue_image_from_bytes_rgba32(face_src(id), pixels, w, h);
-        faces_queued[id] = ui_tick;
+        faces_queued[face_name(id)] = ui_tick;
         return true;
     }
 
     // A card's face: the photo if it's here, else asked for (the portrait if there's none).
     void show_face(const std::string& id) {
+        // A custom player: the picture you gave him (your own, so none of the photo switches apply), else his portrait.
+        if (auto p = blitz::custom::playing(id)) {
+            if (faces_queued.count(face_name(id))) return;
+            std::string jpg = blitz::custom::picture(p->image);
+            if (jpg.empty() || !queue_pixels(id, jpg)) queue_portrait(id);
+            return;
+        }
         if (!queue_face(id)) want_face(id);
     }
     bool face_usable(const std::string& id) {
-        auto it = faces_queued.find(id);
+        auto it = faces_queued.find(face_name(id));
         return it != faces_queued.end() && it->second < ui_tick;
     }
 
@@ -1217,7 +1248,7 @@ namespace {
 
         pv.faces_from = Clock::now();
         pv.faces_cards = pv.cards.size();
-        pv.faces_blank = (size_t)std::count_if(pv.blank.begin(), pv.blank.end(), [](const std::string& id) { return !faces_queued.count(id); });
+        pv.faces_blank = (size_t)std::count_if(pv.blank.begin(), pv.blank.end(), [](const std::string& id) { return !faces_queued.count(face_name(id)); });
         pv.faces_timed = pv.cards.empty();
 
         // Focus: the card that had it before a rebuild (a resize), else the first pick of the first row.
@@ -1707,7 +1738,7 @@ namespace blitz {
         load_crews();
         json nfl = json::object();  // the 2026 Season's teams only: a league pak's crews ("league:...") aren't its
         for (auto& [k, v] : crews.items())
-            if (k.rfind("league:", 0) != 0) nfl[k] = v;
+            if (k.find(':') == std::string::npos) nfl[k] = v;  // (nor the ones picked with Lineups on Custom: "custom:...")
         return nfl.dump();
     }
     int crews_lock_in(const std::string& body) {
@@ -1717,7 +1748,7 @@ namespace blitz {
         load_crews();
         int n = 0;
         for (auto& [f, slots] : in.items()) {
-            if (f.rfind("PRO_", 0) == 0 || !slots.is_object()) continue;
+            if (f.rfind("PRO_", 0) == 0 || f.find(':') != std::string::npos || !slots.is_object()) continue;
             json clean = json::object();
             for (auto& [k, v] : slots.items()) {
                 int slot = std::atoi(k.c_str());
@@ -1729,6 +1760,30 @@ namespace blitz {
         }
         save_crews();
         return n;
+    }
+
+    // A custom player made or changed in these slots plays: whoever Pick Your Crew had there with Lineups on Custom goes.
+    void crews_forget_custom(const std::vector<custom::Change>& changed) {
+        std::lock_guard lock{crews_mutex};
+        load_crews();
+        bool any = false;
+        for (const auto& c : changed) {
+            const std::string key = "custom:" + c.team;
+            if (!crews.contains(key) || !crews[key].is_object()) continue;
+            any = crews[key].erase(std::to_string(c.slot)) > 0 || any;
+            // Picked into another slot, he'd be in two places (or, taken away, in none). One on the bench can stay picked.
+            const std::string id = custom::id_of(c.team, c.slot);
+            if (c.slot >= custom::starters && c.to) continue;
+            for (auto it = crews[key].begin(); it != crews[key].end();) {
+                if (it->is_string() && *it == id) {
+                    it = crews[key].erase(it);
+                    any = true;
+                }
+                else ++it;
+            }
+            if (crews[key].empty()) crews.erase(key);
+        }
+        if (any) save_crews();
     }
 
     // The team's saved crew (Roster Room, Pick Your Crew) as players, slot by slot (content_pack_tp.cpp lays them over

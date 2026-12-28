@@ -23,6 +23,7 @@
 #include "../main/platform_compat.h"
 #include "blitz_host.h"
 #include "rosters_live.h"
+#include "custom_store.h"
 #include "blitz_platform.h"
 #include "season_pak.h"
 
@@ -49,6 +50,7 @@
 namespace blitz {
     void post_status(const std::string& msg);  // notices.cpp
     bool original_game();                      // adv_mode.cpp: Original 1999
+    extern std::atomic<bool> crews_changed;    // roster_room.cpp: team select lays the lineup and crews again
 }
 
 namespace {
@@ -59,7 +61,10 @@ namespace {
     // 1.0.6 ("Current (Week XX) | All Starters (Healthy)... just do whatever is freshest from our pulls"): Built-In (2)
     // and the pinned Week N (10+) are gone; a saved one reads as Current (season_settings.cpp). Every week's lineup still
     // downloads and stays: an Advanced season plays each week with that week's lineup (lineup_now's adv_week).
-    enum Choice : uint32_t { Current = 0, Full = 1 };
+    // 1.1.7: Custom, the Current lineup with your own players in the slots you gave them (custom_store.h). Laid here, where
+    // every mode gets its players, so Season, Pro Bowl, Pick Your Crew and an exported ROM all have them.
+    enum Choice : uint32_t { Current = 0, Full = 1, Custom = 2 };
+    std::atomic<int> choose_next{-1};  // the Roster Editor's choice, for the UI thread to set
 
     std::mutex mutex;
     std::vector<std::string> pending_messages;  // "Rosters updated: Week 7", "Update available", shown once the game is running
@@ -433,9 +438,18 @@ namespace blitz {
         return latest + ", updated " + (updated.empty() ? "?" : updated) + ", from " + from;
     }
 
+    bool lineups_custom() { return choice() == Custom && !original_game(); }
+    bool lineups_full() { return choice() == Full; }
+    void lineups_choose(int c) { choose_next = c; }
+
     std::vector<RosterPlayer> roster_of(const std::string& franchise) {
-        std::lock_guard lock{mutex};
         std::vector<RosterPlayer> out;
+        if (lineups_custom()) {  // your own players first: a stable sort by depth keeps them ahead of who they replaced
+            auto mine = custom::saved();
+            if (auto t = mine->find(franchise); t != mine->end())
+                for (const auto& [slot, p] : t->second) out.push_back(custom::roster_player(franchise, slot, p));
+        }
+        std::lock_guard lock{mutex};
         for (auto& [id, p] : players_json().items()) {
             if (!p.is_object() || p.value("team", json()) != franchise) continue;
             std::string status = p.value("status", "");
@@ -446,6 +460,10 @@ namespace blitz {
     }
 
     std::optional<RosterPlayer> roster_player(const std::string& id) {
+        if (auto at = custom::where(id)) {
+            auto p = custom::playing(id);
+            return p ? std::optional<RosterPlayer>{custom::roster_player(at->team, at->slot, *p)} : std::nullopt;
+        }
         std::lock_guard lock{mutex};
         const json& players = players_json();
         auto it = players.find(id);
@@ -470,6 +488,7 @@ namespace blitz {
             std::lock_guard lock{mutex};
             full = load("full");
         }
+        full = custom::over(full);
         if (full) {
             auto it = full->ids.find(franchise);
             if (it != full->ids.end()) out = it->second;
@@ -533,6 +552,14 @@ namespace blitz {
     void refresh_lineups_label();  // below
     void rosters_update() {
         refresh_lineups_label();
+        if (int c = choose_next.exchange(-1); c >= 0) {  // the Roster Editor's Lock In
+            recomp::config::Config& season = recompui::config::get_config("season");
+            if (choice() != (uint32_t)c) {
+                season.update_option_value(std::string{opt_lineups}, (uint32_t)c);
+                season.save_config();
+            }
+            crews_changed = true;
+        }
         if (last_check != std::chrono::system_clock::time_point{} && std::chrono::system_clock::now() - last_check > std::chrono::hours(3)) {
             start_check();  // (the first check is rosters_check_start's, at launch)
         }
@@ -587,8 +614,18 @@ namespace blitz {
             "<br /><br />"
             "<b>All Starters (Healthy)</b>: every team at its best, as if everyone were healthy."
             "<br /><br />"
+            "<b>Custom</b>: the current lineup with your own players in it. Make them in the <b>Roster Editor</b> below: a "
+            "name, number, skin tone and picture for any slot on any team. They play in every mode, and they stay saved when "
+            "you switch back."
+            "<br /><br />"
             "Takes effect from the next game.",
-            {{Current, "week", current}, {Full, "full", "All Starters (Healthy)"}}, Current);
+            {{Current, "week", current}, {Full, "full", "All Starters (Healthy)"}, {Custom, "custom", "Custom"}}, Current);
+        // The menus keep their team tables until a game ends: a change made there is laid at the next team select, on the
+        // next UI tick (rosters_update), once the new value is in.
+        config.add_option_change_callback(opt_lineups, [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
+                                                          recomp::config::OptionChangeContext ctx) {
+            if (ctx == recomp::config::OptionChangeContext::Permanent) choose_next = (int)std::get<uint32_t>(cur);
+        });
     }
 
     // Settings → Teams → CPU Skill (season_settings.cpp), after Lineups.
@@ -640,7 +677,10 @@ namespace blitz {
         return load(weeks.back());
     }
 
-    std::shared_ptr<const Lineup> lineup_now(int adv_week) {
+    static std::shared_ptr<const Lineup> weekly_lineup(int adv_week);
+    std::shared_ptr<const Lineup> lineup_now(int adv_week) { return custom::over(weekly_lineup(adv_week)); }
+
+    static std::shared_ptr<const Lineup> weekly_lineup(int adv_week) {
         std::lock_guard lock{mutex};
         if (choice() == Full) return load("full");
         std::vector<std::string> weeks = saved_weeks();

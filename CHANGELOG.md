@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.1.7
+
+Custom Rosters, made in the Roster Editor (the Roster Room until now).
+
+- **Custom Rosters.** Put your own players on any of the 32 NFL teams: a name, number, skin tone and picture for any of a team's
+  15 starters. Open **Settings → Teams → Roster Editor**, and press **Lock In** when you're done. They play in
+  Arcade, Tournament, Season and Pro Bowl, they're in Pick Your Crew, and they can go into an exported ROM.
+- **Flip it on and off.** **Settings → Teams → Lineups** has a third choice, **Custom**, beside Current and All Starters. Your
+  roster stays saved when you switch away, and slots you didn't touch keep following the weekly lineup.
+- **Fill the bench too.** Nine backups for each team, offered in Pick Your Crew. A 1994 team with a bench of its own doesn't have
+  this year's backups on it.
+- **Make a whole pack with AI.** All 32 teams at once, starters and benches: any season, every team's all-time best, or an idea of
+  your own. Copy the request into ChatGPT, Claude or any other chat, then paste the answer back or open the file it made. The editor
+  checks it and shows every change before anything is saved. One team, or both teams from one game, work the same way.
+  For the whole league, choose **In batches** (eight teams an answer, so a chat that dies keeps what it gave you) or **All at once**
+  (quicker when it works, but some AIs run out of time). An AI that runs on your computer, such as Claude Code or Codex, can fill it in for you.
+- **Add photos in one go.** Zip them up with a folder for each team and a photo named for each slot (`BUF/QB.jpg`), and the editor
+  puts each on the right player.
+- **Share them.** Save your custom roster as one file, pictures included, and open a friend's.
+- **On a phone, the Roster Editor opens in your browser.** **Open** copies the link and goes there two seconds later. Tap the card to
+  stay in the game instead, and open the link on any device on your Wi-Fi.
+- **Clicking a card on a Mac with a Retina screen works**, such as "Pick up your last game?".
+- **The Roster Editor only answers its own page** and programs on your device. Other web sites can't reach it.
+- **Settings → Export → Rosters does what it says.** Every exported ROM had the app's own lineup and crews, whatever you chose
+  there. Now Current is this week's lineups, 2026 Season is every team at full strength, and Custom has your crews and your
+  custom players.
+- **A new Lineups choice shows at the next team select,** without playing a game first.
+- **Leave a game and it's there when you come back.** On a phone or handheld, switching to another app has long paused your game and
+  saved it to the Auto slot. Now, if your phone closes New Blitz while you're away, the next start goes straight back to that
+  game. The save has a place of its own, so nothing you do in the four slots touches it. A game you quit stays quit.
+- **On a phone, TURBO is above PASS,** within a thumb's reach and off the receivers' routes. The network's logo sits just under the
+  small buttons at the top right.
+
+- **Long field goals miss like field goals.** From 58 yards and out, a miss could fly off sideways, sometimes clear out of the
+  stadium. It was in the original game. A bad one still misses badly, by up to about 12 yards. Original 1999 plays as it shipped.
+- **Smaller downloads with only our own art in them.** The Windows, Linux, Android and iPhone packages had been carrying season
+  pictures that belong to the season download.
+
 ## 1.1.6
 
 A fix release after the holidays: Instant Replay on Android, a lighter game everywhere, and score bugs in Creator Mode clips.

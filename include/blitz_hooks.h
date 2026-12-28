@@ -221,6 +221,7 @@ void blitz_cpu_fg_fake(uint8_t* rdram, recomp_context* ctx);
 int blitz_cpu_go_for_two(uint8_t* rdram, recomp_context* ctx);
 int blitz_cpu_conversion_select(uint8_t* rdram);
 void blitz_cpu_conversion_answer(uint8_t* rdram, recomp_context* ctx);
+void blitz_kick_miss_aim(recomp_context* ctx);
 // Settings → Rules → Autopilot Skill (src/game/autopilot.cpp): the CPU levels while Autopilot plays.
 void blitz_autopilot_skill(uint8_t* rdram);
 #endif

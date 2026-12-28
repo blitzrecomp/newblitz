@@ -1162,6 +1162,46 @@ namespace {
         say_held(rescue_message(where));
     }
 
+    // ---- The away save: the game left for another app comes back by itself ----
+    // (team, 2026-12-28.) A phone may end an app in the background without a word, and the next start was a fresh one, the game
+    // only in the Auto slot for whoever thought to load it. So going to the background mid-game also keeps that save as
+    // savestates/away.state (with away.txt), a slot of the app's own that no menu shows. Back in the app, it goes: the game's
+    // still there. Found at a start, the app ended while it was away: it becomes quit.state with Save & Restart's mark, so the
+    // game is picked up with nothing to answer, under the same resume guard. Never made once a quit is chosen.
+    std::mutex away_mutex;                  // the two files, and in_background as they're made or removed
+    std::atomic<bool> away_writing{false};  // the Auto slot's save for the background is on its way to the disk
+    std::atomic<bool> quit_chosen{false};
+    std::filesystem::path away_file() { return state_file(0).parent_path() / "away.state"; }
+    std::filesystem::path away_txt() { return state_file(0).parent_path() / "away.txt"; }
+
+    void away_clear() {
+        std::lock_guard lock{away_mutex};
+        std::error_code ec;
+        std::filesystem::remove(away_file(), ec);
+        std::filesystem::remove(away_txt(), ec);
+    }
+
+    // The Auto slot's file is written: kept as away.state too, unless the app's already back.
+    void away_keep(const std::string& what) {
+        std::lock_guard lock{away_mutex};
+        if (!in_background.load() || quit_chosen.load()) return;
+        std::error_code ec;
+        std::ofstream(away_txt(), std::ios::trunc) << what << "\n";
+        std::filesystem::remove(away_file(), ec);
+        // A second name for the same 8 MB: a slot is saved over by replacing its file, never by writing into it. A copy where
+        // the disk has no hard links.
+        std::filesystem::create_hard_link(state_file(auto_slot), away_file(), ec);
+        if (ec) {
+            const std::filesystem::path tmp = with_suffix(away_file(), ".tmp");
+            std::filesystem::copy_file(state_file(auto_slot), tmp, std::filesystem::copy_options::overwrite_existing, ec);
+            if (!ec) {
+                blitz::sync_file(tmp);
+                blitz::replace_file(tmp, away_file(), ec);
+            }
+        }
+        fprintf(stderr, "[background] away.state %s: %s\n", ec ? "couldn't be kept" : "kept", what.c_str());
+    }
+
     // The game runs again (or ended): rescue.state goes, and the toast with it.
     void rescue_clear(const char* why) {
         if (rescue.load() == Rescue::none) return;
@@ -1225,6 +1265,38 @@ namespace {
         std::filesystem::remove(quit_txt(), ec);
         std::filesystem::rename(rescue_txt(), quit_txt(), ec);
         fprintf(stderr, "[rescue] the last start's stopped game is the game to pick up: %s\n", what.c_str());
+    }
+
+    // Once, after rescue_startup: the game that was on when the app ended in the background is picked up by itself.
+    void away_startup() {
+        std::lock_guard lock{away_mutex};
+        std::error_code ec;
+        const std::filesystem::path quit = state_file(0);
+        if (!std::filesystem::exists(away_file(), ec)) return;
+        if (std::filesystem::exists(quit, ec) && file_time(quit) > file_time(away_file())) {
+            std::filesystem::remove(away_file(), ec);
+            std::filesystem::remove(away_txt(), ec);
+            fprintf(stderr, "[background] away.state is older than the game to pick up: dropped\n");
+            return;
+        }
+        if (std::filesystem::exists(quit, ec)) {
+            for (const std::filesystem::path& from : {quit, quit_txt()}) {
+                const std::filesystem::path older = with_suffix(from, ".older");
+                std::filesystem::remove(older, ec);
+                std::filesystem::rename(from, older, ec);
+            }
+        }
+        std::filesystem::rename(away_file(), quit, ec);
+        if (ec) {
+            fprintf(stderr, "[background] away.state couldn't become quit.state: %s\n", ec.message().c_str());
+            std::filesystem::remove(away_file(), ec);
+            std::filesystem::remove(away_txt(), ec);
+            return;
+        }
+        std::filesystem::remove(quit_txt(), ec);
+        std::filesystem::rename(away_txt(), quit_txt(), ec);
+        std::ofstream(std::filesystem::path(quit).replace_extension(".restart")) << "away\n";  // blitz::resume_mark
+        fprintf(stderr, "[background] the app ended while it was away mid-game: that game is picked up\n");
     }
 }
 
@@ -1501,13 +1573,17 @@ namespace {
     constexpr uint64_t quit_save_timeout_ms = 15000;  // past the save's own wait (600 ticks, ~10 s): the game isn't ticking
 
     void quit_save_start() {
+        quit_chosen = true;
         ps5_crumb("save & quit: chosen");
         {
             std::lock_guard lock{done_mutex};
             on_done_slot = 0;
             on_done = [](bool ok) {
                 if (ok) quit_now = true;  // quit from the UI thread (savestate_startup_prompt)
-                else quit_save_failed = true;
+                else {
+                    quit_chosen = false;  // still playing, unless Quit Anyway
+                    quit_save_failed = true;
+                }
             };
         }
         quit_saving_ms = guard_now_ms();
@@ -1519,6 +1595,7 @@ namespace {
     // Quit Anyway: as "Quit without saving?" did. A stuck game holds up the quit (it waits for the game's thread): the app
     // closes after 3 s anyway, as the freeze rescue's Quit does.
     void quit_unsaved() {
+        quit_chosen = true;
         fprintf(stderr, "[savestate] quitting without saving the game\n");
         blitz::checkpoint_discard_on_quit();
         const bool stuck = frames_away.load() >= 2.0;
@@ -1658,6 +1735,7 @@ namespace blitz {
             guard_checked = true;
             guard_notice = guard_startup();
             rescue_startup();  // the last start's stopped game, if any, becomes quit.state
+            away_startup();    // ... and the game left for another app, if the app ended there
         }
         guard_tick();
         // The pick-up toast: its button (from the game's input), the player moving on, or its time gone.
@@ -1922,8 +2000,13 @@ extern "C" void blitz_app_background(void) {
 // The app is in the background (Settings' hold lets the game go, so the Auto slot can be saved).
 extern "C" int blitz_app_in_background(void) { return in_background.load() ? 1 : 0; }
 
+// The game going to the background is still on its way to the disk (main.cpp waits for it on an iPhone, which stops the app soon).
+extern "C" int blitz_away_saving(void) { return away_writing.load() ? 1 : 0; }
+
 extern "C" void blitz_app_foreground(void) {
     if (!in_background.exchange(false)) return;
+    away_clear();
+    away_writing = false;  // a save given up never got to say so
     back_from_background++;
     pause_then_save = 0;
     hold_after_save = false;
@@ -2015,7 +2098,10 @@ extern "C" void blitz_savestate_tick(uint8_t* rdram, recomp_context* ctx) {
         if (blitz::replay_pause_menu.load() || w >= 45) {
             pause_then_save = 0;
             int expected = 0;
-            if (request.compare_exchange_strong(expected, 1 | (auto_slot << 4))) fprintf(stderr, "[savestate] to the background mid-game: the Auto slot\n");
+            if (request.compare_exchange_strong(expected, 1 | (auto_slot << 4))) {
+                away_writing = true;
+                fprintf(stderr, "[savestate] to the background mid-game: the Auto slot\n");
+            }
             hold_after_save = true;  // once the save's done or given up (the request clears)
         }
         else pause_then_save = w + 1;
@@ -2105,6 +2191,10 @@ extern "C" void blitz_savestate_tick(uint8_t* rdram, recomp_context* ctx) {
                         ps5_crumb("save & quit: quit.state written");
                     }
                     else say(written ? n + ": state saved" : n + ": state saved, but not to a file");
+                    if (slot == auto_slot && away_writing.load()) {
+                        if (written) away_keep(describe_game(copy));
+                        away_writing = false;
+                    }
                     finish(written, slot);
                 }).detach();
             }
@@ -2304,6 +2394,7 @@ extern "C" void blitz_savestate_mark(int, const char*) {}
 extern "C" int blitz_savestate_settling(void) { return 0; }
 extern "C" int blitz_savestate_mark_status(const char*) { return -1; }  // no marks: Settings' hold doesn't redraw
 extern "C" int blitz_app_in_background(void) { return 0; }
+extern "C" int blitz_away_saving(void) { return 0; }
 extern "C" void blitz_test_background(int, int) {}
 extern "C" void blitz_savestate_mark_cancel(const char*) {}
 extern "C" int blitz_savestate_busy(void) { return 0; }

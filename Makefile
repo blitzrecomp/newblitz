@@ -1,7 +1,7 @@
 PY ?= python3
 VENV := .venv
 
-.PHONY: test-companion test-rom-upgrade psp-recomp regress ios-classic ios-modern win win-classic win-modern ps5-classic ps5-modern bundle bundle-classic bundle-teamplus recomp-modern houston team-art app-modern env venv test test-adv test-playoff test-crew test-pak test-sync test-cloud test-cloud-ask test-sync-worker test-league test-ot test-play-art rom-scan rom-import rom-verify syms recomp n64recomp rsp patches app dist notarize rom2026 syms2026 recomp2026 app2026 dist2026 logo27
+.PHONY: roster-prompts test-companion test-rom-upgrade psp-recomp regress ios-classic ios-modern win win-classic win-modern ps5-classic ps5-modern bundle bundle-classic bundle-teamplus recomp-modern houston team-art app-modern env venv test test-adv test-playoff test-crew test-custom test-pak test-sync test-cloud test-cloud-ask test-sync-worker test-league test-ot test-play-art rom-scan rom-import rom-verify syms recomp n64recomp rsp patches app dist notarize rom2026 syms2026 recomp2026 app2026 dist2026 logo27
 
 env:            ## Check the toolchain
 	@./tools/check_env.sh
@@ -11,7 +11,7 @@ venv:           ## Python tools: ROM analysis (splat, spimdisasm), Pillow, dmgbu
 	$(VENV)/bin/pip install -q --upgrade pip
 	$(VENV)/bin/pip install -q -r requirements.txt
 
-test: test-adv test-playoff test-ot test-crew test-pak test-screens test-sync test-cloud test-cloud-ask test-content-ask test-league test-sync-worker test-rom-upgrade test-coop test-companion test-quality test-remote test-threads
+test: test-adv test-playoff test-ot test-crew test-custom test-pak test-screens test-sync test-cloud test-cloud-ask test-content-ask test-league test-sync-worker test-rom-upgrade test-coop test-companion test-quality test-remote test-threads
 	$(VENV)/bin/python -m unittest discover -s tests -v
 
 test-quality:   ## Unit tests for when a handheld's picture gets sharper or simpler (src/game/quality_ladder.h)
@@ -65,6 +65,18 @@ test-adv:       ## Unit tests for Advanced mode's league model (standings, tiebr
 	@mkdir -p build/tests
 	clang++ -std=c++20 -O1 -g -Wall -isystem lib/N64ModernRuntime/thirdparty tests/adv_league_test.cpp src/game/adv_league.cpp -o build/tests/adv_league_test
 	@if [ -f packs/blitz2026/pack.json ]; then build/tests/adv_league_test packs/blitz2026/pack.json; else echo "adv_league: skipped (no packs/blitz2026)"; fi
+
+test-custom:   ## Unit tests for Custom Rosters (src/game/custom_roster.h): the document, its checks, the lineup, the room's door
+	@mkdir -p build/tests
+	clang++ -std=c++20 -O1 -g -Wall -Wextra -Isrc/game -isystem lib/N64ModernRuntime/thirdparty tests/custom_roster_test.cpp -o build/tests/custom_roster_test
+	build/tests/custom_roster_test
+
+PROMPT ?= alltime "Buffalo Bills"
+ROSTER_NAMES ?= build/roster_names.json
+roster-prompts:   ## Print a ready-made Roster Editor prompt as the app copies it: PROMPT='season 1999 "Buffalo Bills"' (ROSTER_NAMES: {"BUF": name})
+	@mkdir -p build/tests
+	@clang++ -std=c++20 -O1 -Wall -Wextra -Isrc/game -isystem lib/N64ModernRuntime/thirdparty tools/roster_prompts.cpp -o build/tests/roster_prompts
+	@build/tests/roster_prompts $(ROSTER_NAMES) $(PROMPT)
 
 test-crew:   ## Unit tests for Pick Your Crew's league pak rosters (src/game/crew_league.h): opening, current lineup, bench
 	@mkdir -p build/tests
@@ -439,9 +451,11 @@ save_sync_server_file = rm -f $(1)/sync/server; \
 # Modern's content (the engine's houston files; art, uniforms and announcer from <app folder>; the roster snapshot)
 # into a built app folder: $(call modern_content,<folder>)
 # BLITZ_CONTENT=public: only the app's own (the credits page, the season server's address).
+# art/files is made anew each time, the app's own files first: until 1.1.7 a public build in a folder that had held a private one kept
+# its 153 team art files (tools/release_scan.sh looks for them now).
 modern_content = R=$(1); C=$(SEASON_APP_FOLDER); \
-	rm -rf $$R/houston $$R/art/vs_right $$R/art/credits.wms $$R/uniforms $$R/announcer $$R/probowl $$R/rosters $$R/paks; \
-	mkdir -p $$R/art && cp art/credits/credits.wms $$R/art/credits.wms; $(call pak_server_file,$$R); \
+	rm -rf $$R/houston $$R/art/files $$R/art/vs_right $$R/art/credits.wms $$R/uniforms $$R/announcer $$R/probowl $$R/rosters $$R/paks; \
+	mkdir -p $$R/art/files && cp art/credits/credits.wms $$R/art/credits.wms; cp -R art/blitz2026/files/. $$R/art/files/; $(call pak_server_file,$$R); \
 	if [ -n "$(PUBLIC)" ]; then rm -rf $$R/packs/blitz2026 $$R/packs/pac12; else $(call roster_snapshot,$(1)); \
 	if [ -d build/engine32/houston ]; then cp -R build/engine32/houston $$R/houston; fi; \
 	for d in $(SEASON_PARTS); do if [ -d $$C/$$d ]; then mkdir -p $$R/$$d && cp -R $$C/$$d/. $$R/$$d/; fi; done; fi

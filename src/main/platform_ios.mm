@@ -5,6 +5,7 @@
 #include "blitz_host.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #include <mutex>
 #include <string>
 #include <unistd.h>
@@ -259,6 +260,75 @@ namespace blitz {
 
 namespace blitz {
     void early_init() {}
+}
+
+// The Roster Editor's page is served by the game, and Safari covers the game: iOS would suspend it within seconds and the
+// page would stop answering. An app that's playing audio goes on running (Info.plist's UIBackgroundModes: audio), so a silent
+// loop plays while the editor is open. It mixes with whatever else is playing (SDL's session does). That key also means the
+// game's own sound device would keep the app running behind every other app, for good: so whenever the app goes to the
+// background without the editor open, or the editor closes there, the device is paused, the way SDL pauses it for a phone
+// call (an interruption's beginning), and SDL starts it again itself as the app becomes active (SDL_coreaudio.m).
+static bool ios_keep_running = false;       // main thread
+static AVAudioPlayer* ios_silence = nil;    // main thread
+
+static void ios_pause_sound() {
+    [[NSNotificationCenter defaultCenter] postNotificationName:AVAudioSessionInterruptionNotification
+                                                        object:[AVAudioSession sharedInstance]
+                                                      userInfo:@{AVAudioSessionInterruptionTypeKey : @(AVAudioSessionInterruptionTypeBegan)}];
+}
+
+extern "C" void blitz_ios_in_background(void) {
+    if (ios_keep_running && ios_silence != nil && ![ios_silence isPlaying]) [ios_silence play];
+    fprintf(stderr, "[app] %s\n", ios_keep_running ? "kept running for the Roster Editor" : "sound paused, to be suspended");
+    if (!ios_keep_running) ios_pause_sound();
+}
+
+// One second of silence, as a WAV: 8 kHz, 16-bit, mono.
+static NSData* ios_silent_wav() {
+    const uint32_t rate = 8000, bytes = rate * 2;
+    NSMutableData* d = [NSMutableData data];
+    auto put = [d](const void* p, size_t n) { [d appendBytes:p length:n]; };
+    auto u32 = [&](uint32_t v) { put(&v, 4); };
+    auto u16 = [&](uint16_t v) { put(&v, 2); };
+    put("RIFF", 4);
+    u32(36 + bytes);
+    put("WAVEfmt ", 8);
+    u32(16);
+    u16(1);
+    u16(1);
+    u32(rate);
+    u32(rate * 2);
+    u16(2);
+    u16(16);
+    put("data", 4);
+    u32(bytes);
+    [d increaseLengthBy:bytes];
+    return d;
+}
+
+namespace blitz {
+    void keep_running(bool on) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (on == ios_keep_running) return;
+            ios_keep_running = on;
+            if (on) {
+                NSError* error = nil;
+                ios_silence = [[AVAudioPlayer alloc] initWithData:ios_silent_wav() error:&error];
+                ios_silence.numberOfLoops = -1;
+                const bool playing = ios_silence != nil && [ios_silence play];
+                fprintf(stderr, "[app] the Roster Editor is open: %s\n",
+                        playing ? "the game goes on running behind the browser"
+                                : [[NSString stringWithFormat:@"couldn't play the silence (%@)", error] UTF8String]);
+                return;
+            }
+            [ios_silence stop];
+            [ios_silence release];
+            ios_silence = nil;
+            const bool away = [UIApplication sharedApplication].applicationState == UIApplicationStateBackground;
+            fprintf(stderr, "[app] the Roster Editor is closed%s\n", away ? ": suspended as ever" : "");
+            if (away) ios_pause_sound();
+        });
+    }
 }
 
 // The hitch hunt (2026-11-28): the phone's heat (NSProcessInfoThermalState: 0 nominal, 1 fair, 2 serious, 3 critical) and

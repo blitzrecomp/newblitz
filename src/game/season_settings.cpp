@@ -229,10 +229,12 @@ namespace blitz {
             return l.value;
         });
         add_live_rosters_option(c);
-        c.add_bool_option("roster_room", "Roster Room",
-                          "Set any team's default crew: who plays each slot, over this week's lineup. It opens in your "
-                          "browser (served by the app, on this computer only); <b>Lock In</b> saves and closes it. Your "
-                          "crews play from the next game, in every mode, and go into an exported ROM.", false);
+        c.add_bool_option("roster_room", "Roster Editor",
+                          "Pick who plays each slot on any team, or make rosters of your own: a name, number, skin tone "
+                          "and picture for any player, by hand or with an AI's help."
+                          "<br /><br />"
+                          "It opens in your browser, and <b>Lock In</b> saves and closes it. Your players take the field "
+                          "from the next game, in every mode, and can go into an exported ROM.", false);
         recompui::config::set_option_action("season", "roster_room", "Open");
         c.add_option_change_callback("roster_room", [](recomp::config::ConfigValueVariant cur, recomp::config::ConfigValueVariant,
                                                        recomp::config::OptionChangeContext ctx) {

@@ -69,6 +69,7 @@ namespace blitz {
     bool replay_is_open();                          // replay_screen.cpp
     bool touch_controls_touch_mode();               // touch_controls.cpp: they have the screen, menus aside
     bool touch_controls_middle(float* left, float* right);  // the bottom of the screen between the stick and JUMP, in the UI's units
+    bool touch_controls_under_top_row(float* middle, float* top);  // the room under the phone's save state buttons, in the UI's units
     bool team_logo_pixels(int side, std::vector<uint8_t>& rgba, int& w, int& h, float& aspect);  // ds_view.cpp
     std::string team_primary(int side);             // ds_view.cpp: "#rrggbb", or ""
     bool logo_file_pixels(const std::vector<uint8_t>& file, std::vector<uint8_t>& rgba, int& w, int& h, float& aspect);  // ds_view.cpp
@@ -817,7 +818,15 @@ namespace {
                     x = sc.corner - (float)box.w * k;
                     y = 14.0f;
                 }
-                else if (sc.touch) y = sc.place.y + sc.place.h * 0.2f;  // under the buttons there
+                else if (sc.touch) {  // tucked under the buttons there, on their middle (team, 2026-12-28)
+                    float middle = 0, top = 0;
+                    const float w = (float)box.w * k, edge = sc.place.x + sc.place.w - 24.0f;
+                    if (blitz::touch_controls_under_top_row(&middle, &top) && middle < edge && top < sc.place.y + sc.place.h * 0.4f) {
+                        x = std::min(middle - w * 0.5f, edge - w);
+                        y = std::max(top, sc.place.y);
+                    }
+                    else y = sc.place.y + sc.place.h * 0.2f;
+                }
             }
             char where[120];
             snprintf(where, sizeof(where), "%.2f %.2f %.4f", x, y, k);

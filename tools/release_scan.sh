@@ -124,6 +124,12 @@ while IFS= read -r f; do
 done < <(find "$WORK"/in.* \( -path '*/assets/res/logs_hub' -o -path '*/rosters/token' -o -path '*/rosters/hub' \
     -o -path '*/rosters/repo' -o -name '*.mobileprovision' -o -name 'NewBlitz.app.zip' -o -path '*/packs/blitz2026' \
     -o -path '*/houston/houston.json' -o -name 'blitz_logs_hub' \) -print)
+# Team art left behind by a private build (every platform but the Mac and PS5, up to 1.1.6): art/files holds the app's own files and no
+# others, and the season's other parts come only with a pak.
+while IFS= read -r f; do
+    [ -e "$ROOT/art/blitz2026/files/$(basename "$f")" ] && continue
+    echo "${f#"$WORK"/in.*/}: not one of the app's own art files"; echo hit >> "$WORK/hits"
+done < <(find "$WORK"/in.* \( -path '*/art/files/*' -o -path '*/art/vs_right/*' -o -path '*/announcer/*.wav' -o -path '*/probowl/*' \) -type f -print)
 # App bundles: signed ad hoc (or not at all), never for a team.
 while IFS= read -r -d '' app; do
     t=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')

@@ -40,6 +40,8 @@ extern "C" void blitz_ps5_crumb(const char* step);  // platform_ps5.cpp: /data/b
 #endif
 #ifdef BLITZ_IOS
 namespace blitz { void ios_keep_landscape(); }  // platform_ios.mm
+extern "C" int blitz_away_saving(void);           // savestate.cpp: the game left mid-play is being written
+extern "C" void blitz_ios_in_background(void);     // platform_ios.mm: the sound stops, unless the Roster Editor is open
 extern "C" void blitz_rt64_gpu_away(int away);  // RT64 (platform/rt64-patches/0037): no GPU work while it's set
 extern "C" void blitz_rt64_flush_textures();    // RT64 (platform/rt64-patches/0047): every game texture uploads again once
 namespace blitz { extern std::atomic_bool background_hold; }  // replay.cpp: the game holds at its dispatcher
@@ -215,10 +217,11 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
                 // Mid-game the game first draws its pause menu and saves the Auto slot, then holds (savestate.cpp, from
                 // willResignActive): its frames go on until then, up to 2 s (iOS allows about 5 here). Not yet started: no wait.
                 const Uint32 t0 = SDL_GetTicks();
-                while (ultramodern::is_game_started() && !blitz::background_hold.load() && SDL_GetTicks() - t0 < 2000) SDL_Delay(10);
+                while (ultramodern::is_game_started() && (!blitz::background_hold.load() || blitz_away_saving()) && SDL_GetTicks() - t0 < 2000) SDL_Delay(10);
                 fprintf(stderr, "[app] in the background at %u ms (the game %s after %u ms)\n", t0,
                         blitz::background_hold.load() ? "holds" : "still not holding", SDL_GetTicks() - t0);
                 blitz_rt64_gpu_away(1);
+                blitz_ios_in_background();
                 break;
             }
             case SDL_APP_WILLENTERFOREGROUND:
@@ -368,6 +371,7 @@ namespace blitz {
     void toast_hold(bool on);
     int take_status_hold();                       // notices.cpp
     void toast_update();
+    void roster_room_update();  // roster_room.cpp: a phone's way to its browser
     void replay_update();              // replay_screen.cpp
     void settings_hold_update();       // settings_hold.cpp: the game held under Settings
     void player1_notice_update();      // player1_notice.cpp: player 1's controller gone in a game
@@ -505,6 +509,7 @@ void update_gfx(void*) {
         blitz::toast_show(status);
     }
     if (int h = blitz::take_status_hold(); h != 0) blitz::toast_hold(h == 1);  // a load's notice stays up (notices.cpp)
+    blitz::roster_room_update();
     blitz::toast_update();
     blitz::replay_update();
     blitz::player1_notice_update();  // first: its notice holds the game as Settings does

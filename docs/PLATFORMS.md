@@ -41,7 +41,7 @@ A change to the core reaches every platform at its next build. Platform code is 
 | Desktop file dialog (NFD) | ✓ | ✓ | ✓ | | | |
 | System document picker | | | | ✓ | ✓ | |
 | ROM drop folder (imported at startup) | | | | ✓ Documents | ✓ app files | ✓ /data/blitzrecomp |
-| Local browser (Roster Room opens here) | ✓ | ✓ | ✓ | LAN address | LAN address | LAN address |
+| Local browser (Roster Editor opens here) | ✓ | ✓ | ✓ | LAN address | LAN address | LAN address |
 | Open Folder / Reveal | ✓ | ✓ | ✓ | Open Folder: Files app (Documents) | Open Folder: Files app (BlitzFolder) | (FTP: hidden) |
 | Export ROM | ✓ | ✓ | ✓ | | | |
 | Restart | ✓ | ✓ | ✓ | In place (iPhone) | In place (Android) | |

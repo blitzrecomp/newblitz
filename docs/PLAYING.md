@@ -101,14 +101,14 @@ No controller for everyone? **Settings → Players → Phone Controllers → Tur
 | Season | Tiebreakers | The original rules, or the NFL's |
 | Teams | League (Modern Blitz) | ◀ **NFL 2026** ▶, or any league pak you've added (the CFL's, **Blitz: Pac-12** ...): one row with arrows, however many there are. The arrows only look (dimmed, "Press × to choose"); **×**, Enter or a tap on the name chooses, and leaving with one not chosen asks (**Restart to Switch** / **Keep**). A league pak plays Arcade and Tournament (get CFL 2026 and Pac-12 2026 in Add-Ons); Season, Advanced and the Play Editor are the NFL's and greyed out on the main menu. A pak added in Add-Ons is listed at once, and New Blitz asks **Play it now?** (on the launcher or in Settings, never over a game). During a game, a chosen league asks to restart (**Restart Now** / **Later**) |
 | Teams | Rosters (Modern Blitz, NFL 2026) | Auto, Blitz 2026, or the ROM's own. Hidden while League is a league pak |
-| Teams | Lineups (Modern Blitz, NFL 2026) | **Current (Week N)** (default): the freshest lineup New Blitz has, injuries and all, labelled with its week; new lineups download when the app starts. In an Advanced season each week plays that NFL week's lineup. **All Starters (Healthy)**: every team at its best. Takes effect from the next game. Hidden while League is a league pak |
+| Teams | Lineups (Modern Blitz, NFL 2026) | **Current (Week N)** (default): the freshest lineup New Blitz has, injuries and all, labelled with its week; new lineups download when the app starts. In an Advanced season each week plays that NFL week's lineup. **All Starters (Healthy)**: every team at its best. **Custom**: the current lineup with the players you made in the Roster Editor in it (see "Custom Rosters" below). Takes effect from the next game. Hidden while League is a league pak |
 | Teams | CPU Skill (Modern Blitz, NFL 2026) | How hard each NFL team plays when the computer has it, a hidden level from 3 (easiest) to 11 (hardest). **2026 (Live)** (default): from this season's standings (win rate and point margin; the best club 11, the worst 4), updated daily with the rosters; until something has downloaded, 1999's levels stay. **1999**: the levels the original game shipped with. Takes effect from the next team select. League paks keep their own levels, and Original 1999 always uses 1999's. Hidden while League is a league pak |
 | Teams | Season Mode (Modern Blitz) | Standard or Advanced (all 32 teams, the real 2026 schedule and 7-team playoffs). Starting a new season asks **Standard or Advanced season?**, starting from this setting and saving the answer to it; the other one restarts the game into it |
-| Season | Roster Room (Modern Blitz) | **Open** serves a page on this computer only and opens it in your browser: every team's slots, with this week's player in each and anyone on the roster to put there instead. **Lock In** saves your crews and closes the room. They play over the weekly lineup from the next team select, in every mode, and go into an exported ROM |
+| Teams | Roster Editor (Modern Blitz) | **Open** serves a page on this computer only and opens it in your browser. On a phone it copies the link and opens your browser two seconds later; tap the card to stay in the game and use the link on another device on your Wi-Fi. A console shows the address to open on another device. **Current** and **All Starters**: every team's slots, and anyone on its roster to put there. **Custom**: your own players (see "Custom Rosters" below). Nothing changes until **Lock In**, which saves and closes the editor; your players take the field from the next game, in every mode |
 | Export | Kind of ROM | The launcher's Export ROM screen offers the same. **Lite: Arcade**: all 32 teams and every uniform, the game's own Season and Tournament, any N64 or emulator. **Lite: Season**: the 2026 season (8 divisions, 18 weeks) with each team's 2026 home and away, on any N64. **Full** (default): every uniform and the 2026 season, which needs an Expansion Pak on a real N64. **Custom**: changing any option below (32 Teams, 2026 Season, Every Uniform, the extras) makes it Custom. The Lites leave Choose CPU Opponent off. Classic has **Classic** and Custom. The file name says which kind it is |
 | Export | League paks | With a league pak chosen (Settings → Teams → League), Export ROM makes a cartridge for that league, Arcade and Tournament only |
-| Export | Rosters (Modern) | **Current**: this week's lineups. **2026 Season**: every team at full strength. **Custom**: this week's with your Roster Room crews (picking it on the Export screen opens the Roster Room) |
-| Export | Export ROM | Saves a cart-ready .z64 to Downloads (Android: Downloads → New Blitz, from Add-Ons → **N64 or Emulator**), a new file each time (the date and time in its name, so an emulator holding the last one open doesn't matter; an emulator keeps saves per file name, so a new export starts fresh saves), for a real N64 or a flash cart. It always carries your rosters (Roster Room crews included), skin shades, art and the 2026 home and away uniforms. Optional, each from your current settings: **Uniform Picker** (Modern; C-left at team select steps through the team's sets), **Skip Rumble Pak Screen** (on by default), **Choose CPU Opponent** (in a 1-player game the other side's list opens for you once you've picked, under CHOOSE OPPONENT), **Play Clock**, **Blitz Codes**, **Home Field** and **Realism** (on a cart, Season too). When it's done it lists what went in |
+| Export | Rosters (Modern) | **Current**: this week's lineups. **2026 Season**: every team at full strength. **Custom**: this week's with your Roster Editor crews, and your custom players while Lineups is set to Custom (picking it on the Export screen opens the Roster Editor) |
+| Export | Export ROM | Saves a cart-ready .z64 to Downloads (Android: Downloads → New Blitz, from Add-Ons → **N64 or Emulator**), a new file each time (the date and time in its name, so an emulator holding the last one open doesn't matter; an emulator keeps saves per file name, so a new export starts fresh saves), for a real N64 or a flash cart. It always carries your rosters (Roster Editor crews included), skin shades, art and the 2026 home and away uniforms. Optional, each from your current settings: **Uniform Picker** (Modern; C-left at team select steps through the team's sets), **Skip Rumble Pak Screen** (on by default), **Choose CPU Opponent** (in a 1-player game the other side's list opens for you once you've picked, under CHOOSE OPPONENT), **Play Clock**, **Blitz Codes**, **Home Field** and **Realism** (on a cart, Season too). When it's done it lists what went in |
 | Export | No graphics (computers) | When a computer's graphics can't run New Blitz ("Unable to initialize Vulkan"), it offers **Make a ROM** instead: your ROM file if none is stored yet, then **Lite: Arcade**, **Lite: Season** or **Full**, saved to Downloads with your settings, no window. The same from a command line: `NewBlitz --export-rom arcade` (or `season`, `full`, `ask`), adding `--import-rom <file>` the first time |
 | Export | Software graphics (Windows) | The same box on Windows also offers **Try Software Graphics**: the game is drawn by the computer's processor instead (slower: the original resolution, no anti-aliasing). It downloads a 21 MB file once into the app folder's `lavapipe` folder and starts again; later launches still try the graphics card first and use software graphics only when it fails |
 
@@ -120,6 +120,71 @@ New Blitz relaunches itself. A game you haven't saved is lost either way. On And
 Screens or the two-screen Potato settings, Restart starts the whole app again instead, as those are set when it opens.
 **Settings → General → Main Menu** stops the game the same way and goes straight to the launcher, on a phone too (it no longer closes the app). The PS5 has no Restart yet: close
 the game and open it again.
+
+### Custom Rosters
+
+Put your own players on any of the 32 NFL teams: friends, a classic team, a trade, all cats.
+
+1. **Settings → Teams → Roster Editor → Open**. It opens on **Custom**.
+2. Pick a team and a slot. Give the player a **name** (15 characters at most, 12 looks best; letters, spaces, periods,
+   apostrophes and hyphens), a **number** (0 to 99), a **skin tone** and, if you like, a **picture**. **Or copy any NFL player**
+   fills those in from another team. Slots you leave alone go on following the weekly lineup.
+3. **Lock In.** Your players take the field from the next game, in Arcade, Tournament, Season and Pro Bowl.
+
+Each team also has a bench: five on offense (a quarterback, a running back, two receivers, a lineman) and four on defense (a lineman,
+a linebacker, two defensive backs). Open **Offensive Bench** or **Defensive Bench** on the team's page. They don't play by themselves;
+**Pick Your Crew** offers them before a game. Once a team has a backup of yours at a position, this year's backups there are no
+longer offered, and a team with 15 starters of yours offers only your players.
+
+**Settings → Teams → Lineups** switches between Current, All Starters and Custom at any time. Your roster stays saved when you
+switch away. Pick Your Crew remembers its picks for Custom apart from the others.
+
+Pictures show in Pick Your Crew and on the Pro Bowl screen, not on the field. The announcer doesn't say custom names. Players have
+no ratings in this game, so a custom player changes how a team looks, not how it plays. Custom Rosters aren't part of Cloud Sync:
+use **Share Rosters** to move them to another device.
+
+**Make a Whole Pack with AI**, above the teams, is the quickest way to a league of your own: all 32 teams, starters and benches, from
+one season, from each team's whole history, or from an idea of yours. **Make This Team with AI** does one team, or both teams from
+one game. Fill in the year, team or game, change the wording if you like, and press one of the two buttons:
+
+- **Copy for a Chat** (ChatGPT, Claude, Gemini): paste it into the chat. When it's done, paste the whole answer back, or press **Open
+  a File Instead** if it made a file. For a whole league, choose **In batches** (eight
+  teams an answer: say "next" until you have all 32) or **All at once**. Some AIs manage a league in one go; others keep digging until the
+  chat runs out, and then it's all gone. An AI that makes files puts every team so far in its newest one; otherwise paste the parts, together or one at
+  a time. If the chat stops for good, use what you have, press **Copy a request for those teams**, and paste that into a new chat. The editor lists anything that's wrong, or every change, before you accept it. Turn on the chat's web search if it has a switch, and
+  read what it says to double-check: AIs do get numbers wrong.
+- **Copy for This Computer** (Claude Code, Codex): it reads the editor's notes at `http://127.0.0.1:8780/ai` and fills in the roster
+  itself while you watch. Only you can Lock In.
+
+**Skin tones matter.** Real players should look like themselves, and nobody should be misrepresented, their race and culture
+included. The requests ask the AI to find a publicly available photo of each player, match the tone to it, and list the ones it
+couldn't see. Look those up yourself and set them in the editor before you Lock In, or before you share the roster.
+
+**Pictures** are left out unless you ask. Ask an AI on your computer and it finds publicly available photos and puts them in; a chat
+that can make files gives you a zip, and one that can't gives you links. They're for your own copy of the game: a roster file you
+share has its pictures inside, so take out any you shouldn't pass on.
+
+**Many photos at once:** **Add Photos** takes a zip with a folder for each team, by its code, and a photo for each slot:
+
+```
+photos.zip
+  BUF/QB.jpg
+  BUF/WR1.jpg
+  KC/K.png
+  roster.json     (optional: the players themselves)
+```
+
+The window lists the team codes. JPEG and PNG always work; loose photos do too, named `BUF-QB.jpg`. Each is cropped to a head and
+shoulders shape, keeping the top. You see every photo beside the player it goes on before you accept them. A photo for a slot you
+haven't changed makes this week's player there your own, with that photo.
+
+An AI can do the sorting, or the finding: **Add Photos** has a request to copy for that. A chat that makes files names your photos and
+gives you the zip; an AI on your computer puts them in itself.
+
+**Anything Else** takes a request of your own ("the dog kicks") and sends the players there now along with it.
+
+**Share Rosters** saves your custom roster as one file with its pictures inside, and opens a friend's. The format is described in
+[packs/README.md](../packs/README.md).
 
 **Add-Ons.** Paks installed from Add-Ons (the 2026 Season, the league paks) update themselves when the app starts while **Settings → Teams → Keep Rosters and Uniforms Up to Date** is on (the default; on mobile data, big downloads wait for Wi-Fi). **Check**, top right, looks for new paks now ("Up to date." when there's nothing). Paks you added yourself with Add… are never replaced behind your back, and a pak you remove stays removed until you press **Get**. **Open Folder** works on phones: the Files app on an iPhone (On My iPhone → New Blitz), and on Android the Files app at New Blitz's folder (also listed in file pickers as "New Blitz"). The 2026 Season pak's NFL uniforms were redone in 1.0.6 (all 32 teams, 116 sets), and reach every version.
 

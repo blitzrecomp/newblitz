@@ -17,7 +17,7 @@ namespace blitz {
         PLOG("stubs", "off on the PSP: RT64's extended GBI (gfx_ext: player and camera tags, sprite anchors, widescreen), "
                       "Receiver Buttons, save states and Redo Play, the BLITZ DS views, Crew"
 #if BLITZ_MODERN
-                      ", Pro Bowl, the Roster Room, Tall View, Instant Replay"
+                      ", Pro Bowl, the Roster Editor, Tall View, Instant Replay"
 #else
                       ", added game files (art_dropin: button icon files)"
 #endif
@@ -229,7 +229,7 @@ namespace blitz {
     void add_crew_option(recomp::config::Config& c) {
         c.add_bool_option("pick_crew", "Pick Your Crew", "Off on the PSP.", true);
     }
-    // roster_room.cpp (the Roster Room: RmlUi)
+    // roster_room.cpp (the Roster Editor: RmlUi)
     std::atomic<bool> crews_changed{false};
     void roster_room_open() {}
     // dev_input.cpp: a press the picker sends (the Pro Bowl code prompt, which is off here)

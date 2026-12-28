@@ -1547,8 +1547,8 @@ namespace blitz {
         // Whose players go in (content_pack_tp.cpp export_rosters).
         c.add_enum_option("export_rosters", "Rosters",
                           "<b>Current</b>: this week's lineups, injuries and all. <b>2026 Season</b>: every team at full "
-                          "strength. <b>Custom</b>: this week's with your Roster Room crews (the Export screen opens the "
-                          "Roster Room).",
+                          "strength. <b>Custom</b>: this week's with your Roster Editor crews, and your own players while "
+                          "Lineups is set to Custom (the Export screen opens the Roster Editor).",
                           std::vector<recomp::config::ConfigOptionEnumOption>{{0, "current", "Current"}, {1, "season", "2026 Season"},
                                                                              {2, "custom", "Custom"}},
                           0u);

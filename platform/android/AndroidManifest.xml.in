@@ -116,6 +116,11 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <!-- While the Roster Editor is open: its page is served by the game, behind the browser (BlitzEditor.java). -->
+        <service android:name="com.blitzrecomp.newblitz.BlitzEditor" android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="serves the Roster Editor's page to the browser" />
+        </service>
         <!-- Test builds: remote testing (BlitzRemote.java). Its own process, so it outlives a crash of the game. -->
         <service android:name="com.blitzrecomp.newblitz.BlitzRemote" android:process=":remote" android:exported="false"
             android:foregroundServiceType="specialUse">

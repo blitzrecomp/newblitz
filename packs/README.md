@@ -136,11 +136,42 @@ Packs in this repo must contain only your own data. Don't commit art, rosters or
 `tools/roster_fetch.py` reads ESPN's public roster and depth-chart JSON for every team and fills each team's 15 player slots with healthy starters: OL (tackles and center first), QB, RB, two receivers, three DL (3-4 teams: edge outside linebackers count as DL), four defenders and the kicker. A player on a reserve list (injured reserve, PUP, suspension) is replaced by the next man on the depth chart; one who is only out for this week keeps his slot. A slot whose current player is still a healthy starter is left alone, so only real changes show up. Each slot's heavier build (`heavy`) is set from ESPN's position and weight, as the original game hands it out (linemen, linebackers and tight ends; backs over 225 lb, receivers over 230, DBs over 225; never QBs or kickers). Without `--apply` it prints the changes with a reason for each; `make roster-update` applies them through `tools/roster_pack.py build` (changelog, validation, version stamp). Team ratings are not touched. ESPN's site API is unofficial: use it for an occasional refresh, not on a schedule that hammers it.
 
 
-## Editing by hand: Roster Room
+## Editing by hand: Roster Editor
 
-Roster Room (Settings → Teams → Roster Room) opens in your browser, served by the app on your own computer, and sets any
+Roster Editor (Settings → Teams → Roster Editor) opens in your browser, served by the app on your own computer, and sets any
 team's default crew: who plays each of the 15 slots, over this week's lineup. **Lock In** saves the crews; they play
 from the next game, in every mode, and go into an exported ROM. To share rosters with others, make a pack instead
 (above).
+
+Since 1.1.7 it also makes **Custom Rosters**: your own name, number, skin tone and picture in any slot of the 32 NFL teams
+(docs/PLAYING.md, "Custom Rosters"). A custom roster is one JSON file, the same whether the editor saves it to share, an AI writes
+it or you do:
+
+```json
+{
+  "format": "blitz-custom-roster/1",
+  "teams": {
+    "BUF": {
+      "QB": {"name": "Whiskers", "number": 9, "skin": "light"},
+      "K": null
+    }
+  }
+}
+```
+
+- Slots: `OL1` `OL2` `OL3` `QB` `RB` `WR1` `WR2` `DL1` `DL2` `DL3` `LB1` `LB2` `DB1` `DB2` `K`. One that isn't there is left as it
+  is; `null` goes back to the weekly lineup.
+- The bench, for Pick Your Crew: `QB2` `RB2` `WR3` `WR4` `OL4` `DL4` `LB3` `DB3` `DB4`. A team sent with all 15 starters is a new team,
+  so its old bench goes unless the file has one.
+- A player can be written short, `["Whiskers", 9, "light"]`, and a file or a paste can hold several documents one after another.
+- `name`: 15 characters at most (12 looks best), letters, spaces, `.` `'` `-`. `number`: 0 to 99. `skin`: `lighter`, `light`,
+  `light-medium`, `medium`, `medium-dark`, `darker`. For a real player, match it to a publicly available photo of him, so he's
+  represented as he was. Don't guess it from a name.
+- `"keep": true` beside `format`, optional: every player in the file is yours for good. Without it, one who is the same as in this
+  week's lineup isn't made custom, and that slot goes on following the lineup. Files the editor saves have it.
+- `image`, optional: a PNG or JPEG inside the file (`data:image/png;base64,...`). New Blitz never downloads pictures.
+
+With the room open, `http://127.0.0.1:8780/ai` has the notes for an AI on the same computer and the requests it can make. The rules
+are in `src/game/custom_roster.h`.
 
 A later `make roster-update` can replace a slot when ESPN's healthy starter there is someone else.

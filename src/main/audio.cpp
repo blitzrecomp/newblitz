@@ -25,6 +25,8 @@
 #include "blitz_audio.h"
 #include "recorder.h"
 
+extern "C" int blitz_app_in_background(void);  // savestate.cpp
+
 namespace {
     constexpr uint32_t channels = 2;
     constexpr uint32_t output_bytes_per_frame = channels * sizeof(float);
@@ -165,7 +167,9 @@ namespace blitz::audio {
         // RDRAM's word byteswap also swaps each pair of 16-bit samples, so right comes first.
         // BLITZ_MUTE=1 (test runs; tools/live.sh sets it unless BLITZ_LIVE_SOUND=1): silent, everything else as usual.
         static const bool muted = getenv("BLITZ_MUTE") != nullptr && getenv("BLITZ_MUTE")[0] == '1';
-        float volume = (muted || host_mute.load()) ? 0.0f : static_cast<float>(recompui::config::sound::get_main_volume()) / 100.0f;
+        // Away (another app in front): silent too. The game's held then, but its music plays on from a thread of its own, and with
+        // the Roster Editor open the phone keeps the app running: it played behind every other app (the team's iPhone, 2026-12-28).
+        float volume = (muted || host_mute.load() || blitz_app_in_background()) ? 0.0f : static_cast<float>(recompui::config::sound::get_main_volume()) / 100.0f;
         input.resize(sample_count);
         for (size_t i = 0; i + 1 < sample_count; i += channels) {
             input[i + 0] = audio_data[i + 1] * (0.5f / 32768.0f) * volume;

@@ -35,6 +35,7 @@
 #include "season_data.h"
 #include "season_pak.h"
 #include "rosters_live.h"
+#include "custom_store.h"
 #include "team_store.h"
 #include "league_sets.h"
 #include "league_rules.h"
@@ -1938,12 +1939,26 @@ namespace {
 #endif
     }
 
+    // Export ROM's Rosters while an export runs, on its thread only (export_rosters below); -1: none. The export applies
+    // the pack again on a scratch ovl_b, which comes through here: without this it put the app's own lineup back over the
+    // one the export asked for (every export until 1.1.7 had the app's Lineups and crews, whatever Rosters said).
+    thread_local int export_mode = -1;
+    void lay_for_export() {
+        auto lineup = blitz::lineup_for_export(export_mode == 1);
+        // Custom (2) takes your Custom Rosters too, while Lineups says Custom.
+        lay_players(export_mode == 2 ? blitz::custom::over(lineup) : lineup, export_mode == 2);
+    }
+
     void lineup_overlay(uint8_t* rdram) {
         if (active && active->league) {
             league_lineup_lay(rdram, true);
             return;
         }
         if (!active || active->id != "blitz2026" || active->league || franchise_by_slot.empty()) return;
+        if (export_mode >= 0) {
+            lay_for_export();
+            return;
+        }
         auto lineup = blitz::lineup_now(blitz::game_lineup_week(rdram));
         static std::string logged;
         std::string label = lineup ? lineup->label : "as packed";
@@ -1985,8 +2000,9 @@ namespace blitz {
             league_lineup_lay(mode < 0 ? monitor_rdram() : nullptr, mode < 0);
             return;
         }
+        export_mode = mode;  // first: without a window (--export-rom) the export itself is what loads the teams
         if (!active || active->id != "blitz2026" || active->league || franchise_by_slot.empty()) return;
-        if (mode >= 0) lay_players(blitz::lineup_for_export(mode == 1), mode == 2);
+        if (mode >= 0) lay_for_export();
         else if (uint8_t* rdram = monitor_rdram()) lineup_overlay(rdram);
     }
     void mixed_on_ovl_b(uint8_t* rdram);  // mixed_uniforms.cpp
@@ -2086,9 +2102,13 @@ namespace {
 
 // Before team select's loads (ovl_b_func_802F8594): tables found empty are written again, not read as file 0. The
 // runtime's dummy framebuffer used to zero them on a slow renderer (patch 0011); this stays as the safety net.
+namespace blitz { extern std::atomic<bool> crews_changed; }  // roster_room.cpp
 extern "C" void blitz_e32_team_select(uint8_t* rdram) {
     // League Lineups changed since the menus loaded: laid now, so this team select shows it (not only the next game).
     if (teams_built && blitz::league_active()) league_lineup_lay(rdram, true, true);
+    // Crews or custom rosters locked in since: before the screen draws its first team. (Its frames look too, uniform_picker.cpp,
+    // but by then the team under the cursor was drawn: last roster's quarterback until the cursor moved, 2026-12-28.)
+    if (teams_built && blitz::crews_changed.exchange(false)) lineup_overlay(rdram);
     if (teams_built) cpu_skill_refresh(rdram);
     if (!teams_built || MEM_W(0, (gpr)(int32_t)first_uniform_part) != 0) return;
     fprintf(stderr, "[e32] team tables were empty at team select: written again\n");

@@ -110,7 +110,9 @@
 			</dict>
 		</dict>
 	</array>
-	<key>NSLocalNetworkUsageDescription</key><string>Phones on your network can join as controllers and open the Roster Room, and Sync over Wi-Fi sends your saves to your other device.</string>
+	<!-- Only while the Roster Editor is open: its page is served by the game, behind the browser (platform_ios.mm keep_running) -->
+	<key>UIBackgroundModes</key><array><string>audio</string></array>
+	<key>NSLocalNetworkUsageDescription</key><string>Phones on your network can join as controllers and open the Roster Editor, and Sync over Wi-Fi sends your saves to your other device.</string>
 	<!-- Creator Mode, the in-game recorder (docs/RECORDER.md): each asked only when a clip is recorded with it on. Clips go to
 	     Documents/Recordings, which Files shows (UIFileSharingEnabled above). -->
 	<key>NSMicrophoneUsageDescription</key><string>Creator Mode records your voice on a game clip, when you record with the microphone on.</string>

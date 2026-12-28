@@ -118,7 +118,7 @@ namespace {
     bool on(const char* id) { return std::get<bool>(cfg().get_option_value(id)); }
     uint32_t preset() { return std::get<uint32_t>(cfg().get_option_value("export_preset")); }
 
-    void mark(Button* b, bool chosen) {  // the Roster Room's look: navy, a yellow rim on what's chosen (colours only:
+    void mark(Button* b, bool chosen) {  // the Roster Editor's look: navy, a yellow rim on what's chosen (colours only:
                                          // apply_button_style would drop the focus look)
         b->set_background_color(chosen ? Color{58, 50, 8, 235} : Color{7, 15, 34, 235});
         b->set_border_color(chosen ? Color{246, 212, 0, 255} : Color{143, 239, 245, 70});
@@ -133,7 +133,7 @@ namespace {
     const std::vector<RosterChoice> roster_choices = {
         {0, "Current", "This week's lineups, injuries and all."},
         {1, "2026 Season", "Every team at full strength, as if everyone were healthy."},
-        {2, "Custom", "This week's lineups with your Roster Room crews. Opens the Roster Room in your browser."},
+        {2, "Custom", "This week's lineups with your Roster Editor crews and custom players. Opens the Roster Editor in your browser."},
     };
 #endif
     struct Screen {
@@ -352,7 +352,7 @@ namespace {
                 cfg().update_option_value("export_rosters", rp->value);
                 cfg().save_config();
                 restyle();
-                if (rp->value == 2) blitz::roster_room_open();  // Custom: your crews, picked in the Roster Room
+                if (rp->value == 2) blitz::roster_room_open();  // Custom: your crews, picked in the Roster Editor
             });
             b->set_focus_callback([rp](bool f) { if (f) sc.about->set_text(rp->about); });
             sc.rosters.push_back({b, rp->value});

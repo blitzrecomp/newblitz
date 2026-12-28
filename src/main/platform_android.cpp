@@ -508,6 +508,16 @@ namespace blitz {
         a.env->DeleteLocalRef(t);
     }
 
+    // The Roster Editor's page goes on answering behind the browser (BlitzActivity.keepRunning, BlitzEditor.java).
+    void keep_running(bool on) {
+        Activity a;
+        if (!a) return;
+        jmethodID m = a.method("keepRunning", "(Z)V");
+        if (!m) return;
+        a.env->CallStaticVoidMethod(a.cls, m, (jboolean)on);
+        a.failed("keepRunning");
+    }
+
     void host_send_logs(const std::filesystem::path& zip) {
         Activity a;
         if (!a) return;

@@ -2410,6 +2410,19 @@ public class BlitzActivity extends SDLActivity {
      * The champion screen's Share: the system's share sheet with a PNG (copied into the cache folder, which BlitzFiles
      * serves as a content:// address the chosen app may read) and a line of text.
      */
+    // The Roster Editor is open (roster_room.cpp): Android freezes an app left in the background, and the editor's page with it.
+    public static void keepRunning(final boolean on) {
+        final BlitzActivity a = current;
+        if (a == null) return;
+        final Intent service = new Intent(a, BlitzEditor.class);
+        try {
+            if (on) a.startForegroundService(service);
+            else a.stopService(service);
+        } catch (Exception e) {
+            android.util.Log.w("Blitz", "keepRunning " + on, e);
+        }
+    }
+
     public static void shareImage(final String path, final String text) {
         final BlitzActivity a = current;
         if (a == null) return;

@@ -32,6 +32,7 @@
 // down: the 3rd with a league's 3 downs (house_rules.cpp; the game's own 4th-down tests see it as the 4th too).
 //
 // Rolls use the game's own random seed (read, never advanced), so a game plays the same on Redo Play.
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -40,6 +41,7 @@
 #include "recompui/config.h"
 
 namespace blitz {
+    bool original_game();       // adv_mode.cpp: Settings → Season → Game is Original 1999
     int rules_last_down();  // house_rules.cpp: 4, or 3 with a league's 3 downs
     bool ot_force_two(uint8_t* rdram);  // house_rules.cpp: college overtime's two-point tries
     int ot_college_period(uint8_t* rdram);  // ... the college overtime period with a possession on (0: none)
@@ -264,5 +266,16 @@ extern "C" {
         Situation s = situation(rdram, rd(rdram, offense) & 1);
         fprintf(stderr, "[cpu] conversion, Q%d, %+d: %s (the game's chart)\n", s.quarter + 1, -s.deficit,
                 ctx->r2 ? "go for two" : "kick");
+    }
+
+    // ovl_a 0x8032A23C: how far to the side a missed field goal is aimed (f20; the posts are at 22, a yard is 7.68). From
+    // about 58 yards out the game works it out as 1430 / (roll + 25), and the roll can be -25: a kick could leave the
+    // field, or have no direction at all. A bad miss is still one, up to about 12 yards wide. Original 1999 as it shipped.
+    void blitz_kick_miss_aim(recomp_context* ctx) {
+        constexpr float most = 90.0f;
+        float aim = ctx->f20.fl;
+        if (std::fabs(aim) <= most || blitz::original_game()) return;  // not a number: goes on
+        ctx->f20.fl = std::signbit(aim) ? -most : most;
+        fprintf(stderr, "[kick] a miss aimed %.0f to the side: %.0f\n", aim, ctx->f20.fl);
     }
 }

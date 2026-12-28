@@ -210,6 +210,13 @@ func = "process_dispatcher"
 vram = 0x80274040
 value = 0x00000000  # sh   $v0, 0x40($v1)
 
+# A long field goal's miss (src/game/cpu_smart.cpp): ovl_a 80329C38 aims every kick, and all but one of its misses meet at
+# 0x8032A23C with the sideways aim in f20. Two of them divide by a roll that can be 0. New Blitz caps the answer there.
+[[patches.hook]]
+func = "ovl_a_func_80329C38"
+before_vram = 0x8032A23C
+text = "    blitz_kick_miss_aim(ctx);"
+
 # Development counters (BLITZ_MONITOR prints them; cheap atomic increments).
 [[patches.hook]]
 func = "__scMain"

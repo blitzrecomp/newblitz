@@ -2,7 +2,7 @@
 // so tests/league_migrate_test.cpp checks the same rules (`make test-league`).
 //   Rosters: "auto", "blitz2026", "rom" stay; any other key was a league pack chosen there (before League existed): it
 //            becomes League = that pack, Rosters = Auto.
-//   Lineups: "week" (This Week, now Current) and "full" (Full Strength, now All Starters) stay; Built-In ("packed") and a
+//   Lineups: "week" (This Week, now Current) and "full" (Full Strength, now All Starters) stay, and "custom" (1.1.7); Built-In ("packed") and a
 //            pinned week ("2026-w12") become Current.
 #pragma once
 #include <cstdint>
@@ -11,7 +11,7 @@
 namespace blitz::league_migrate {
     // Rosters' values (season_settings.cpp) and Lineups' (rosters_live.cpp).
     inline constexpr uint32_t rosters_auto = 0, rosters_2026 = 1, rosters_rom = 2;
-    inline constexpr uint32_t lineups_current = 0, lineups_full = 1;
+    inline constexpr uint32_t lineups_current = 0, lineups_full = 1, lineups_custom = 2;
 
     struct RostersRead {
         uint32_t value = rosters_auto;
@@ -30,6 +30,7 @@ namespace blitz::league_migrate {
     };
     inline LineupsRead lineups(const std::string& key) {
         if (key == "full") return {lineups_full, false};
+        if (key == "custom") return {lineups_custom, false};
         if (key.empty() || key == "week") return {lineups_current, false};
         return {lineups_current, true};
     }

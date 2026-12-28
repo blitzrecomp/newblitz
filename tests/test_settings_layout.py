@@ -126,10 +126,10 @@ class TeamsRows(unittest.TestCase):
         self.assertEqual(keys, ["auto", "blitz2026", "rom"])
         self.assertNotIn("pack_choices", self.season, "packs are League's now")
 
-    def test_lineups_current_and_all_starters(self):
+    def test_lineups_current_all_starters_and_custom(self):
         block = self.lineups[self.lineups.index("void add_lineups_option"):]
         block = block[:block.index("\n    }\n")]
-        self.assertEqual(re.findall(r'\{(\w+), "([a-z]+)", ', block), [("Current", "week"), ("Full", "full")])
+        self.assertEqual(re.findall(r'\{(\w+), "([a-z]+)", ', block), [("Current", "week"), ("Full", "full"), ("Custom", "custom")])  # Custom: 1.1.7
         self.assertIn('"All Starters (Healthy)"', block)
         self.assertIn("current_label()", block)
         self.assertIn('"Current ("', self.lineups)

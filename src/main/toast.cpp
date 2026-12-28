@@ -32,6 +32,7 @@ namespace {
 
     recompui::ContextId context = recompui::ContextId::null();
     bool context_up = false;
+    recompui::Element* root_box = nullptr;   // the whole screen, in the UI's own pixels
     recompui::Element* stack_box = nullptr;  // the cards' column (lifted over team select's bar)
     float stack_lift = 0.0f;
     bool stack_top = false;  // this status goes up by the scoreboard, top right (post_status_top: overtime's notices)
@@ -57,6 +58,8 @@ namespace {
     Clock::time_point offer_started{}, offer_leave_at{}, offer_paused_at{};
     Clock::duration offer_for{};
     std::function<void()> offer_accept;
+    std::function<void()> offer_expired;  // its time ran out untouched (toast_countdown)
+    bool offer_over_menus = false;        // counts down and takes a tap with a menu up too
     float offer_opacity = -1.0f, offer_shift = -1.0f;
     int offer_rule_pct = -1;
 
@@ -66,6 +69,7 @@ namespace {
     SDL_Window* click_window = nullptr;
     float click_x = 0.0f, click_y = 0.0f;
     std::atomic<bool> offer_tapped{false};
+    std::atomic<float> ui_width{0.0f}, ui_height{0.0f};  // the UI's own size, as of the last tick (toast_ui_size)
 
     int on_mouse(void*, SDL_Event* e) {
         if (e->type != SDL_MOUSEBUTTONDOWN || e->button.button != SDL_BUTTON_LEFT) return 1;
@@ -134,6 +138,7 @@ namespace {
         context.set_captures_input(false);
         context.set_captures_mouse(false);
         Element* root = context.create_element<Element>(context.get_root_element());
+        root_box = root;
         root->set_position(Position::Absolute);
         root->set_top(blitz::ui::px(0));
         root->set_left(blitz::ui::px(0));
@@ -245,6 +250,7 @@ namespace {
         offer_leaving = true;
         offer_leave_at = Clock::now();
         offer_accept = nullptr;
+        offer_expired = nullptr;
     }
 
     void offer_update() {
@@ -264,7 +270,7 @@ namespace {
             return;
         }
         // A menu over the game (Settings, a prompt): the offer's time waits for it.
-        if (recompui::is_context_capturing_input()) {
+        if (!offer_over_menus && recompui::is_context_capturing_input()) {
             if (offer_paused_at == Clock::time_point{}) offer_paused_at = now;
             return;
         }
@@ -288,7 +294,10 @@ namespace {
         }
         if (t >= fade_in + offer_for) {
             fprintf(stderr, "[toast] offer timed out\n");
+            std::function<void()> f = std::move(offer_expired);
+            offer_expired = nullptr;
             offer_leave();
+            if (f) f();
         }
     }
 }
@@ -376,6 +385,8 @@ namespace blitz {
         context.close();
         offer_rule_pct = 100;
         offer_accept = std::move(on_accept);
+        offer_expired = nullptr;
+        offer_over_menus = false;
         offer_for = std::chrono::seconds(std::max(1, seconds));
         offer_started = Clock::now();
         offer_paused_at = {};
@@ -395,6 +406,20 @@ namespace blitz {
         fprintf(stderr, "[toast] offer: %s %s (%s, %d s)\n", top.c_str(), main.c_str(), action.c_str(), seconds);
     }
 
+    // Something about to happen by itself (the Roster Editor's browser on a phone): the offer's card, with the time it has
+    // running down its rule. A tap keeps it from happening (on_stay); untouched, on_go. Over a menu too, as it's a menu's
+    // own button that starts it. `action` is the whole line, as written.
+    void toast_countdown(const std::string& top, const std::string& main, const std::string& detail, const std::string& action,
+                         int seconds, std::function<void()> on_stay, std::function<void()> on_go) {
+        toast_offer(top, main, detail, "", "", "", seconds, std::move(on_stay));
+        offer_expired = std::move(on_go);
+        offer_over_menus = true;
+        context.open();
+        offer_glyph->set_display(recompui::Display::None);
+        offer_action->set_text(upper(action));
+        context.close();
+    }
+
     bool toast_offer_up() { return offer_shown && !offer_leaving; }
 
     // The offer's action, now (its button, a click or a tap): it goes, and its callback runs. False if none was up.
@@ -412,6 +437,16 @@ namespace blitz {
     void toast_offer_close() {
         if (toast_offer_up()) fprintf(stderr, "[toast] offer closed\n");
         offer_leave();
+    }
+
+    // The UI's own size, for a touch's place on it (touch_controls.cpp): the window's in pixels can be another. False until
+    // a card has been up.
+    bool toast_ui_size(float& w, float& h) {
+        const float uw = ui_width, uh = ui_height;
+        if (uw <= 0.0f || uh <= 0.0f) return false;  // w and h stay as they were
+        w = uw;
+        h = uh;
+        return true;
     }
 
     // A tap at (x, y), in the UI's pixels (touch_controls.cpp): on the offer, its action (on the next tick); on the status
@@ -436,6 +471,10 @@ namespace blitz {
     // Every UI tick: slide in, hold, fade out, then take the context off screen.
     void toast_update() {
         if (context == recompui::ContextId::null()) return;
+        if (root_box != nullptr && (shown || offer_shown)) {
+            ui_width = root_box->get_client_width();
+            ui_height = root_box->get_client_height();
+        }
         // Team select's bar along the bottom, or On Air's score bug: the cards (bottom right) sit above it.
         if (!blitz::platform::touch_controls) {
             float lift = std::max(team_select_bar_height(), on_air_height());
@@ -451,16 +490,18 @@ namespace blitz {
         {
             std::lock_guard lock{click_mutex};
             if (click_pending && toast_offer_up() && click_window != nullptr) {
-                int ww = 0, wh = 0, pw = 0, ph = 0;
+                // By the UI's own size, not the window's in pixels: on a Retina Mac the two differ (the UI was 960 wide in a
+                // window SDL calls 1920), and a click never landed on the card.
+                int ww = 0, wh = 0;
                 SDL_GetWindowSize(click_window, &ww, &wh);
-                SDL_GetWindowSizeInPixels(click_window, &pw, &ph);
-                float sx = ww > 0 ? (float)pw / (float)ww : 1.0f, sy = wh > 0 ? (float)ph / (float)wh : 1.0f;
+                float sx = ww > 0 ? root_box->get_client_width() / (float)ww : 1.0f;
+                float sy = wh > 0 ? root_box->get_client_height() / (float)wh : 1.0f;
                 clicked = on_box(offer_box, click_x * sx, click_y * sy);
             }
             click_pending = false;
         }
         if (offer_tapped.exchange(false)) clicked = true;
-        if (clicked && !recompui::is_context_capturing_input()) toast_offer_accept();
+        if (clicked && (offer_over_menus || !recompui::is_context_capturing_input())) toast_offer_accept();
         offer_update();
         if (shown) {
             if (held && Clock::now() - started > fade_in) started = Clock::now() - fade_in;

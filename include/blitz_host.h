@@ -62,6 +62,14 @@ namespace blitz {
     // Android schedules its launcher activity and returns true. Elsewhere false: a computer relaunches itself in main.cpp
     // (restart_app), an iPhone and a PS5 can't.
     bool relaunch_app();
+    // The Roster Editor is open on a phone, whose own browser covers the game (roster_room.cpp): on, the system lets the
+    // game go on running behind it, so the page keeps answering; off, it's suspended in the background as ever. An iPhone
+    // does it as an app playing (silent) audio, Android with a foreground service and its notification. Elsewhere nothing.
+#if defined(BLITZ_IOS) || defined(__ANDROID__)
+    void keep_running(bool on);
+#else
+    inline void keep_running(bool) {}
+#endif
 #ifdef __ANDROID__
     // The window the renderer is made on: the game's surface as it is now (held), waiting while there's none
     // (platform_android.cpp). The one create_window returned may have gone with a trip to the background.

@@ -46,6 +46,7 @@ extern "C" void blitz_savestate_request(int op);  // savestate.cpp: 1 save, 2 lo
 extern "C" void blitz_redo_request();             // Redo Play
 namespace blitz {
     bool toast_tap(float x, float y);  // toast.cpp: a tap on a toast puts it away
+    bool toast_ui_size(float& w, float& h);
     bool hints_tap(float x, float y);  // hints.cpp: a tap on a hint card puts it away
     bool uniform_picker_listening();   // uniform_picker.cpp: team select, picker on
     bool uniform_picker_season();      // uniform_picker.cpp: that team select is Season's (uniforms, no Pro Bowl)
@@ -90,7 +91,9 @@ namespace {
     constexpr std::array<Button, 18> buttons{{
         {"A", A, Anchor::Right, a_x, a_y, 0.085f, false, Action::None, When::Always, Text::Pass},
         {"B", B, Anchor::Right, -0.45f, 0.84f, 0.070f, false, Action::None, When::Always, Text::Jump},
-        {"TURBO", Z, Anchor::Right, -0.42f, 0.50f, 0.070f, false, Action::None, When::NotMenus, Text::Turbo},
+        // Over PASS, a thumb's roll up from it and off the receivers' routes (it was further in, at -0.42, 0.50: the team's
+        // iPhone, 2026-12-28). Its reach and PASS's (radius * hit) just don't meet.
+        {"TURBO", Z, Anchor::Right, -0.30f, 0.465f, 0.070f, false, Action::None, When::NotMenus, Text::Turbo},
         {"\xE2\x86\x90", C_LEFT, Anchor::Right, a_x, a_y + ring, 0.050f, false, Action::None, When::Offense},           // ← 6:00
         {"\xE2\x86\x93", C_DOWN, Anchor::Right, a_x + ring45, a_y + ring45, 0.050f, false, Action::None, When::Offense}, // ↓ 4:30
         {"\xE2\x86\x92", C_RIGHT, Anchor::Right, a_x + ring, a_y, 0.050f, false, Action::None, When::Offense},          // → 3:00
@@ -382,7 +385,9 @@ namespace {
                     // A toast or hint under the finger is put away, and the touch goes no further (in a menu too).
                     int pw = 0, ph = 0;
                     if (ui_window) SDL_GetWindowSizeInPixels(ui_window, &pw, &ph);
-                    float ux = e->tfinger.x * pw, uy = e->tfinger.y * ph;
+                    float uw = (float)pw, uh = (float)ph;
+                    blitz::toast_ui_size(uw, uh);
+                    float ux = e->tfinger.x * uw, uy = e->tfinger.y * uh;
                     if (blitz::toast_tap(ux, uy) || blitz::hints_tap(ux, uy)) {
                         std::lock_guard lock{mutex};
                         Finger f;
@@ -666,6 +671,28 @@ namespace blitz {
         return false;
     }
 
+    // Under the save state buttons at the top right, in the UI's units (its height is 1080): their middle and where the
+    // room below them starts (below ONSIDE while it's up). A score bug's network logo goes there. False: they're off.
+    bool touch_controls_under_top_row(float* middle, float* top) {
+        std::lock_guard lock{mutex};
+        if (screen_h <= 1 || !visible) return false;
+        float left = 0, right = 0, bottom = 0;
+        for (size_t i = 0; i < buttons.size(); i++) {
+            const Button& b = buttons[i];
+            if (!on_screen[i] || (b.when != When::SaveStates && b.when != When::Onside)) continue;
+            float cx, cy;
+            centre(b, cx, cy);
+            bottom = std::max(bottom, cy / screen_h + b.radius);
+            if (b.when != When::SaveStates) continue;
+            left = left == 0 ? cx : std::min(left, cx);
+            right = std::max(right, cx);
+        }
+        if (right <= 0) return false;
+        *middle = (left + right) * 0.5f / screen_h * 1080.0f;
+        *top = (bottom + 0.02f) * 1080.0f;
+        return true;
+    }
+
     // The recorder's bubble and pill (recorder_ui_ios.mm): the band down the right edge that none of the right side's
     // buttons reach into, in units of the screen's height from the top: below the top row (☰'s row: REDO / UNDO, L, +, S)
     // and above TURBO, A (OK) and its receiver ring. Team select's UNIFORM and PRO BOWL (in it for that screen alone) aren't
@@ -941,6 +968,7 @@ namespace blitz {
     void touch_controls_init() {}
     bool touch_controls_showing() { return false; }
     bool touch_controls_middle(float*, float*) { return false; }
+    bool touch_controls_under_top_row(float*, float*) { return false; }
     void touch_controls_right_band(float* top, float* bottom) { *top = 0.14f; *bottom = 0.40f; }
     bool touch_controls_touch_mode() { return false; }
     bool touch_controls_overlap(float, float, float, float) { return false; }

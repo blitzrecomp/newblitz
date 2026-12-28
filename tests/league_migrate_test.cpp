@@ -59,6 +59,8 @@ int main() {
         Loaded s = load("", "");
         CHECK(s.league.empty() && s.rosters == rosters_auto && s.lineups == lineups_current && !s.rewrite);
     }
+    // Custom (1.1.7) stays as saved.
+    CHECK(lineups("custom").value == lineups_custom && !lineups("custom").changed);
     // Any pinned week, the playoffs too, reads as Current.
     for (const char* w : {"2026-w01", "2026-w18", "2026-post1", "2026-post5"}) {
         LineupsRead l = lineups(w);
