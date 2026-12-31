@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.1.8
+
+The PS5 release: put your ROM on with your phone, record whole games, and take the clips with you. New Blitz runs on a jailbroken PS5.
+
+**On a PS5**
+
+- **Add your ROM from your phone.** Scan the QR code on the TV and pick the file. Setup goes on by itself: no FTP and no USB stick.
+  Your phone and the PS5 have to be on the same network.
+- **Creator Mode (beta).** Record a clip or a whole game at 1080p or 4K. It's written to the drive as you play, so if the game
+  closes you keep everything but the last couple of seconds.
+- **Get your clips off the PS5.** Open **Settings → Media → Clips** and scan the QR code with your phone. Clips you've downloaded are
+  marked Sent, and one button clears them off the console.
+- **The touchpad is Select.** Tap it for Settings, hold it for the shortcuts.
+
+**Everywhere**
+
+- **Record Reminder.** Turn it on in **Settings → Media** and New Blitz asks before each game if you want to record it. Say yes and the
+  clip runs from the matchup screen to the final stats, then saves by itself. Off until you turn it on.
+- **Record with a controller** on a PS5, Mac or Windows. Hold **Select + ×** for 2 seconds (the touchpad + × on a PS5) to turn Creator
+  Mode on, and again to turn it off. While it's on, hold **R3**: D-pad up records and pauses, down saves, left throws the clip away,
+  right hides the timer. **Select + a flick of the right stick** moves the bar.
+- **On a phone, hold ☰ for 2 seconds** for Creator Mode. It was 3.
+- **A new Clips screen.** Each clip has a picture, the score, the date, its length and its size, and you can delete it right there.
+- **Creator Mode tells you when something's wrong.** Out of space, or no picture coming in: it says so right away, not after the game.
+- **First downs say how far.** With On Air on, the card reads "14 YARD FIRST DOWN".
+
 ## 1.1.7
 
 Custom Rosters, made in the Roster Editor (the Roster Room until now).

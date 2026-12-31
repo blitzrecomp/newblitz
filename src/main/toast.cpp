@@ -467,6 +467,7 @@ namespace blitz {
 
     float team_select_bar_height();  // team_select_bar.cpp: its bar along the bottom, while it's up
     float on_air_height();           // on_air.cpp: a score bug at the bottom, its cards and meters too, while it's up
+    float recorder_bar_height();  // recorder_bar.cpp
 
     // Every UI tick: slide in, hold, fade out, then take the context off screen.
     void toast_update() {
@@ -475,9 +476,9 @@ namespace blitz {
             ui_width = root_box->get_client_width();
             ui_height = root_box->get_client_height();
         }
-        // Team select's bar along the bottom, or On Air's score bug: the cards (bottom right) sit above it.
+        // Team select's bar along the bottom, On Air's score bug, or Creator Mode's bar moved down there: the cards (bottom right) sit above it.
         if (!blitz::platform::touch_controls) {
-            float lift = std::max(team_select_bar_height(), on_air_height());
+            float lift = std::max({team_select_bar_height(), on_air_height(), recorder_bar_height()});
             if (lift != stack_lift && stack_box != nullptr && !stack_top) {
                 stack_lift = lift;
                 context.open();

@@ -14,9 +14,18 @@
 //   [record] 5.0 s: 150 frames (30.0/s), dropped 0 (renderer 0, encoder 0), audio dropped 0, queue 0, hook 0.31 ms/frame (max 0.80), audio drift +2 ms
 //   [record] stop (RECORD stop): 62.4 s, 1872 frames, 118.3 MB, <file>
 #include "recorder.h"
+#include "clip_info.h"
 #include "recorder_backend.h"
 
+#if defined(__PROSPERO__)
+#include <fcntl.h>
+#include <sys/param.h>
+#include <sys/mount.h>
+#include <unistd.h>
+extern "C" int _fstatfs(int fd, struct statfs* out) __attribute__((weak));
+#endif
 #include <algorithm>
+#include <cerrno>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -31,6 +40,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "util/file.h"  // recompui::file::get_app_folder_path
@@ -42,6 +52,7 @@
 #endif
 
 namespace blitz {
+    bool recorder_bar_toggle();  // recorder_bar.cpp
     void post_status(const std::string& msg);  // notices.cpp: a toast ("Creator Mode: Recording")
     float game_picture_ratio(SDL_Window* window);  // widescreen.cpp: the game's picture's shape (4:3 in Original)
 }
@@ -106,6 +117,7 @@ namespace blitz::recorder {
         uint64_t skipped_at_pause = 0, skipped_paused = 0;  // RT64's frames refused while paused aren't "dropped"
         bool mic_muted_now = false, camera_hidden_now = false;
         bool throw_away = false;  // discard(): the clip's files go once it's finished (finish)
+        std::atomic_bool background_ended{false};  // app_background ended the last clip (cleared as one starts)
         uint64_t clip_number = 0;          // the stats loop of this clip alone
         std::thread finisher;
 
@@ -178,6 +190,17 @@ namespace blitz::recorder {
             return paused_now || (paused_total_ns > 0 && host_ns < resumed_ns);
         }
 
+#if defined(BLITZ_SOFT_RECORDER)
+        // The software encoder (recorder_soft.cpp): always on a PS5, on a Mac with BLITZ_RECORD_SOFT=1.
+        bool soft_in_use() {
+#   if defined(__APPLE__)
+            return getenv("BLITZ_RECORD_SOFT") != nullptr;
+#   else
+            return true;
+#   endif
+        }
+#endif
+
         // RT64's sink, on the present thread.
         int sink_acquire(void*, const char* api, void* native_device, void** native_texture, void** surface) {
             std::lock_guard lock(mutex);
@@ -234,15 +257,89 @@ namespace blitz::recorder {
                     window ? "GPU path (drawn to the encoder's input surface, no readback)" : "CPU path (read back, copied to the encoder)");
         }
 
+        // The disk's free space where the clips go, in bytes; -1 if it can't be told.
+        int64_t free_bytes() {
+            const std::filesystem::path folder = std::filesystem::path(config.path).parent_path();
+#if defined(__PROSPERO__)
+            // std::filesystem::space says 16 GB there whatever is free (683 GB on a real one, 2026-12-30): the system's own call.
+            // (_fstatfs is the only one of its family a title gets; statfs links and crashes.)
+            if (_fstatfs == nullptr) return -1;
+            const int fd = ::open(folder.string().c_str(), O_RDONLY | O_DIRECTORY);
+            if (fd < 0) {
+                static bool said = false;
+                if (!std::exchange(said, true)) fprintf(stderr, "[record] free space: unknown (can't open the folder: error %d)\n", errno);
+                return -1;
+            }
+            struct statfs fs{};
+            const int got = _fstatfs(fd, &fs), why = errno;
+            ::close(fd);
+            if (got != 0 || fs.f_bsize <= 0 || fs.f_bavail <= 0) {
+                static bool said = false;
+                if (!std::exchange(said, true)) {
+                    fprintf(stderr, "[record] free space: unknown (%d, error %d, block %lld, free %lld)\n", got, why, (long long)fs.f_bsize, (long long)fs.f_bavail);
+                }
+                return -1;
+            }
+            return (int64_t)fs.f_bavail * (int64_t)fs.f_bsize;
+#else
+            std::error_code ec;
+            const auto s = std::filesystem::space(folder, ec);
+            return ec ? -1 : (int64_t)s.available;
+#endif
+        }
+
+        // A clip that can't go on is ended there and then, and the player told now, not after the game.
+        constexpr int64_t least_free = 300ll << 20;  // the end of a clip needs a little of it
+        std::string trouble;  // why it was ended (finish says it)
+        constexpr auto picture_wait = std::chrono::seconds(4);  // no picture this long: the player's told
+
         // Every 5 seconds while recording.
         void stats_loop(uint64_t clip) {
             auto last = Clock::now();
             uint64_t base_frames = 0, base_pushed = 0, base_hook_us = 0, base_work_us = 0, base_work_frames = 0;
             int64_t base_paused_ns = 0;
+            uint64_t seen_frames = 0;
+            auto frame_seen = Clock::now();
+            bool still_said = false;
             std::unique_lock lock(mutex);
             while (state == State::Recording && clip == clip_number) {
                 changed.wait_for(lock, std::chrono::milliseconds(250));
                 if (state != State::Recording || clip != clip_number) break;
+                {
+                    std::string why;
+                    const auto t = Clock::now();
+                    static Clock::time_point looked{};
+                    if (backend && backend->failure(why)) trouble = why;
+                    else if (t - looked >= std::chrono::seconds(5)) {
+                        looked = t;
+                        const int64_t left = free_bytes();
+                        if (left >= 0 && left < least_free) trouble = "storage is full";
+                    }
+                    // A clip nothing's drawn into isn't left to be found out after the game: none from the start ends it,
+                    // one that stops later is told once and goes on (the game may only be busy).
+                    if (paused_now || frames_pushed != seen_frames) {
+                        seen_frames = frames_pushed;
+                        frame_seen = t;
+                        still_said = false;
+                    }
+                    else if (trouble.empty() && t - frame_seen >= picture_wait) {
+                        if (frames_pushed == 0) trouble = "no picture came from the game";
+                        else if (!still_said) {
+                            still_said = true;
+                            fprintf(stderr, "[record] no new picture for 4 s (%llu frames so far)\n", (unsigned long long)frames_pushed);
+                            lock.unlock();
+                            blitz::post_status("Creator Mode: The picture has stopped coming. Check this clip");
+                            lock.lock();
+                            if (state != State::Recording || clip != clip_number) break;
+                        }
+                    }
+                    if (!trouble.empty()) {
+                        fprintf(stderr, "[record] ending the clip: %s\n", trouble.c_str());
+                        lock.unlock();
+                        stop_clip("it can't go on", false);
+                        return;
+                    }
+                }
                 if (paused_now) continue;  // nothing's written; the line after it leaves the pause out of its rate
                 const auto now = Clock::now();
                 const double secs = std::chrono::duration<double>(now - last).count() - double(paused_total_ns - base_paused_ns) / 1e9;
@@ -319,11 +416,31 @@ namespace blitz::recorder {
                 std::error_code e1, e2;
                 std::filesystem::remove(config.path, e1);
                 if (config.camera == CameraMode::Clip) std::filesystem::remove(config.camera_path, e2);
+                blitz::clip_info::remove(config.path);
                 fprintf(stderr, "[record] thrown away (the pill's trash): %s%s\n", config.path.c_str(), e1 ? ", but it couldn't be deleted" : ", deleted");
                 blitz::post_status("Creator Mode: clip thrown away");
             }
             else {
-                blitz::post_status(ok ? "Creator Mode: Clip saved" : "Creator Mode: Clip not saved");
+                char what[64] = "";
+                if (!ec) {
+                    const int s = (int)end.seconds();
+                    const double mb = double(bytes) / 1e6;
+                    std::snprintf(what, sizeof what, mb >= 1000 ? " (%d:%02d, %.1f GB)" : " (%d:%02d, %.0f MB)", s / 60, s % 60, mb >= 1000 ? mb / 1000 : mb);
+                }
+                std::string why;
+                {
+                    std::lock_guard lock(mutex);
+                    why = trouble;
+                }
+                // Not finished cleanly, but written as it went (a fragmented file): what's there still plays.
+                const bool some = !ec && bytes > 100000 && frames > 0;
+                if (!ok && frames == 0) {  // nothing in it to keep, or to find in the list later
+                    std::error_code rec;
+                    std::filesystem::remove(config.path, rec);
+                }
+                if (!why.empty()) blitz::post_status("Creator Mode: Recording stopped, " + why + (ok || some ? ". Saved up to there" + std::string(what) : ". Nothing was saved"));
+                else if (ok) blitz::post_status("Creator Mode: Clip saved" + std::string(what));
+                else blitz::post_status(some ? "Creator Mode: The clip didn't finish cleanly. Check it before you rely on it" : "Creator Mode: Clip not saved");
             }
             blitz::media_changed();  // Settings → Media shows once there's a clip
             std::lock_guard lock(mutex);
@@ -382,6 +499,10 @@ namespace blitz::recorder {
                 o.width = 1280;
                 o.height = 720;
             }
+            else if (blitz::media_setting_choice("size", 1) == 2) {  // 4K, where it's offered (a PS5)
+                o.width = 3840;
+                o.height = 2160;
+            }
 #if defined(__APPLE__)
             o.codec = blitz::media_setting_choice("format", 1) == 1 ? "hevc" : "h264";
 #else
@@ -421,7 +542,12 @@ namespace blitz::recorder {
             return false;
         }
         if (finisher.joinable()) finisher.join();
+#if defined(BLITZ_SOFT_RECORDER) && defined(__APPLE__)
+        // A Mac built with the software encoder (make app-modern SOFT_RECORDER=1): BLITZ_RECORD_SOFT=1 tests the PS5's path.
+        std::unique_ptr<Backend> b = soft_in_use() ? make_soft_backend() : make_platform_backend();
+#else
         std::unique_ptr<Backend> b = make_platform_backend();
+#endif
         if (!b) {
             fprintf(stderr, "[record] no encoder on this platform yet (docs/RECORDER.md)\n");
             return false;
@@ -465,6 +591,9 @@ namespace blitz::recorder {
         c.height = std::max(64, height & ~1);
         c.fps = 30;
         c.codec = (options.codec == "hevc" || options.codec == "h265") ? Codec::HEVC : Codec::H264;
+#if defined(BLITZ_SOFT_RECORDER)
+        if (soft_in_use()) c.codec = Codec::H264;  // x264's only one
+#endif
         c.video_kbps = options.video_kbps;
         c.audio_rate = 48000;
         c.audio_channels = 2;
@@ -479,8 +608,29 @@ namespace blitz::recorder {
         c.mic_cleanup = options.mic_cleanup;
         c.clock_start_ns = now_ns();
         std::string error;
+        // Room for it: none, and it isn't started; not a whole game's (30 minutes; a PS5's game at 1080p was 72 MB a minute), and it says how much.
+        trouble.clear();
+        int room_minutes = -1;
+        {
+            const std::string before = std::exchange(config.path, c.path);
+            const int64_t left = free_bytes();
+            config.path = before;
+            const double a_minute = 80e6 * double(c.width) * c.height / (1920.0 * 1080.0);
+            if (left >= 0) {
+                fprintf(stderr, "[record] free: %.1f GB\n", double(left) / 1e9);
+                if (left < least_free * 2) {
+                    lock.unlock();
+                    blitz::post_status("Creator Mode: Not recording, storage is full");
+                    return false;
+                }
+                const double minutes = double(left - least_free) / a_minute;
+                if (minutes < 30) room_minutes = std::max(1, (int)minutes);
+            }
+        }
         if (!b->open(c, error)) {
             fprintf(stderr, "[record] couldn't start %s: %s\n", c.path.c_str(), error.c_str());
+            lock.unlock();
+            blitz::post_status("Creator Mode: Not recording, " + error);
             return false;
         }
         config = c;
@@ -502,6 +652,7 @@ namespace blitz::recorder {
         skipped_at_pause = skipped_paused = 0;  // RT64's count starts again at blitz_rt64_record_set
         mic_muted_now = camera_hidden_now = false;
         throw_away = false;
+        background_ended = false;
         state = State::Recording;
         const bool backend_asks_mic = backend->mic_asking(), backend_asks_cam = backend->camera_asking();
         const bool mic_on = c.mic && backend->mic_running();
@@ -523,6 +674,7 @@ namespace blitz::recorder {
         const bool mic_ask = mic_on && backend_asks_mic, cam_ask = cam_on && backend_asks_cam;
         if (mic_on) toast += mic_ask ? ", allow the mic to add it" : ", mic on";
         if (cam_on) toast += cam_ask ? ", allow the camera to add it" : ", camera on";
+        if (room_minutes > 0) toast += ", room for about " + std::to_string(room_minutes) + (room_minutes == 1 ? " minute" : " minutes");
         blitz::post_status(toast);
 
         static BlitzRecordSink sink;
@@ -530,6 +682,12 @@ namespace blitz::recorder {
         sink.width = (uint32_t)c.width;
         sink.height = (uint32_t)c.height;
         sink.acquire = sink_acquire;
+#if defined(BLITZ_SOFT_RECORDER)
+        // It takes pixels, not a surface: the CPU path on Metal too. BLITZ_RECORD_SOFT=nopicture leaves that out, so no
+        // frame ever comes (a test of the check in stats_loop).
+        const char* soft_test = getenv("BLITZ_RECORD_SOFT");
+        if (soft_in_use() && (soft_test == nullptr || std::strcmp(soft_test, "nopicture") != 0)) sink.acquire = nullptr;
+#endif
         sink.surface_done = sink_surface_done;
         sink.cpu_frame = sink_cpu_frame;
         sink.note = sink_note;
@@ -546,7 +704,7 @@ namespace blitz::recorder {
     void discard(const char* why) { stop_clip(why, true); }
 
     bool available() {
-#if defined(__APPLE__) || defined(__ANDROID__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(__ANDROID__) || defined(_WIN32) || defined(BLITZ_SOFT_RECORDER)
         // Not in Potato Mode (BLITZ_LEAN, BlitzActivity; from the launch after it's switched): Creator Mode is for
         // stronger devices. It crashed the RG DS (team, 2026-11-29), which runs at its memory's edge as it is. The shortcut,
         // the hint, the computer keys and Settings → Media all go by this.
@@ -591,7 +749,13 @@ namespace blitz::recorder {
             return;
         }
 #endif
-        fprintf(stderr, "[record] the shortcut held (%s): %s\n", who, active() ? "stop" : "start");
+        // A controller without a touch screen (a PS5, a Mac, a PC): the bar, on or off (recorder_bar.cpp).
+        const bool recording = active();
+        if (blitz::recorder_bar_toggle()) {
+            fprintf(stderr, "[record] the shortcut held (%s): the bar%s\n", who, recording ? " (stop, save and off)" : "");
+            return;
+        }
+        fprintf(stderr, "[record] the shortcut held (%s): %s\n", who, recording ? "stop" : "start");
         toggle();
     }
 
@@ -623,6 +787,14 @@ namespace blitz::recorder {
         return state == State::Recording;
     }
 
+    bool clip_clock(double& seconds, bool& is_paused) {
+        std::lock_guard lock(mutex);
+        if (state != State::Recording) return false;
+        is_paused = paused_now;
+        seconds = std::max(0.0, double((paused_now ? pause_began_ns : now_ns()) - start_ns - paused_total_ns) / 1e9);
+        return true;
+    }
+
     bool game_clip(int& width, int& height, bool& fill) {
         std::lock_guard lock(mutex);
         if (state != State::Recording || config.layout != Layout::Game) return false;
@@ -630,6 +802,11 @@ namespace blitz::recorder {
         height = config.height;
         fill = config.fill;
         return true;
+    }
+
+    std::string current_clip() {
+        std::lock_guard lock(mutex);
+        return state == State::Idle ? std::string() : config.path;
     }
 
     std::string status() {
@@ -862,10 +1039,17 @@ namespace blitz::recorder {
     }
 
     void app_background() {
+        if (active()) background_ended = true;
         stop("the app went to the background");
     }
 
+    bool ended_in_background() { return background_ended.load(); }
+
 #if !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32)
+#if defined(BLITZ_SOFT_RECORDER)
+    std::unique_ptr<Backend> make_platform_backend() { return make_soft_backend(); }  // recorder_soft.cpp: the PS5
+#else
     std::unique_ptr<Backend> make_platform_backend() { return nullptr; }
+#endif
 #endif
 }

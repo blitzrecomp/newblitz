@@ -143,13 +143,23 @@ namespace {
             fprintf(stderr, "[gfx] screen shape from 1.0.8: %s\n", picked == 1 ? "4:3, as picked" : picked == 2 ? "16:9, as picked" : "Auto");
         }
         // The hotkey was R3 (or L3) until 1.0.9 and is Select now: say so once to a player coming from 1.0.8, when the game is
-        // up (ds_screens_update). Not on a PS5, where it stays R3.
+        // up (ds_screens_update). On a PS5 it went from R3 to the touchpad after 1.1.7.
         if (!general_text.empty() && general_text.find("\"hotkey_button\"") == std::string::npos) {
             const uint32_t hk = std::get<uint32_t>(g.get_option_value("hotkey_button"));
             g.update_option_value("hotkey_button", hk);  // written down: once
             save = true;
             hotkey_news = hk == 0;
         }
+#if defined(__PROSPERO__)
+        if (!std::get<bool>(g.get_option_value("hotkey_touchpad_done"))) {
+            g.update_option_value("hotkey_touchpad_done", true);
+            if (!general_text.empty() && std::get<uint32_t>(g.get_option_value("hotkey_button")) == 1) {
+                g.update_option_value("hotkey_button", 0u);
+                hotkey_news = true;
+            }
+            save = true;
+        }
+#endif
         if (save) g.save_config();
         blitz_ds_game_bottom = std::get<uint32_t>(g.get_option_value("ds_game_screen")) == 1 ? 1 : 0;
         const bool lean = getenv("BLITZ_LEAN") != nullptr;
@@ -497,7 +507,9 @@ namespace blitz {
         screen_shape_update(window);
         if (hotkey_news && ultramodern::is_game_started()) {
             hotkey_news = false;
-            blitz::post_status("Controls: the hotkey is Select now (it was R3). Settings → Controls → Hotkey changes it");
+            blitz::post_status(blitz::platform::name == std::string_view("PS5")
+                ? "Controls: the hotkey is the touchpad now (it was R3). Settings → Controls → Hotkey changes it"
+                : "Controls: the hotkey is Select now (it was R3). Settings → Controls → Hotkey changes it");
         }
         screens_question_update();
         switch (restart_pending.exchange(0)) {
@@ -1008,18 +1020,22 @@ void blitz::init_config() {
         "hotkey_button",
         "Hotkey",
         "Hold this button, then press another: <b>R1</b> saves a state, <b>L1</b> loads it, <b>□ / ○</b> pick the slot, <b>△</b> is Redo Play, "
-        "<b>R2</b> steps the two screens' modes, <b>L2</b> steps Screen Shape, <b>×</b> takes a screenshot (hold it 3 s for Creator Mode). "
+        "<b>R2</b> steps the two screens' modes, <b>L2</b> steps Screen Shape, <b>×</b> takes a screenshot (hold it 2 s for Creator Mode). "
+#if defined(__PROSPERO__)
+        // The PS5 keeps the Create button (Select) for itself: the touchpad does what Select does elsewhere (team, 2026-12-30).
+        "<b>Touchpad</b>: press it in and hold; a tap alone opens Settings. <b>R3</b> or <b>L3</b>: press that stick in; the touchpad stays the menu button.",
+        std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Select", "Touchpad"}, {1, "R3", "R3"}, {2, "L3", "L3"}},
+#else
         "<b>Select</b>: tap it alone, or press Select + Start, for Settings. <b>R3</b> or <b>L3</b>: press that stick in; Select stays the menu button.",
         std::vector<recomp::config::ConfigOptionEnumOption>{{0, "Select", "Select"}, {1, "R3", "R3"}, {2, "L3", "L3"}},
-#if defined(__PROSPERO__)
-        1u);  // the PS5 keeps the Create button (Select) for itself
-#else
-        0u);
 #endif
+        0u);
+    // PS5, once: R3 was its hotkey until 1.1.7, written down without anyone picking it.
+    general.add_bool_option("hotkey_touchpad_done", "Hotkey Moved to Touchpad", "The PS5's hotkey moved from R3 to the touchpad.", false, true);
     general.add_bool_option(
         "savestate_buttons",
         "Save State Buttons",
-        std::string("Save and load a state from any controller: hold the <b>Hotkey</b> (Select unless you changed it above), then press ") +
+        std::string("Save and load a state from any controller: hold the <b>Hotkey</b> (") + (blitz::platform::name == std::string_view("PS5") ? "Touchpad" : "Select") + " unless you changed it above), then press " +
             "<b>R1</b> to save, or <b>L1</b> to load" +
             " (only a press after the hotkey is down counts, so holding turbo can't load a state by accident); <b>□ / ○</b> (or <b>D-pad left / right</b>) pick one of three slots, or Auto, which saves itself when the app goes to the background mid-game." +
             (blitz::platform::desktop ? " On the keyboard, F5 saves, F7 loads and F6 picks the slot."
@@ -1396,7 +1412,7 @@ void blitz::init_config() {
             (blitz::platform::desktop ? "in your Downloads folder." :
              blitz::platform::phone   ? "in the app's folder (the Files app on an iPhone, a file manager on Android)." :
                                         // BRANDING: PS5 app folder name shown to the user
-                                        "in /data/blitzrecomp (FTP).") +
+                                        "in " BLITZ_PS5_DATA " (FTP).") +
             " Send that file along with the report.",
         false);
     recompui::config::set_option_action("general", "save_logs", "Save");

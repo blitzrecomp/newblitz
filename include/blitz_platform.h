@@ -20,6 +20,12 @@
 #ifndef BLITZ_PLATFORM_H
 #define BLITZ_PLATFORM_H
 
+// The PS5's data folder. The beta title (make ps5-beta) has its own, so it sits beside the installed game, nothing shared.
+// BRANDING: PS5 app folder /data/blitzrecomp
+#ifndef BLITZ_PS5_DATA
+#   define BLITZ_PS5_DATA "/data/blitzrecomp"
+#endif
+
 #if defined(__PSP__)
 // The PSP-1000 (docs/PSP_PORT.md). Before the others: psp-gcc defines none of them, but keep it first to be sure. The name
 // is case-sensitive: rosters_live.cpp's wanted() compares a manifest's targets.platforms entries with it.

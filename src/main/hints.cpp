@@ -127,7 +127,7 @@ namespace {
              "{CREATOR} to open Creator Mode and record a clip of your game. Your clips are in Settings (Media).", 14, 8},
 #else
             {"creator", Moment::PlaySelect, Corner::TopRight, "Creator Mode (beta)",
-             "{CREATOR} to start or stop a Creator Mode clip of your game. Your clips are in Settings (Media).", 14, 8},
+             "{CREATOR} to record your game with Creator Mode. Your clips are in Settings (Media).", 14, 8},
 #endif
         };
         return list;
@@ -160,7 +160,7 @@ namespace {
         if (id == "companion_styles") return "Tap STYLE to change this screen. SCREENS switches Both Screens, Companion and Stylus.";
         if (id == "settings_tour") return "Tap a tab along the top to change tabs. Rules turns on the Blitz codes. Players shows who's who and lets phones join.";
         if (id == "creator")
-            return "Hold the menu button at the top left for 3 s to open Creator Mode and record a clip of your game. Your clips "
+            return "Hold the menu button at the top left for 2 s to open Creator Mode and record a clip of your game. Your clips "
                    "are in Settings (Media).";
         return nullptr;
     }
@@ -290,24 +290,25 @@ namespace {
         if (token == "HOTKEY") {  // Settings → General → Hotkey: Select, R3 or L3 (controllers.cpp)
             if (kb) return {Piece{"F5 / F7 / F8 / F10, or", false}};
             const std::string hk = blitz_hotkey_name();
-            return {pad(hk == "R3" ? SDL_CONTROLLER_BUTTON_RIGHTSTICK : hk == "L3" ? SDL_CONTROLLER_BUTTON_LEFTSTICK : SDL_CONTROLLER_BUTTON_BACK)};
+            return {pad(hk == "R3" ? SDL_CONTROLLER_BUTTON_RIGHTSTICK : hk == "L3" ? SDL_CONTROLLER_BUTTON_LEFTSTICK : hk == "Touchpad" ? SDL_CONTROLLER_BUTTON_TOUCHPAD : SDL_CONTROLLER_BUTTON_BACK)};
         }
         if (token == "SHOT") return {kb ? Piece{"F12", false} : pad(SDL_CONTROLLER_BUTTON_A)};
+        if (token == "DELETE") return {kb ? key(SDL_SCANCODE_DELETE) : pad(SDL_CONTROLLER_BUTTON_Y)};  // the Clips screen
         if (token == "L1") return {kb ? key(SDL_SCANCODE_F7) : pad(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)};  // loads
         if (token == "R1") return {kb ? key(SDL_SCANCODE_F5) : pad(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)};  // saves
         if (token == "R2") return {glyph(recompinput::InputField::controller_analog(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, true))};  // styles, screens
         if (token == "DUP") return {kb ? key(SDL_SCANCODE_F8) : pad(SDL_CONTROLLER_BUTTON_DPAD_UP)};
         if (token == "DDOWN") return {kb ? key(SDL_SCANCODE_F10) : Piece{"L2", false}};  // Screen Shape
         if (token == "MOVE") return {Piece{kb ? "W A S D" : "the stick", false}};
-        if (token == "CREATOR") {  // Creator Mode's shortcut (controllers.cpp: the hotkey + × held 3 s; capture.cpp's keys)
+        if (token == "CREATOR") {  // Creator Mode's shortcut (controllers.cpp: the hotkey + × held 2 s; capture.cpp's keys)
 #if defined(_WIN32)
             if (kb) return {Piece{"Press Ctrl+Alt+F12", false}};
 #else
             if (kb) return {Piece{"Press Ctrl+Option+F12", false}};
 #endif
             const std::string hk = blitz_hotkey_name();
-            return {Piece{"Hold", false}, pad(hk == "R3" ? SDL_CONTROLLER_BUTTON_RIGHTSTICK : hk == "L3" ? SDL_CONTROLLER_BUTTON_LEFTSTICK : SDL_CONTROLLER_BUTTON_BACK),
-                    Piece{"+", false}, pad(SDL_CONTROLLER_BUTTON_A), Piece{"for 3 s", false}};
+            return {Piece{"Hold", false}, pad(hk == "R3" ? SDL_CONTROLLER_BUTTON_RIGHTSTICK : hk == "L3" ? SDL_CONTROLLER_BUTTON_LEFTSTICK : hk == "Touchpad" ? SDL_CONTROLLER_BUTTON_TOUCHPAD : SDL_CONTROLLER_BUTTON_BACK),
+                    Piece{"+", false}, pad(SDL_CONTROLLER_BUTTON_A), Piece{"for 2 s", false}};
         }
         return {Piece{token, false}};
     }

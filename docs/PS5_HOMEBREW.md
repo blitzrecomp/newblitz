@@ -109,6 +109,22 @@ Next, in order:
    quit.state aside as `quit.state.failed` (and `quit.txt.failed`) and doesn't offer it. 2026-11-15: a Save & Quit on
    the console froze, and every start after it hung until quit.state was moved aside by hand.
 
+
+### From the Mac, with nobody at the console
+
+For New Blitz Beta (`make ps5-beta`, PPSA99962) on a console with the ELF loader (9021) and the Web File Manager (8888), once its
+owner has said it's free. First seen working 2026-12-30.
+
+1. `tools/ps5/payload_sdk.sh` once: the programs that start and close the title. The SDK the game is built with is too old for firmware
+   14.x: its payloads quit without a word (a "hello" program prints nothing), `tools/ps5/deploy.sh`'s launch payload among them.
+2. `PS5_HOST=<IP> tools/ps5/remote.py update` puts the newest beta in and starts it. `send`, `log`, `ls`, `close`: its help.
+3. `send "AUTOPILOT loop"` has the CPU play whole games. `"R3 8" +1 "UP 0.2"` holds R3 and presses D-pad up (Creator Mode's bar).
+   `"CLIPS send"` opens the clips page and logs its address. `"SHOT"` takes a screenshot.
+4. While the file manager is copying it answers 409 to everything else; the script waits.
+
+A function the title's libraries don't have still links, and crashes when it's called (`statfs`). `tools/ps5/check_imports.py` runs after
+each PS5 build and names them.
+
 ## The precedent: a static recomp already runs on PS5 through Plume
 
 [UnleashedRecomp-Prospero](https://github.com/Nazky/UnleashedRecomp-Prospero) is the Xbox 360 Sonic Unleashed static

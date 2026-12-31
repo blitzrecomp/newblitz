@@ -1,7 +1,7 @@
 #pragma once
 // The in-game recorder (docs/RECORDER.md), public as Creator Mode in 1.0.8: creators' clips. The game's own frames (30 a second, not the
 // display's interpolated ones) without the UI over them, and the game's own audio, encoded on the hardware encoder.
-// Started and stopped with the live command RECORD, BLITZ_RECORD=1 at launch, Ctrl+Option+F12 on a Mac, the hotkey + × held 3 s
+// Started and stopped with the live command RECORD, BLITZ_RECORD=1 at launch, Ctrl+Option+F12 on a Mac, the hotkey + × held 2 s
 // on a controller, or ☰ held 1.5 s on a phone's touch controls (docs/RECORDER.md; on no menu).
 #include <cstddef>
 #include <cstdint>
@@ -36,7 +36,7 @@ namespace blitz::recorder {
     void stop(const char* why);  // returns at once; the file's finished on a thread of its own
     void discard(const char* why);  // stop, and once finished delete the clip (and its -cam.mov); not into Photos
     void stop_clip(const char* why, bool throw_away);
-    // The recording shortcut held (☰ 3 s, hotkey + × 3 s): on a touch screen (iOS) it opens or closes the pill, or
+    // The recording shortcut held (☰ 2 s, hotkey + × 2 s): on a touch screen it opens or closes the pill, or
     // stops and saves a clip being recorded; elsewhere it starts or stops a clip (toggle). who: for the log.
     void hold(const char* who);
     void toggle();
@@ -47,9 +47,12 @@ namespace blitz::recorder {
     // marker file in the app folder), for the one-time "not tested on Windows yet" note. Always false elsewhere. Any thread.
     bool windows_first_use();
     bool active();
+    // The clip being recorded: its length so far (pauses left out) and whether it's paused. False without one. Any thread.
+    bool clip_clock(double& seconds, bool& paused);
     // The clip being recorded has the game's picture alone, which On Air's score bug is drawn into: its size, and whether the
     // picture covers it (fill) or is fitted whole. False without a clip, or with both screens in it.
     bool game_clip(int& width, int& height, bool& fill);
+    std::string current_clip();  // the file being recorded; "" without one. Any thread.
     std::string status();
 
     // Pause and resume (the phone's recorder pill, live RECORD pause / resume): any thread. While paused nothing is written
@@ -77,4 +80,6 @@ namespace blitz::recorder {
     void startup();         // main.cpp: BLITZ_RECORD=1 starts now
     void shutdown();        // main.cpp at quit: a clip being recorded is finished (blocks until it's written)
     void app_background();  // savestate.cpp: the game is about to hold; the clip ends cleanly
+    // The last clip was ended by app_background (record_reminder.cpp: the rest of the game gets its own). Any thread.
+    bool ended_in_background();
 }

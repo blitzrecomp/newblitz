@@ -1,0 +1,39 @@
+diff --git a/recompui/src/base/ui_state.cpp b/recompui/src/base/ui_state.cpp
+index b8a76ba..2acf856 100644
+--- a/recompui/src/base/ui_state.cpp
++++ b/recompui/src/base/ui_state.cpp
+@@ -698,6 +698,7 @@ void recompui::activate_mouse() {
+ 
+ extern "C" { volatile int blitz_ds_panel_first = 0; }
+ extern "C" int blitz_hotkey_held(void);  // BlitzRecomp controllers.cpp: L3 or R3 held, whose Select is a screenshot
++extern "C" int blitz_own_screen_changing(void);  // BlitzRecomp firstrun_screen.cpp: the next setup screen is on its way
+ extern "C" int blitz_own_screen_up(void);  // BlitzRecomp firstrun_screen.cpp: a setup or Saves screen is up (its Esc is Back)
+ namespace { Rml::Context* ds_context = nullptr; Rml::ElementDocument* ds_document = nullptr; }
+ namespace { Rml::Context* ds_icons_context = nullptr; Rml::ElementDocument* ds_icons_document = nullptr; }  // Game + Companion's icons
+@@ -714,7 +715,9 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
+     }
+ 
+     // Return to the launcher if no menu is open and the game isn't started.
+-    if (!recompui::is_any_context_shown() && !ultramodern::is_game_started()) {
++    // BlitzRecomp: not in the moment between two of the app's own setup screens. This runs on the render thread; the launcher
++    // came back over the next screen and took the controller from it (the team's PS5, 2026-12-30).
++    if (!recompui::is_any_context_shown() && !ultramodern::is_game_started() && !blitz_own_screen_changing()) {
+         recompui::show_context(recompui::get_launcher_context_id(), "");
+     }
+ 
+diff --git a/recompui/src/util/file.cpp b/recompui/src/util/file.cpp
+index bccd402..bd1fbaa 100644
+--- a/recompui/src/util/file.cpp
++++ b/recompui/src/util/file.cpp
+@@ -121,7 +121,10 @@ namespace recompui {
+         CoTaskMemFree(known_path);
+ #elif defined(__PROSPERO__)
+         // PS5 homebrew: the console's writable data partition, reachable over FTP (docs/PS5_HOMEBREW.md).
+-        recomp_dir = std::filesystem::path{"/data/blitzrecomp"} / programconfig::get_program_id();
++#ifndef BLITZ_PS5_DATA
++#   define BLITZ_PS5_DATA "/data/blitzrecomp"  // the beta title has its own (BlitzRecomp's CMakeLists.txt)
++#endif
++        recomp_dir = std::filesystem::path{BLITZ_PS5_DATA} / programconfig::get_program_id();
+ #elif defined(__linux__) || defined(__APPLE__)
+         // check for APP_FOLDER_PATH env var
+         if (getenv("APP_FOLDER_PATH") != nullptr) {

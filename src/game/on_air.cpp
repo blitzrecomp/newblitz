@@ -1753,6 +1753,7 @@ namespace {
     bool plates_now = false, plates_last = false;  // the after-score panel's own plates were drawn
     Popup popup_now;                               // this frame's, so far
     bool big_now = false;                          // from a big message: it goes before a box's words
+    int gained = 0;                                // the yards of the play a FIRST DOWN! is for
     std::array<uint32_t, 4> asked{};               // the frame each player's place last asked them to join
     std::array<float, 4> meter_next{-1.0f, -1.0f, -1.0f, -1.0f};  // the turbo meters, this frame's
     bool meter_bad = false;                        // one couldn't be read
@@ -1882,6 +1883,7 @@ namespace {
         for (const Big& b : bigs) {
             if (!starts(rdram, name, b.image)) continue;
             if (game_touchdown_stays && &b == &bigs[0]) return 0;  // the card's free for the play that did it (45 YARD PASS)
+            if (&b == &bigs[2]) gained = rd(rdram, 0x802EA48C) - rd(rdram, 0x802EA490);  // where it is now and where it was snapped, from the offense's goal line
             if (!big_now || b.tone != Tone::Turnover || popup_now.text == "TURNOVER") popup_now = {b.text, b.tone};  // TURNOVER! and ON DOWNS are up together
             big_now = true;
             if (!hide) return 0;
@@ -2026,6 +2028,14 @@ extern "C" void blitz_on_air_frame(void) {
     plates_last = plates_now;
     plates_now = false;
     if (cover.load(std::memory_order_relaxed)) {
+        // FIRST DOWN! takes the place of the result's box (14 YARD PASS), so the card says how far too: "14 YARD FIRST DOWN" (team, 2026-12-30).
+        if (big_now && popup_now.text == "FIRST DOWN") {
+            if (gained > 0 && gained < 100) popup_now.text = std::to_string(gained) + " YARD FIRST DOWN";
+            if (logging) {
+                static std::string was;
+                if (was != popup_now.text) fprintf(stderr, "[on air] first down: \"%s\"\n", (was = popup_now.text).c_str());
+            }
+        }
         std::lock_guard lock{popup_mutex};
         popup = popup_now;
     }

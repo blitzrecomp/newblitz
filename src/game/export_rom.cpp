@@ -6,6 +6,7 @@
 // art drop-in). Export takes that image, copies ovl_b's data (ROM 0xDE350..0x129A90, stored uncompressed) into a
 // scratch RDRAM, runs the same pack apply the game runs after loading ovl_b (blitz_on_dma_done), points each team's
 // home and away at its 2026 sets (Modern), writes ovl_b back, fixes the header checksum (CIC 6102) and saves.
+#include "blitz_platform.h"
 #include "../main/os_shell.h"
 #include <algorithm>
 #include <array>
@@ -1414,7 +1415,7 @@ namespace {
         f.close();
 #ifdef __PROSPERO__
         // BRANDING: PS5 export folder name shown to the user
-        const char* where = "/data/blitzrecomp/exports (copy it off over FTP)";
+        const char* where = BLITZ_PS5_DATA "/exports (copy it off over FTP)";
 #elif defined(__ANDROID__)
         // The phone's Downloads → New Blitz (MediaStore, no permission needed), where a file manager, a USB cable or an
         // emulator app finds it; the app's own copy goes once it's there. If MediaStore won't take it, it stays in

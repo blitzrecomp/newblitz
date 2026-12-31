@@ -75,6 +75,7 @@ namespace blitz {
     bool player1_rumble();  // config.cpp: Settings → General → Player 1 Rumble
     int fullscreen_button();  // config.cpp: Settings → General → Fullscreen Button
     bool savestate_buttons();  // config.cpp: Settings → General → Save State Buttons
+    bool recorder_bar_live();  // recorder_bar.cpp: Creator Mode is on, or a clip is being recorded
     int hotkey_button();       // config.cpp: Settings → General → Hotkey: 0 Select, 1 R3, 2 L3
     void post_status(const std::string& msg);  // notices.cpp: a toast
     void game_port_plugged(int port);  // controller_pak.cpp: tells the game a port it found empty has a controller now
@@ -504,7 +505,8 @@ namespace {
         if (e->type != SDL_CONTROLLERBUTTONDOWN && e->type != SDL_CONTROLLERBUTTONUP) return 0;
         if (e->cbutton.button >= SDL_CONTROLLER_BUTTON_MAX || e->cbutton.button >= 32) return 0;
         const uint32_t bit = 1u << e->cbutton.button;
-        const uint32_t sticks = (1u << SDL_CONTROLLER_BUTTON_LEFTSTICK) | (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK) | (1u << SDL_CONTROLLER_BUTTON_BACK);  // the hotkeys: R3, L3, Select
+        const uint32_t sticks = (1u << SDL_CONTROLLER_BUTTON_LEFTSTICK) | (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK) | (1u << SDL_CONTROLLER_BUTTON_BACK) |
+                                (blitz::platform::name == std::string_view("PS5") ? 1u << SDL_CONTROLLER_BUTTON_TOUCHPAD : 0u);  // the hotkeys: R3, L3, Select (the PS5's touchpad)
         std::lock_guard lock{latch_mutex};
         Latch& l = latches[e->cbutton.which];
         if (e->type == SDL_CONTROLLERBUTTONUP) { l.held &= ~bit; return 0; }
@@ -534,15 +536,35 @@ namespace {
         return kept;
     }
 
+    // The hotkey (Settings → General → Hotkey, 1.0.9: Select by default, or R3, or L3): 0 Select, 1 R3, 2 L3. Read from the config on
+    // the main thread (controllers_update); the game's input thread only looks at this.
+    std::atomic<int> hotkey_mode{0};
+
+    // The recorder's bar on a controller (recorder_bar.cpp): its stick, R3, or L3 when R3 is the hotkey. Not on a pad without
+    // a right stick, nor with both sticks in (the Fullscreen Button).
+    std::atomic<bool> recorder_offered{false};  // main thread, controllers_update
+    SDL_GameControllerButton recorder_button() { return hotkey_mode.load() == 1 ? SDL_CONTROLLER_BUTTON_LEFTSTICK : SDL_CONTROLLER_BUTTON_RIGHTSTICK; }
+    bool recorder_stick_down(SDL_GameController* c) {
+        if (!recorder_offered.load() || !SDL_GameControllerHasAxis(c, SDL_CONTROLLER_AXIS_RIGHTX)) return false;
+        const bool l = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0, r = SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_RIGHTSTICK) != 0;
+        return l != r && SDL_GameControllerGetButton(c, recorder_button()) != 0;
+    }
+    bool reading_recorder = false;  // the controller being read now has it held: no D-pad, no right stick for the game (its input thread only)
+
     float field_value(SDL_GameController* c, const recompinput::InputField& f) {
         using recompinput::InputType;
         if (f.input_type == InputType::ControllerDigital) {
             if (f.input_id < 0 || f.input_id >= SDL_CONTROLLER_BUTTON_MAX) return 0.0f;
+            if (reading_recorder && f.input_id >= SDL_CONTROLLER_BUTTON_DPAD_UP && f.input_id <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT) return 0.0f;
             SDL_GameControllerButton b = (SDL_GameControllerButton)f.input_id;
             if (held_upright) b = upright_button(b);
             const SDL_GameControllerButton asked = b;  // the kept presses come from events, already traded (face_filter)
             if (face_swap(c)) b = traded(b);
             return (SDL_GameControllerGetButton(c, b) || (asked < 32 && (reading_kept & (1u << asked)))) ? 1.0f : 0.0f;
+        }
+        if (reading_recorder && f.input_type == InputType::ControllerAnalog) {
+            const int a = std::abs(f.input_id) - 1;  // 1-based, negative for the other way
+            if (a == SDL_CONTROLLER_AXIS_RIGHTX || a == SDL_CONTROLLER_AXIS_RIGHTY) return 0.0f;
         }
         if (f.input_type == InputType::ControllerAnalog) return axis(c, f.input_id);
         return 0.0f;
@@ -556,16 +578,20 @@ namespace {
         return std::clamp(v, 0.0f, 1.0f);
     }
 
-    // The hotkey (Settings → General → Hotkey, 1.0.9: Select by default, or R3, or L3): 0 Select, 1 R3, 2 L3. Read from the config on
-    // the main thread (controllers_update); the game's input thread only looks at this.
-    std::atomic<int> hotkey_mode{0};
+    // The button Select stands for: the PS5 keeps a DualSense's Create button to itself, so there it's the touchpad pressed
+    // in (team, 2026-12-30): held, the hotkey; tapped, the menu.
+#if defined(__PROSPERO__)
+    constexpr SDL_GameControllerButton select_button = SDL_CONTROLLER_BUTTON_TOUCHPAD;
+#else
+    constexpr SDL_GameControllerButton select_button = SDL_CONTROLLER_BUTTON_BACK;
+#endif
 
     // The hotkey button on this pad. Select (BACK): nothing else. R3: also L3 on a one-stick handheld (an RG DS,
     // BLITZ_ONE_STICK from BlitzActivity) or a pad without a right stick: on a two-stick pad, the left stick clicks in by accident
     // while running and pressing another button (team, 2026-11-15). L3: just L3.
     bool hotkey_down(SDL_GameController* c) {
         const int mode = hotkey_mode.load();
-        if (mode == 0) return SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_BACK) != 0;
+        if (mode == 0) return SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_BACK) != 0 || SDL_GameControllerGetButton(c, select_button) != 0;
         if (mode == 2) return SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0;
         if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_RIGHTSTICK)) return true;
         static const bool one_stick_device = getenv("BLITZ_ONE_STICK") != nullptr;
@@ -589,6 +615,7 @@ namespace {
         bool combo = false;
         static const bool shoulders_turbo = getenv("BLITZ_SHOULDERS_ARE_TRIGGERS") != nullptr;
         reading_kept = take_kept(c);
+        reading_recorder = recorder_stick_down(c) || (recorder_offered.load() && hotkey_down(c));  // R3, or the hotkey and the stick that moves the bar
         if (hotkey_down(c)) {
             if (hotkey_mode.load() == 0) combo = true;
             // Turbo held (an RG DS's L1/R1) while a stick is pushed hard isn't a combo: a combo needs a press made after it (below).
@@ -703,16 +730,50 @@ extern "C" int blitz_hotkey_pad_button(void) {
     switch (hotkey_mode.load()) {
         case 1: return SDL_CONTROLLER_BUTTON_RIGHTSTICK;
         case 2: return SDL_CONTROLLER_BUTTON_LEFTSTICK;
-        default: return SDL_CONTROLLER_BUTTON_BACK;
+        default: return select_button;
     }
 }
 
 // The hotkey's name for the words that tell the player (Settings, hints, toasts).
 extern "C" const char* blitz_hotkey_name(void) {
-    switch (hotkey_mode.load()) { case 1: return "R3"; case 2: return "L3"; default: return "Select"; }
+    switch (hotkey_mode.load()) { case 1: return "R3"; case 2: return "L3"; default: return select_button == SDL_CONTROLLER_BUTTON_TOUCHPAD ? "Touchpad" : "Select"; }
 }
 
 namespace blitz {
+    bool recorder_stick(unsigned& dpad) {
+        std::lock_guard lock{pads_mutex};
+        for (const Pad& p : pads) {
+            if (!recorder_stick_down(p.controller)) continue;
+            auto on = [&](SDL_GameControllerButton b, unsigned bit) { return SDL_GameControllerGetButton(p.controller, b) ? bit : 0u; };
+            dpad = on(SDL_CONTROLLER_BUTTON_DPAD_UP, 1) | on(SDL_CONTROLLER_BUTTON_DPAD_DOWN, 2) | on(SDL_CONTROLLER_BUTTON_DPAD_LEFT, 4) | on(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 8);
+            return true;
+        }
+        // A live script's R3 on a PS5, which has no virtual pads (dev_input.cpp).
+        if (virtual_pads.empty() && recorder_offered.load()) {
+            uint16_t b = 0;
+            float sx = 0, sy = 0;
+            bool any = false;
+            dev_scripted_state(0, &b, &sx, &sy, &any);
+            if (b & 0x0080) {
+                dpad = (b & 0x0800 ? 1u : 0u) | (b & 0x0400 ? 2u : 0u) | (b & 0x0200 ? 4u : 0u) | (b & 0x0100 ? 8u : 0u);
+                return true;
+            }
+        }
+        return false;
+    }
+    // The hotkey held on some pad: its right stick, which moves the bar.
+    bool recorder_move_stick(float& x, float& y) {
+        std::lock_guard lock{pads_mutex};
+        for (const Pad& p : pads) {
+            if (!SDL_GameControllerHasAxis(p.controller, SDL_CONTROLLER_AXIS_RIGHTX) || !hotkey_down(p.controller)) continue;
+            x = SDL_GameControllerGetAxis(p.controller, SDL_CONTROLLER_AXIS_RIGHTX) / 32768.0f;
+            y = SDL_GameControllerGetAxis(p.controller, SDL_CONTROLLER_AXIS_RIGHTY) / 32768.0f;
+            return true;
+        }
+        return false;
+    }
+    const char* recorder_stick_name() { return recorder_button() == SDL_CONTROLLER_BUTTON_LEFTSTICK ? "L3" : "R3"; }
+
     SDL_GameController* pad_on_port(int port) { return controller_on(port); }  // crew.cpp
     // Dev (any thread): plug a virtual pad in or out (1-based), e.g. from the live command "PAD -2".
     void dev_virtual_pad(bool attach, int number) {
@@ -769,6 +830,7 @@ namespace blitz {
             capturing = now;
         }
         hotkey_mode = std::clamp(hotkey_button(), 0, 2);
+        recorder_offered = !blitz::platform::touch_controls && blitz::recorder::available() && recorder_bar_live();
         blitz::ui::touch_only_refresh();  // ui_kit.cpp: what touch_only reads in the draw, which mustn't ask SDL
         std::vector<std::pair<bool, int>> todo;
         std::string menu;
@@ -876,7 +938,7 @@ namespace blitz {
         //   R2 steps through the DS screens, on two screens (a toast says so elsewhere); L2 (or D-pad down on one screen) steps Screen Shape;
         //   D-pad down on two screens steps Companion Style (R2 alone does at play select in Companion: below);
         //   (4:3, 16:9, Full Screen: config.cpp);
-        //   × tapped takes a screenshot (on its release), and × held 3 s starts or stops a clip (the hidden recorder,
+        //   × tapped takes a screenshot (on its release), and × held 2 s turns Creator Mode on or off (its bar; a phone's pill;
         //   recorder.cpp: the team, 2026-11-29 on Select, 12-02 on ×).
         // Select as the hotkey: Select + Start opens or closes Settings, and Select tapped alone does too: its press is held back
         // and given to the menu on its release, if nothing else was pressed meanwhile. The Guide button (PS, Xbox, Home) opens
@@ -913,6 +975,8 @@ namespace blitz {
                                   SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}) {
                         if (pressed((SDL_GameControllerButton)b)) others |= 1u << b;
                     }
+                    if (recorder_offered.load() && std::max(std::abs((int)SDL_GameControllerGetAxis(p.controller, SDL_CONTROLLER_AXIS_RIGHTX)),
+                                                            std::abs((int)SDL_GameControllerGetAxis(p.controller, SDL_CONTROLLER_AXIS_RIGHTY))) > 16000) others |= 1u << 29;  // it moved the bar
                     if (trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT)) others |= 1u << 30;
                     if (trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) others |= 1u << 31;
                     const bool l2 = trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT), r2 = trigger_down(p.controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
@@ -948,18 +1012,18 @@ namespace blitz {
                 SDL_Event e{};
                 e.type = SDL_CONTROLLERBUTTONDOWN;
                 e.cbutton.which = hotkey_pad;
-                e.cbutton.button = SDL_CONTROLLER_BUTTON_BACK;
+                e.cbutton.button = select_button;
                 e.cbutton.state = SDL_PRESSED;
                 SDL_PushEvent(&e);
                 e.type = SDL_CONTROLLERBUTTONUP;
                 e.cbutton.state = SDL_RELEASED;
                 SDL_PushEvent(&e);
-                fprintf(stderr, "[pads] Select tapped: menu\n");
+                fprintf(stderr, "[pads] %s tapped: menu\n", blitz_hotkey_name());
             }
             hotkey_before = any_hotkey;
             down_before = any_hotkey ? down : 0;
             raw_last = raw;
-            // × with the hotkey: a screenshot when it's let go (or the hotkey is) inside 3 s, the recorder at 3 s (once per
+            // × with the hotkey: a screenshot when it's let go (or the hotkey is) inside 2 s, Creator Mode at 2 s (once per
             // hold, and then no screenshot).
             uint32_t shot_now = 0;
             {
@@ -975,10 +1039,10 @@ namespace blitz {
                         if (!shot_fired) shot_now = k_shot;
                         shot_since = 0;
                     }
-                    else if (!shot_fired && t - shot_since >= 3000) {
+                    else if (!shot_fired && t - shot_since >= 2000) {
                         shot_fired = true;
                         if (ultramodern::is_game_started()) {
-                            blitz::recorder::hold("hotkey + X");  // iOS: the pill; elsewhere starts or stops a clip
+                            blitz::recorder::hold("hotkey + X");  // a phone: the pill; elsewhere the bar (recorder_bar.cpp)
                         }
                     }
                 }

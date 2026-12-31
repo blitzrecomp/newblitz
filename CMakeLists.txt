@@ -42,6 +42,8 @@ option(BLITZ_TESTER "The tester edition: logs go to the season server with a tes
 if (BLITZ_TESTER)
     add_compile_definitions(BLITZ_TESTER=1)
 endif()
+# The PS5 beta (make ps5-beta): its own title id, name and data folder, installed beside the real one.
+option(BLITZ_PS5_BETA "The PS5 beta title" OFF)
 if (BLITZ_RELEASE)
     set(BLITZ_PREFIX_MAPS "${CMAKE_SOURCE_DIR}=." "${CMAKE_BINARY_DIR}=./build")
     if (DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
@@ -77,7 +79,8 @@ foreach(lang C CXX OBJC OBJCXX)
 endforeach()
 if (BLITZ_OPTIMIZE AND APPLE)
     # Only what changed is optimized again; and the linked code's own objects are kept, or a crash report has no names.
-    add_link_options("LINKER:-cache_path_lto,${CMAKE_BINARY_DIR}/lto-cache" "LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/lto-objects")
+    add_link_options("LINKER:-cache_path_lto,${CMAKE_BINARY_DIR}/lto-cache" "LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/lto-objects"
+                     "LINKER:-prune_after_lto,172800")  # two days unused and it's dropped: the caches had grown to 14 GB (2026-12-28)
 endif()
 # BLITZ_MACOS marks the Mac's own code paths (Finder, screencapture, spawning the other engine): __APPLE__ alone also
 # covers an iOS build (BLITZ_IOS).
@@ -416,6 +419,9 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/main/os_shell.cpp
     ${CMAKE_SOURCE_DIR}/src/main/app_log.cpp
     ${CMAKE_SOURCE_DIR}/src/main/phone_pads.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/rom_upload.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/local_web.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/clip_share.cpp
     ${CMAKE_SOURCE_DIR}/src/main/game_moment.cpp
     ${CMAKE_SOURCE_DIR}/src/main/firstrun.cpp
     ${CMAKE_SOURCE_DIR}/src/main/firstrun_screen.cpp
@@ -428,6 +434,9 @@ target_sources(BlitzRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/src/main/device_send.cpp
     ${CMAKE_SOURCE_DIR}/src/main/capture.cpp
     ${CMAKE_SOURCE_DIR}/src/main/recorder.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/recorder_bar.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/record_reminder.cpp
+    ${CMAKE_SOURCE_DIR}/src/main/clip_info.cpp
     ${CMAKE_SOURCE_DIR}/src/main/media.cpp
     ${CMAKE_SOURCE_DIR}/src/main/toast.cpp
     ${CMAKE_SOURCE_DIR}/src/main/replay_screen.cpp
@@ -551,6 +560,20 @@ elseif (ANDROID)
     target_link_libraries(BlitzRecompiled PRIVATE mediandk)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/platform_linux.cpp)
+endif()
+# The recorder's software encoder (recorder_soft.cpp: x264 and vo-aacenc, tools/recorder_deps.sh): the PS5's; on a Mac only to
+# test it (-DBLITZ_SOFT_RECORDER=ON, BLITZ_RECORD_SOFT=1).
+option(BLITZ_SOFT_RECORDER "The recorder's software encoder" ${PS5})
+if (BLITZ_SOFT_RECORDER)
+    if (PS5)
+        set(RECORDER_DEPS ${CMAKE_SOURCE_DIR}/build/recorder_deps/ps5)
+    else()
+        set(RECORDER_DEPS ${CMAKE_SOURCE_DIR}/build/recorder_deps/mac)
+    endif()
+    target_sources(BlitzRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/src/main/recorder_soft.cpp)
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/main/recorder_soft.cpp PROPERTIES INCLUDE_DIRECTORIES ${RECORDER_DEPS}/include COMPILE_OPTIONS "-O3")
+    target_compile_definitions(BlitzRecompiled PRIVATE BLITZ_SOFT_RECORDER)
+    target_link_libraries(BlitzRecompiled PRIVATE ${RECORDER_DEPS}/lib/libx264.a ${RECORDER_DEPS}/lib/libvo-aacenc.a)
 endif()
 # Secure storage on Apple platforms (blitz_host.h secure_put): the Keychain, through the Security framework.
 if (APPLE)
@@ -723,6 +746,10 @@ endif()
 set(RECOMP_FRONTEND_N64MODERNRUNTIME_PATH ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime)
 set(RECOMP_FRONTEND_RT64_PATH ${CMAKE_SOURCE_DIR}/lib/rt64)
 add_subdirectory(${CMAKE_SOURCE_DIR}/lib/RecompFrontend)
+if (BLITZ_PS5_BETA)
+    target_compile_definitions(recompui PRIVATE BLITZ_PS5_DATA="/data/blitzrecomp-beta")
+    target_compile_definitions(BlitzRecompiled PRIVATE BLITZ_PS5_DATA="/data/blitzrecomp-beta")
+endif()
 
 target_link_libraries(BlitzRecompiled PRIVATE
     RecompiledFuncs

@@ -784,10 +784,12 @@ namespace blitz {
 }
 
 extern "C" void blitz_autopilot_vs_screen(uint8_t* rdram);  // autopilot.cpp
+extern "C" void blitz_record_reminder_matchup(uint8_t* rdram);  // record_reminder.cpp
 
 // main 0x8024B880: the VS screen's code process has just cleared every code.
 extern "C" void blitz_house_rules(uint8_t* rdram) {
     blitz_autopilot_vs_screen(rdram);  // Autopilot: the CPU plays both sides of this game
+    blitz_record_reminder_matchup(rdram);  // "Record this game?"
     bool season = MEM_W(0, (gpr)(int32_t)game_mode) == 2;
     auto set = [&](uint32_t flag) { MEM_W(0, (gpr)(int32_t)flag) = 0xF; };  // both teams
     recomp::config::Config& c = config();

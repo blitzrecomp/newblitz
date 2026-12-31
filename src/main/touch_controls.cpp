@@ -745,8 +745,8 @@ namespace blitz {
     // Every UI tick (main.cpp's update_gfx): show, hide and redraw.
     void touch_controls_update(SDL_Window* window) {
         ui_window = window;
-        // The hidden recorder (recorder.cpp, docs/RECORDER.md; on no menu): ☰ held 3 s is its shortcut (recorder::hold: on
-        // an iPhone the recorder's pill, elsewhere a clip started or stopped), and letting go after that doesn't open Settings. 3 s like a controller's hotkey + × (team, 2026-11-29).
+        // The hidden recorder (recorder.cpp, docs/RECORDER.md; on no menu): ☰ held 2 s is its shortcut (recorder::hold: on
+        // an iPhone the recorder's pill, elsewhere a clip started or stopped), and letting go after that doesn't open Settings. 2 s like a controller's hotkey + × (team, 2026-12-30).
         {
             bool fire = false;
             {
@@ -754,7 +754,7 @@ namespace blitz {
                 const uint32_t now = SDL_GetTicks();
                 for (auto& [finger_id, f] : fingers) {
                     if (f.control < 0 || f.control >= (int)buttons.size() || buttons[(size_t)f.control].action != Action::Menu) continue;
-                    if (f.long_fired || now - f.down_ms < 3000 || button_at(f.x, f.y) != f.control) continue;
+                    if (f.long_fired || now - f.down_ms < 2000 || button_at(f.x, f.y) != f.control) continue;
                     f.long_fired = true;
                     fire = true;
                 }

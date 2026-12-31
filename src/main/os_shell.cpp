@@ -62,7 +62,7 @@ namespace blitz {
         return p;
 #elif defined(__PROSPERO__)
         // BRANDING: PS5 export folder name
-        return "/data/blitzrecomp/exports";
+        return BLITZ_PS5_DATA "/exports";
 #elif defined(__ANDROID__)
         // Written here first (the app's own files: Android/data/<package>/files/Exports), then copied to the phone's
         // Downloads → New Blitz by export_rom.cpp (android_add_to_downloads).

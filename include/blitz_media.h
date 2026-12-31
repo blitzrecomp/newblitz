@@ -12,6 +12,7 @@ namespace blitz {
     void media_update();
     // Any thread: a clip was finished or deleted, so the tab's visibility and count are looked at again.
     void media_changed();
+    void media_live_clips();  // the live command CLIPS (dev_input.cpp)
     // True where the recorder's clips can go to the camera roll by themselves: iOS (Photos) and Android (the gallery).
     bool media_can_save();
     // The "Clips to Photos" switch's value (Settings → Media; on unless turned off). False where there's no camera roll.

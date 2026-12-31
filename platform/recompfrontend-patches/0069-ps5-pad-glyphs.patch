@@ -1,0 +1,15 @@
+diff --git a/recompui/src/elements/ui_modal.cpp b/recompui/src/elements/ui_modal.cpp
+index 842bb23..ea679fc 100644
+--- a/recompui/src/elements/ui_modal.cpp
++++ b/recompui/src/elements/ui_modal.cpp
+@@ -184,8 +184,8 @@ static std::pair<recompinput::InputDevice, int> get_last_input_info() {
+         return { recompinput::InputDevice::COUNT, -1 };
+     }
+     if (recompinput::players::is_single_player_mode()) {
+-#ifdef __ANDROID__
+-        // Handhelds and phones: nobody has a keyboard, and until the first press (or after a tap) nothing says "controller".
++#if defined(__ANDROID__) || defined(__PROSPERO__)
++        // Handhelds, phones and a PS5: nobody has a keyboard, and until the first press (or after a tap) nothing says "controller".
+         return { recompinput::InputDevice::Controller, recompinput::profiles::get_sp_controller_profile_index() };
+ #endif
+         if (get_cont_active()) {

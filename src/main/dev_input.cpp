@@ -19,6 +19,7 @@
 // in-between frames included, as PPMs (rt64_blitz_record.cpp; for checking interpolation frame by frame, docs/ENHANCEMENTS.md item 9).
 // "RECORD start|stop|status|pause|resume|mute|unmute|camoff|camon|discard|hold|settings|back" runs the hidden in-game recorder (recorder.cpp, docs/RECORDER.md).
 // On a PS5 the live file is /data/blitzrecomp/live.txt, if it's there when the title starts (lines appended over FTP).
+#include "blitz_platform.h"
 #include <atomic>
 extern "C" void blitz_hitch_log_set(int on);  // dev_monitor.cpp: HITCH
 extern "C" volatile int blitz_bottom_trim;  // lib/rt64 rt64_vi_renderer.cpp: RT64 bottom
@@ -138,7 +139,7 @@ namespace {
     // The live file: BLITZ_INPUT_LIVE, or on a PS5 (a title has no environment) /data/blitzrecomp/live.txt when it's
     // there at start: copied there over FTP for a remote test, read from its end, and absent (nothing read) otherwise.
 #if defined(__PROSPERO__)
-    constexpr const char* ps5_live_file = "/data/blitzrecomp/live.txt";
+    constexpr const char* ps5_live_file = BLITZ_PS5_DATA "/live.txt";
 #endif
     const char* live_path() {
         static const char* path = []() -> const char* {
@@ -588,6 +589,10 @@ namespace {
             std::string tab, option, value;
             ss >> tab >> option >> value;
             blitz::dev_set_option(tab, option, value);
+            return true;
+        }
+        if (word == "CLIPS") {  // Settings → Media → Clips (its page's address is logged)
+            blitz::media_live_clips();
             return true;
         }
         if (word == "QUITPROMPT") {  // as Cmd+Q does: the quit prompt (Quit Blitz?, which saves a game in progress)

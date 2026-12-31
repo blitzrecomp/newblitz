@@ -23,8 +23,8 @@ game swaps every 2 VIs), at a chosen size, without the touch controls, menus, to
 
 | How | What |
 | --- | --- |
-| **hotkey + ✕ held 3 s**, any controller | iPhone and Android with a touch screen: the pill (below; stops and saves while recording); elsewhere toggle (controllers.cpp `recorder::hold`; the hotkey is R3 held, or L3 on a one-stick handheld). Select tapped with the hotkey is still a screenshot, now on its release. Once per hold. (Was L3 + R3 held 1 s until 2026-11-29: also the computer's Fullscreen Button, and the hotkey took the game's buttons meanwhile) |
-| **☰ held 3 s**, the phone's touch controls | the same as hotkey + ✕ (touch_controls.cpp); letting go after it doesn't open Settings |
+| **hotkey + ✕ held 2 s**, any controller | iPhone and Android with a touch screen: the pill (below; stops and saves while recording); elsewhere the bar on, not recording, or off (below; controllers.cpp `recorder::hold`; 3 s until 1.1.8; the hotkey is R3 held, or L3 on a one-stick handheld). Select tapped with the hotkey is still a screenshot, now on its release. Once per hold. (Was L3 + R3 held 1 s until 2026-11-29: also the computer's Fullscreen Button, and the hotkey took the game's buttons meanwhile) |
+| **☰ held 2 s**, the phone's touch controls | the same as hotkey + ✕ (touch_controls.cpp); letting go after it doesn't open Settings |
 | Ctrl+Option+F12 (Mac) | toggle |
 | live command `RECORD start [1280x720] [hevc] [mic] [cam\|pip] [preview]` | start (tools/live.sh's input file, `echo "RECORD start" >> <live dir>/input.txt`) |
 | `RECORD stop`, `RECORD status`, `RECORD` | stop, say what it's doing, toggle |
@@ -126,6 +126,66 @@ after an interruption`, `audio route changed (reason N): in <port>, out <port>`,
 
 `hook` is the present thread's own time for the recorder per frame (recording the extra draw, handing the frame over);
 the GPU's share shows in `[fps]`'s hitches, if anywhere.
+
+## The bar (a controller, without a touch screen: PS5, Mac, PC)
+
+`src/main/recorder_bar.cpp` (the team's design, 2026-12-30). **Hotkey + ✕ held 2 s** turns Creator Mode on: the bar comes up with its
+shortcuts for 5 s, then a grey dot and "Ready". Held again it's off, and a clip being recorded is saved. The bar's also up whenever a
+clip is being recorded, however it was started. **R3 held** (about a quarter second), only while the bar's up, shows the shortcuts:
+
+| With R3 held | What |
+| --- | --- |
+| D-pad up | Record, then Pause and Resume |
+| D-pad down | Stop and Save |
+| D-pad left | Throw Away; a second press within 3 s does it |
+| D-pad right | Hide Timer or Show Timer (the red dot always stays; a pause always says so) |
+
+**Hotkey + the right stick flicked** moves the bar between six spots: the corners, and the middle of the top and bottom. The spot is kept
+(`<app folder>/recorder_bar.txt`; the top right at first). In the bottom right, messages come up above it (`recorder_bar_height`, toast.cpp).
+
+The game gets no D-pad while R3 is held. With R3 as the hotkey (Settings → Controls → Hotkey) it's L3 here. Not under a menu or
+Instant Replay. It's UI, so it's never in the clip. Phones keep their own pill.
+
+## Record Reminder
+
+Settings → Media → **Record Reminder** (`record_reminder`, off by default; the team, 2026-12-30), wherever Creator Mode is offered.
+`src/main/record_reminder.cpp`. Record Every Game, which recorded without asking, was built first and never released.
+
+- **Asks** as the matchup screen comes, with no clip being recorded: "Record this game?", the game held under it (settings_hold.cpp). The
+  hook is house_rules.cpp's at the VS screen, so not the title's demo or the Play Editor.
+- **Record** starts the clip there, the announcer's matchup included. **Not This Game** (or Back) leaves that game alone.
+- **Stops** 12 s after the final whistle (the winner, then the final stats), 1 s after the game's left, or at a new game's start.
+- **The player's in charge.** A clip stopped or thrown away by hand isn't started again that game.
+- **The app in the background** ends the clip, as always. Back again, the rest of the game gets a clip of its own once it's unpaused.
+
+## The Clips screen
+
+`src/main/media.cpp` (the list, `Tile` in firstrun_screen.h) and `src/main/clip_info.cpp`. Each clip has notes beside it,
+`<recordings>/.info/<clip>.txt` (its name, length, whether it's been downloaded) and `.jpg` (480 wide, the game's picture without the UI).
+Pictures are taken now and then while recording and the one nearest the middle is kept. The name is the game's score when the clip ended
+("DET 21, NYJ 14, Final", or "Q3"). A clip from before 1.1.8 has its date for a name and no picture. △ or the Delete key asks, then deletes.
+
+## The software encoder (PS5; a Mac for testing)
+
+`src/main/recorder_soft.cpp`: x264 and vo-aacenc (`tools/recorder_deps.sh` builds both; CMake option `BLITZ_SOFT_RECORDER`,
+on for the PS5). The PS5's own hardware encoder isn't open to a homebrew title. Made so a clip is never lost:
+
+- The .mp4 is written as it's recorded, a fragment every 2 seconds, by a thread of its own. A crash or a closed game costs at
+  most the last 2 seconds or so; the file plays as it is. Each is synced too (for a power cut) while the drive keeps up: on a PS5
+  downloading a game, one fsync took 6 s and the encoder, waiting for it, dropped thousands of frames. Up to 256 MB can wait.
+- A stop turns it into a plain .mp4, then the file is opened again and checked before "Clip saved (24:10, 1.7 GB)" is said.
+- A write that fails (a full drive) ends the clip there and says so; what's in it plays. Free space is also looked at before and every 5 seconds
+  while recording, but not on a PS5: a title isn't allowed to ask (`_fstatfs`: not permitted).
+- No picture in the first 4 seconds ends the clip and says so. A picture that stops later is told once and the clip goes on.
+
+Settings → Media → Size: 1080p (the default), 720p, or 4K. `BLITZ_RECORD_THREADS` and `BLITZ_RECORD_PRESET` are environment only.
+On a Mac: `make app-modern BLITZ_CONTENT=public SOFT_RECORDER=1`, then `BLITZ_RECORD_SOFT=1` (`=nopicture`: no frame ever comes, for
+testing that check). `tests/recorder_soft_test.sh` checks the encoder alone: sync, a kill mid-clip, a full disk, 4K.
+
+**Getting clips off a PS5:** Settings → Media → **Clips** shows a QR code and an address beside the list
+(`src/main/clip_share.cpp`): a page with every clip and its picture, to download, watch or delete. A download that finishes marks the clip Sent. Only on the same network, and only with the code in the
+address. It stays up 5 minutes after the last visitor. `BLITZ_CLIPS_WEB=1` shows it elsewhere; `CLIPS` and `CLIPS send` are the live
+commands. `tests/clip_share_test.sh`.
 
 ## How it's put together
 
@@ -318,7 +378,7 @@ either landscape turn (`AVCaptureDeviceRotationCoordinator`). Not mirrored (the 
 recorder.cpp's `hold` and recorder_apple.mm). UIKit over SDL's view, so never in the clip and always over the touch
 controls (drawn in the game's Metal layer) and over Settings. The team's design, 2026-11-29 (second round).
 
-- **The shortcut held opens the pill** (`recorder::hold`, from ☰ held 3 s and hotkey + ✕ held 3 s; live `RECORD
+- **The shortcut held opens the pill** (`recorder::hold`, from ☰ held 2 s and hotkey + ✕ held 2 s; live `RECORD
   hold`): on an iPhone the pill comes up, **not recording yet**; held again while it's up and not recording, it goes
   away; held while recording, the clip is **stopped and saved** and the pill goes (a quick way out). Without a touch
   screen (Mac, Windows, PS5, an Android TV) the hold starts or stops a clip as before. Android with a touch screen has
@@ -379,7 +439,7 @@ views over SDL's surface (platform/android/java/.../BlitzRecorderPill.java), so 
 src/main/recorder_ui_android.cpp (`recorder_ui::hold`, `clip_started`, `clip_ended` → the activity's static
 `recorderHold` / `recorderClip`; the pill's natives `nativeState`, `nativeAction`, `nativeOverlap`, `nativeBandTop`).
 
-- **The hold** (☰ 3 s, hotkey + ✕ 3 s, live `RECORD hold`) as on the iPhone: the pill up, not recording; held
+- **The hold** (☰ 2 s, hotkey + ✕ 2 s, live `RECORD hold`) as on the iPhone: the pill up, not recording; held
   again, put away; held while recording, stopped and saved (the pill goes). Without a touch screen
   (`FEATURE_TOUCHSCREEN` missing: an Android TV) `recorderHold` says no and the hold starts or stops a clip as before.
   `recorder_ui::hold()` returns that (iOS: always true).
@@ -469,9 +529,8 @@ finishes (`blitz::media_changed()` from the recorder) and when one is deleted; t
 src/main/media.cpp (tab visibility, the clip list), src/game/settings_tabs.cpp `create_media_tab` (the rows),
 src/main/media_ios.mm (UIKit and Photos).
 
-- **Clips** opens the list on first run's screens, like Controller Pak Backups: newest first, five a page, each row the
-  date and time with the size (no cheap length without opening the file). D-pad and A, taps, clicks; Back, □ and B go back
-  out. A clip's page has **Play** (iOS: AVPlayerViewController over the game; Mac: `open`; Windows: ShellExecute; left
+- **Clips** opens the list ("The Clips screen" above): newest first, in one scrolling list. D-pad and A, taps, clicks; Back, □ and B go back
+  out. On a PS5 choosing a clip asks to delete it; elsewhere it opens the clip's page. A clip's page has **Play** (iOS: AVPlayerViewController over the game; Mac: `open`; Windows: ShellExecute; left
   out on Android, which has no way here to hand a file to a player), **Save to Photos** / **Save to Gallery** (iOS and
   Android), **Share** (iOS: the share sheet) and **Delete** (asks first; the `-cam.mov` goes too; refused while a clip is
   being recorded).
@@ -597,6 +656,22 @@ stereo 192 kbit/s`; frame gaps on the VI grid (2 VIs 75%, 1 or 3 VIs the rest, a
 encoder's surface took 11 images (its own minimum): 87 MB at 1080p, ~40 MB at 720p, ~23 MB at 960x540 (the log's
 `encoder surface:` line says). A clip ended by going to the background (Home) is finished and plays. The gallery copy
 works (tried, then deleted from the Duo).
+
+## Measured (PS5, 2026-12-30, builds 1378 to 1383)
+
+Played by Autopilot, driven from the Mac, with the console downloading a 209 GB game the whole time. The game drew at 4K and held 30 fps.
+
+| | 1080p | 4K |
+| --- | --- | --- |
+| Encoder (4 / 8 threads) | 4.1 ms a frame | 15.5 ms a frame (worst 17) |
+| On the renderer's thread | 0.6 ms | 2.2 ms (4.7 for the first 15 s) |
+| Size | 72 MB a minute | 150 MB a minute (snow and fog) to 350 (before CRF 22) |
+
+- **A whole game in 4K:** 14:39, 26,365 frames, 1 dropped (the first), sound and picture the same length, 2.2 GB.
+- **Closed while recording, 4 GB in:** whole to its last 2-second part, and plays.
+- **Three 50 MB copies onto the console during a 4K clip:** nothing dropped. Before the disk had its own thread, writes held up the
+  encoder for up to 6 s and thousands of frames went.
+- The clips page: 0.2 MB/s, as the console's file manager, because of that download (a ping took 0.3 s). Not measured without it.
 
 ## Not done yet
 

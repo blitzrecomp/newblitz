@@ -99,3 +99,7 @@ docs/WINDOWS_REMOTE.md
 tools/windows/remote_test/build.sh
 tools/windows/remote_test/package.sh
 tools/windows/remote_test/remote_test.cpp
+AGENTS.md
+CLAUDE.md
+docs/HOUSEKEEPING.md
+tools/housekeeping.py

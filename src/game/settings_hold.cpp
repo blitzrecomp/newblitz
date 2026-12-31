@@ -40,6 +40,7 @@ extern "C" { extern volatile int blitz_replay_keep_presenting; }  // lib/rt64 rt
 
 namespace blitz {
     bool player1_notice_holding();  // player1_notice.cpp: player 1's controller gone, its notice up
+    bool record_reminder_holding();  // record_reminder.cpp: "Record this game?" is up
     bool replay_is_open();  // replay_screen.cpp
     uint64_t game_frames();  // fps_counter.cpp: the game's swaps this launch
 }
@@ -137,7 +138,7 @@ namespace blitz {
         catch (const std::exception&) {
         }
         // Player 1's notice holds the game the same way, whatever Freeze Game in Settings says: the game needs him.
-        const bool notice = player1_notice_holding();
+        const bool notice = player1_notice_holding() || record_reminder_holding();
         open = open || notice;
         // A game that has drawn: not one still booting under a Settings opened from the launcher or setup.
         const bool eligible = (settings_freeze_on.load() || notice) && ultramodern::is_game_started() && game_frames() > 0 &&
@@ -155,7 +156,7 @@ namespace blitz {
             mark_state = Mark::none;
             redraw_pending = false;
             blitz_savestate_quiet(1);  // the mark's own notices stay off the screen
-            fprintf(stderr, "[settings] hold: %s up, the game holds%s\n", notice ? "player 1's notice" : "Settings",
+            fprintf(stderr, "[settings] hold: %s up, the game holds%s\n", notice ? "a notice" : "Settings",
                     settings_redraw_possible() ? "" : " (no live redraw here)");
             return;
         }

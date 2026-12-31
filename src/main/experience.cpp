@@ -10,6 +10,7 @@
 // Windows: the two games' folders side by side (BlitzRecomp\\Classic\\Classic Blitz.exe, BlitzRecomp\\Modern\\Modern Blitz.exe;
 // `make win`); the PS5: the two titles (PPSA99960 Classic, PPSA99961 Modern; platform/ps5/ps5_stage.cmake), switching
 // by asking the system to start the other.
+#include "blitz_platform.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -140,7 +141,7 @@ namespace {
 #ifdef _WIN32
         return local_app_data() / other_program_id;
 #elif defined(__PROSPERO__)
-        return fs::path("/data/blitzrecomp") / other_program_id;
+        return fs::path(BLITZ_PS5_DATA) / other_program_id;
 #elif defined(__linux__)  // Linux, Android: the frontend's ~/.config/<program id>
         const char* config_home = getenv("HOME");
         return fs::path(config_home ? config_home : "/tmp") / ".config" / other_program_id;
@@ -155,7 +156,7 @@ namespace {
 #ifdef _WIN32
         return local_app_data() / "BlitzRecomp" / "experience";
 #elif defined(__PROSPERO__)
-        return "/data/blitzrecomp/experience";
+        return BLITZ_PS5_DATA "/experience";
 #elif defined(__linux__)
         const char* config_home = getenv("HOME");
         return fs::path(config_home ? config_home : "/tmp") / ".config" / "BlitzRecomp" / "experience";

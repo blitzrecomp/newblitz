@@ -22,7 +22,7 @@
   "localizedParameters": {
     "defaultLanguage": "en-US",
     "en-US": {
-      "titleName": "@BLITZ_BUNDLE_NAME@"
+      "titleName": "@BLITZ_PS5_TITLE_NAME@"
     }
   },
   "masterVersion": "01.00",

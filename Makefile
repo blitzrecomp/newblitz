@@ -1,7 +1,7 @@
 PY ?= python3
 VENV := .venv
 
-.PHONY: roster-prompts test-companion test-rom-upgrade psp-recomp regress ios-classic ios-modern win win-classic win-modern ps5-classic ps5-modern bundle bundle-classic bundle-teamplus recomp-modern houston team-art app-modern env venv test test-adv test-playoff test-crew test-custom test-pak test-sync test-cloud test-cloud-ask test-sync-worker test-league test-ot test-play-art rom-scan rom-import rom-verify syms recomp n64recomp rsp patches app dist notarize rom2026 syms2026 recomp2026 app2026 dist2026 logo27
+.PHONY: housekeeping roster-prompts test-companion test-rom-upgrade psp-recomp regress ios-classic ios-modern win win-classic win-modern ps5-classic ps5-modern bundle bundle-classic bundle-teamplus recomp-modern houston team-art app-modern env venv test test-adv test-playoff test-crew test-custom test-pak test-sync test-cloud test-cloud-ask test-sync-worker test-league test-ot test-play-art rom-scan rom-import rom-verify syms recomp n64recomp rsp patches app dist notarize rom2026 syms2026 recomp2026 app2026 dist2026 logo27
 
 env:            ## Check the toolchain
 	@./tools/check_env.sh
@@ -279,7 +279,13 @@ dist2026: app2026   ## build/dist/Modern Blitz.app (+ .zip): personal use only (
 
 # (A git worktree needs build/engine32 as a folder of its own, not a link to the main copy's: this rule empties
 # build/engine32/RecompiledFuncs and writes this branch's code there, under any other copy's build. 2026-12-06.)
+housekeeping:   ## Disk: what every checkout takes, what can go (docs/HOUSEKEEPING.md). APPLY=1 cleans and shares identical files
+	$(PY) tools/housekeeping.py clean $(if $(filter 1,$(APPLY)),--apply)
+	$(PY) tools/housekeeping.py dedupe $(if $(filter 1,$(APPLY)),--apply)
+	-$(PY) tools/housekeeping.py report
+
 recomp-modern: syms build/n64recomp/N64Recomp   ## build/engine32/RecompiledFuncs: v1.1 with the team tables moved to 32-team copies and Modern's hooks
+	@if [ -f tools/housekeeping.py ]; then $(PY) tools/housekeeping.py before --need 6; fi  # room for the build? (docs/HOUSEKEEPING.md)
 	rm -rf build/engine32/RecompiledFuncs
 	$(PY) tools/engine32_toml.py
 	build/n64recomp/N64Recomp build/engine32/blitz2000.toml
@@ -307,10 +313,10 @@ APP_MODERN_DIR ?= $(if $(PUBLIC),build/app_modern_public,build/app_modern)
 SEASON_APP_FOLDER = $(or $(APP_FOLDER),build/appdata2026)
 SEASON_PARTS = art/files art/vs_right uniforms announcer probowl
 
-app-modern: recomp-modern rsp patches   ## Configure and build build/app_modern/BlitzRecompiled.app (Modern on the original game), with Modern's art from <app folder> (APP_FOLDER=<dir>, default build/appdata2026); BLITZ_CONTENT=public: build/app_modern_public, without it
+app-modern: recomp-modern rsp patches $(if $(SOFT_RECORDER),mac-recorder)   ## Configure and build build/app_modern/BlitzRecompiled.app (Modern on the original game), with Modern's art from <app folder> (APP_FOLDER=<dir>, default build/appdata2026); BLITZ_CONTENT=public: build/app_modern_public, without it
 	@if [ "$(SAVESTATES)" = 1 ]; then $(PY) tools/savestate/resumable.py --in build/engine32/RecompiledFuncs --out build/engine32/savestate/RecompiledFuncs --rom build/baserom.z64 --sinks sleep,recv > /dev/null; fi
 	cmake -S . -B $(APP_MODERN_DIR) -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-		-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBLITZ_FLAVOUR=modern -DBLITZ_CONTENT=$(BLITZ_CONTENT) $(SS_FLAG) $(REL_FLAGS)
+		-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBLITZ_FLAVOUR=modern -DBLITZ_CONTENT=$(BLITZ_CONTENT) $(SS_FLAG) $(REL_FLAGS) -DBLITZ_SOFT_RECORDER=$(if $(SOFT_RECORDER),ON,OFF)
 	@rm -rf $(APP_MODERN_DIR)/BlitzRecompiled.app/Contents/Resources/devices  # added back below: CMake's bundle fixup mustn't see them
 	cmake --build $(APP_MODERN_DIR) --target BlitzRecompiled
 	@R=$(APP_MODERN_DIR)/BlitzRecompiled.app/Contents/Resources; touch $$R/engine-original; \
@@ -548,23 +554,39 @@ ps5_art = $(PY) tools/ps5/make_title_art.py $(2) $(1)/sce_sys && \
 
 # SDL2 is rebuilt with platform/sdl-ps5-patches when they changed since the installed one was built (its stamp).
 .PHONY: ps5-sdl
+mac-recorder:   # as ps5-recorder, for a Mac: make app-modern SOFT_RECORDER=1, then BLITZ_RECORD_SOFT=1 records as a PS5 does
+	@tools/recorder_deps.sh mac
+
+ps5-recorder:   # Creator Mode's encoder libraries (x264, vo-aacenc), built once
+	@tools/recorder_deps.sh ps5
+
 ps5-sdl:
 	@want=$$(cat platform/sdl-ps5-patches/*.patch | shasum -a 256 | cut -d' ' -f1); \
 	if [ "$$(cat build/ps5/prefix/.sdl-patches 2>/dev/null)" != "$$want" ]; then echo "SDL2 for the PS5: rebuilding with platform/sdl-ps5-patches"; tools/ps5/setup_sdk.sh sdl; fi
 
-ps5-classic: recomp rsp patches ps5-sdl   ## build/ps5/app_classic/PPSA99960: Classic Blitz as a PS5 title folder
+ps5-classic: recomp rsp patches ps5-sdl ps5-recorder   ## build/ps5/app_classic/PPSA99960: Classic Blitz as a PS5 title folder
 	$(call SS_CODE,build/savestate/RecompiledFuncs,build/RecompiledFuncs)
 	$(PS5_CMAKE) -S . -B build/ps5/app_classic -DBLITZ_FLAVOUR=classic $(SS_FLAG)
 	$(PS5_ENV) cmake --build build/ps5/app_classic --target BlitzRecompiled
+	@$(PY) tools/ps5/check_imports.py build/ps5/app_classic
 	@$(call ps5_art,build/ps5/app_classic/PPSA99960,icons/logo_2026.png)
 	@echo "-> build/ps5/app_classic/PPSA99960"
 
-ps5-modern: recomp-modern rsp patches ps5-sdl   ## build/ps5/app_modern/PPSA99961: Modern Blitz as a PS5 title folder, content from <app folder> (APP_FOLDER=<dir>)
+ps5-modern: recomp-modern rsp patches ps5-sdl ps5-recorder   ## build/ps5/app_modern/PPSA99961: Modern Blitz as a PS5 title folder, content from <app folder> (APP_FOLDER=<dir>)
 	$(call SS_CODE,build/engine32/savestate/RecompiledFuncs,build/engine32/RecompiledFuncs)
 	$(PS5_CMAKE) -S . -B build/ps5/app_modern -DBLITZ_FLAVOUR=modern -DBLITZ_CONTENT=$(BLITZ_CONTENT) $(SS_FLAG)
 	$(PS5_ENV) cmake --build build/ps5/app_modern --target BlitzRecompiled
+	@$(PY) tools/ps5/check_imports.py build/ps5/app_modern
 	@$(call ps5_art,build/ps5/app_modern/PPSA99961,icons/logo_2026.png)
 	@$(call modern_content,build/ps5/app_modern/PPSA99961); echo "-> $$R"
+
+.PHONY: ps5-beta
+ps5-beta: recomp-modern rsp patches ps5-sdl ps5-recorder   ## build/ps5/app_beta/PPSA99962: the same game as a second PS5 title, "New Blitz Beta", with its own data (/data/blitzrecomp-beta)
+	$(PS5_CMAKE) -S . -B build/ps5/app_beta -DBLITZ_FLAVOUR=modern -DBLITZ_PS5_BETA=ON -DBLITZ_CONTENT=$(BLITZ_CONTENT) $(SS_FLAG)
+	$(PS5_ENV) cmake --build build/ps5/app_beta --target BlitzRecompiled
+	@$(PY) tools/ps5/check_imports.py build/ps5/app_beta
+	@$(call ps5_art,build/ps5/app_beta/PPSA99962,icons/logo_2026.png)
+	@$(call modern_content,build/ps5/app_beta/PPSA99962); echo "-> $$R"
 
 # A public release's downloads (tools/release/make_release.sh): every app public (BLITZ_CONTENT=public) and RELEASE=1, the
 # Mac zip, the Windows zip and the Linux tarball, each with the PS5, Android and (unsigned) iPhone kits, SHA256SUMS and

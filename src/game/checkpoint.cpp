@@ -48,6 +48,9 @@ extern "C" void blitz_playoff_game_over(uint8_t* rdram);  // playoff.cpp
 extern "C" void blitz_companion_game_init(uint8_t* rdram);
 extern "C" void blitz_companion_play_top(uint8_t* rdram);
 extern "C" void blitz_companion_game_over(uint8_t* rdram);
+extern "C" void blitz_record_reminder_play_top(uint8_t* rdram);  // record_reminder.cpp
+extern "C" void blitz_record_reminder_over(uint8_t* rdram);
+extern "C" void blitz_clip_info_over(void);  // clip_info.cpp
 extern "C" int blitz_playoff_vs(uint8_t* rdram, recomp_context* ctx);
 namespace blitz { bool autopilot_engaged(); }
 #if BLITZ_ENGINE_ORIGINAL
@@ -270,6 +273,7 @@ extern "C" {
     void blitz_checkpoint_save(uint8_t* rdram) {
         blitz_redo_play_top(rdram);  // savestate.cpp: Redo Play's snapshot of this play
         blitz_autopilot_play_top(rdram);  // autopilot.cpp: on or off from this play
+        blitz_record_reminder_play_top(rdram);  // record_reminder.cpp
         blitz_companion_play_top(rdram);  // companion_log.cpp: the snap, quarter ends
         // An Autopilot game isn't anybody's to resume. Nor is a bracket game (Playoffs only, 1.1.0): "start an Arcade game
         // with the same team" can't pick it up, so no "Recover last game?" after it and no "Your game is saved" on quitting.
@@ -308,6 +312,8 @@ extern "C" {
         blitz_redo_clear();  // game over: nothing to redo
         blitz_autopilot_game_over(rdram);
         blitz_playoff_game_over(rdram);  // Playoffs: a bracket game's result
+        blitz_record_reminder_over(rdram);  // record_reminder.cpp
+        blitz_clip_info_over();  // the clip's name: "Final"
         blitz_companion_game_over(rdram);  // companion_log.cpp: the final
         in_progress = false;
         if (!keeping_other) discard();

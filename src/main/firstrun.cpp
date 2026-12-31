@@ -59,11 +59,13 @@
 #include "ultramodern/ultramodern.hpp"
 #include "util/file.h"
 #include "firstrun_screen.h"
+#include "rom_upload.h"
 #include "os_shell.h"
 #include "../game/cloud_ask.h"
 #include "../game/content_ask.h"
 
 namespace blitz {
+    void firstrun_start(const char* trigger, int where);  // below
     void export_screen_open_for_setup(const std::string& lead, std::function<void()> back, std::function<void()> exported);  // export_screen.cpp
     void export_screen_close();
     bool device_kits_available();  // device_send.cpp
@@ -306,7 +308,19 @@ namespace {
             (int)std::get<double>(general().get_option_value("cloud_ask_count")));
     }
 
-    bool is_ps5() { return blitz::platform::name == std::string_view("PS5"); }
+    // The PS5's setup: its own "Add your ROM" screen (console_rom, below), then the usual questions. On a Mac,
+    // BLITZ_PS5_SETUP=<drop folder> runs the same setup (dev: a PS5's first start without one).
+#if defined(BLITZ_PLATFORM_PS5)
+#   define BLITZ_CONSOLE_ROM 1
+    bool console_setup() { return true; }
+    fs::path console_drop_folder() { return blitz::rom_drop_folder(); }
+#elif defined(BLITZ_MACOS)
+#   define BLITZ_CONSOLE_ROM 1
+    bool console_setup() { return getenv("BLITZ_PS5_SETUP") != nullptr; }
+    fs::path console_drop_folder() { return getenv("BLITZ_PS5_SETUP"); }
+#else
+    bool console_setup() { return false; }
+#endif
 
     // ---- E: "Playing on multiple devices?" (src/game/cloud_ask.h has the rule) --------------------------------------
 
@@ -417,8 +431,8 @@ namespace {
     // Whether setup should be up, from the state alone (no latch: a missed tick or a ROM that arrives late can't lose
     // it). reason: why not, or why.
     bool needed(const char*& reason) {
-        // The PS5 is set up from a computer; after an update it asks E too (it has Cloud Sync), once it has its ROM.
-        if (is_ps5() && !(welcomed() && rom_valid() && cloud_update_due())) { reason = "ps5"; return false; }
+        // The PS5 without a ROM asks for that first, on a screen of its own (console_rom), and starts setup when it has one.
+        if (console_setup() && !rom_valid()) { reason = "no-rom-yet"; return false; }
         if (autostarted) { reason = "autostart"; return false; }
         if (ultramodern::is_game_started()) { reason = "game"; return false; }
         if (welcomed() && !device_asks_updates() && !cloud_update_due() && !content_due_now()) { reason = builder_done_at_start ? "builder_done" : "welcomed"; return false; }
@@ -446,7 +460,10 @@ namespace {
         recompui::ContextId launcher = recompui::get_launcher_context_id();
         if (launcher == recompui::ContextId::null()) return;
         if (on) blitz::show_launcher();
-        else if (recompui::is_context_shown(launcher)) recompui::hide_context(launcher);
+        else if (recompui::is_context_shown(launcher)) {
+            blitz::firstrun_ui::screen_coming();
+            recompui::hide_context(launcher);
+        }
     }
 
     // ---- which screens this path has -------------------------------------------------------------------------------
@@ -454,7 +471,7 @@ namespace {
     // Potato Mode: a stored ROM is never asked about again. It's BlitzRomFirst's (picked before the game loaded), or one
     // kept from earlier; Change ROM there would open the system picker inside the app. Settings → Change ROM still can.
     bool lean() { return getenv("BLITZ_LEAN") != nullptr; }
-    bool rom_needed() { return !rom_valid() || (!lean() && !welcomed() && rom_leftover() && !st.rom_confirmed); }
+    bool rom_needed() { return !rom_valid() || (!lean() && !console_setup() && !welcomed() && rom_leftover() && !st.rom_confirmed); }
     bool season_needed() { return modern() && !blitz::season_content() && !flag("setup_season_asked"); }
     // D: devices that play here with internet (this computer's own play, a phone). Not for a device made here (it asks
     // its own), the PS5 or an N64.
@@ -472,7 +489,7 @@ namespace {
             if (cloud_needed() || st.cloud_shown) p.push_back(Cloud);
             return p;
         }
-        if (blitz::platform::desktop) p.push_back(Where);
+        if (blitz::platform::desktop && !console_setup()) p.push_back(Where);
         if (rom_needed() || st.rom_shown) p.push_back(Rom);
         if (season_needed() || st.season_shown) p.push_back(Season);
         p.push_back(Setup);
@@ -1218,40 +1235,63 @@ namespace {
         blitz::firstrun_ui::show(s);
     }
 
-#if defined(BLITZ_PLATFORM_PS5)
-    // The PS5 with no ROM (2026-11-26, for ProsperoStore: a store-installed copy arrives without one, and the PS5 never
-    // shows setup). One screen over the launcher says how to add it: Blitz Builder from a computer, or the ROM copied
-    // to /data/blitzrecomp over FTP. Every 2 s (and on Check Again) that folder is looked at again, as main.cpp does
-    // at startup, so a ROM copied in is taken without a restart; then the screen goes and the launcher (Play) is back.
-    // Untested on a PS5 (none to run it on): it only reads the folder and calls store_rom, as the startup import does.
-    namespace ps5_no_rom {
-        int state = 0;                   // 0 not shown yet, 1 up, 2 done (a ROM is stored)
+#if defined(BLITZ_CONSOLE_ROM)
+    // The PS5 with no ROM yet (docs/PROSPEROSTORE.md: a store install, no computer): a QR code for a phone, whose browser
+    // sends the ROM straight here (rom_upload.cpp; 2026-12-30). The older ways are a button away and work while this is up:
+    // Blitz Builder, or a file copied into the drop folder, which is looked at every 2 s as main.cpp does at startup. Then
+    // setup goes on by itself.
+    namespace console_rom {
+        enum { NotShown, Up, Done };
+        int state = NotShown;
         Uint32 next_look = 0;
-        std::atomic<bool> look_now{false};
+        std::atomic<int> want{0};        // from a button, done on the next tick: 1 the QR code, 2 the other ways
+        bool other_ways = false;
+        std::string shown_url;           // the address the screen has now ("": off the network)
+        int shown_percent = -1;
         std::vector<std::string> tried;  // "name|size|time" of files that weren't the ROM, so each is tried once
         std::string problem;             // the last refused file, for the note
 
+        std::string note() {
+            if (int p = blitz::rom_upload::progress(); p >= 0) return p >= 100 ? "Checking the ROM..." : "Receiving from your phone: " + std::to_string(p) + "%";
+            return problem.empty() ? "Waiting for your ROM" : problem;
+        }
+
         void show() {
             blitz::firstrun_ui::Screen s;
+            shown_url = blitz::rom_upload::url();
+            shown_percent = blitz::rom_upload::progress();
             // BRANDING: app name, the setup tool's name, PS5 app folder /data/blitzrecomp
+            s.eyebrow = "SETUP";
             s.title = "Add your NFL Blitz 2000 ROM";
-            s.body = "New Blitz needs your own copy of NFL Blitz 2000 for the N64: the USA cartridge, v1.1 or v1.0. No game files "
-                     "come with it.\n\n"
-                     "From a computer: open New Blitz on your Mac, Windows or Linux computer \xE2\x86\x92 Blitz Builder "
-                     "\xE2\x86\x92 PS5. It sends your ROM and your setup. Close New Blitz here first: it starts again "
-                     "when the send is done.\n\n"
-                     "Or copy the ROM (.z64, .n64, .v64 or a .zip) to /data/blitzrecomp on this PS5 over FTP. New Blitz "
-                     "finds it in a few seconds. If it doesn't, start New Blitz again.";
-            s.note = problem;
-            s.actions = {{"Check Again", [] { look_now = true; }}};
-            s.back_button = false;
+            if (other_ways) {
+                s.body = "From a computer: open New Blitz \xE2\x86\x92 Blitz Builder \xE2\x86\x92 PS5. It sends your ROM and your "
+                         "setup over FTP. Close New Blitz here first: it starts again when the send is done.\n\n"
+                         "With a file manager: copy the ROM (.z64, .n64, .v64 or a .zip) to " BLITZ_PS5_DATA " on this PS5. New Blitz "
+                         "finds it in a few seconds.";
+                s.actions = {{"Use a Phone Instead", [] { want = 1; }}};
+                s.back = [] { want = 1; };
+            }
+            else if (shown_url.empty()) {
+                s.body = "Connect this PS5 to your network, and a code shows here for your phone to scan. The phone sends the ROM.\n\n"
+                         "You need your own copy of the game: the USA cartridge, v1.1 or v1.0.";
+                s.actions = {{"Other Ways", [] { want = 2; }}};
+            }
+            else {
+                s.body = "Scan this with your phone's camera, then choose your ROM. Your phone has to be on the same network as this PS5.\n\n"
+                         "You need your own copy of the game: the USA cartridge, v1.1 or v1.0 (.z64, .n64, .v64 or a .zip).";
+                s.qr_url = shown_url;
+                s.qr_caption = "Scan with your phone";
+                s.actions = {{"Other Ways", [] { want = 2; }}};
+                s.body += "\n\nNo camera? Open " + shown_url + " in the phone's browser.";
+            }
+            s.note = note();
             blitz::firstrun_ui::show(s);
         }
 
         // A file in the drop folder that could be the ROM, not tried yet and not still being copied: stored if it's
         // the one. True once a ROM is stored.
         bool look() {
-            const fs::path folder = blitz::rom_drop_folder();
+            const fs::path folder = console_drop_folder();
             const fs::path stored = stored_rom_path();
             std::vector<fs::path> roms, zips;
             std::error_code ec;
@@ -1271,7 +1311,7 @@ namespace {
                     auto size = fs::file_size(rom, fe);
                     auto when = fs::last_write_time(rom, fe);
                     if (fe) continue;
-                    // Changed in the last 3 s: an FTP copy still going. The next look takes it.
+                    // Changed in the last 3 s: a copy still going. The next look takes it.
                     if (fs::file_time_type::clock::now() - when < std::chrono::seconds(3)) continue;
                     std::string key = rom.filename().string() + "|" + std::to_string((unsigned long long)size) + "|" +
                                       std::to_string((long long)when.time_since_epoch().count());
@@ -1280,44 +1320,75 @@ namespace {
                     int kind = 0;
                     std::string message;
                     bool ok = blitz::store_rom(rom, kind, message);
-                    log("ps5 no-rom: %s %s", rom.filename().string().c_str(), ok ? "stored" : "not the ROM");
+                    log("no rom: %s %s", rom.filename().string().c_str(), ok ? "stored" : "not the ROM");
                     if (ok) return true;
                     problem = rom.filename().string() + ": " + message;
-                    if (state == 1) show();  // the note changes
+                    if (state == Up) show();  // the note changes
                 }
             }
             return false;
         }
 
+        // A file a phone sent: checked here, on the main thread, and the phone told how it went.
+        bool from_phone() {
+            fs::path file;
+            std::string name;
+            if (!blitz::rom_upload::take(file, name)) return false;
+            int kind = 0;
+            std::string message;
+            const bool ok = blitz::store_rom(file, kind, message);
+            log("no rom: a phone's file %s", ok ? "stored" : "not the ROM");
+            blitz::rom_upload::answer(ok, message);
+            if (!ok) {
+                problem = name + ": " + message;
+                show();
+            }
+            return ok;
+        }
+
         // Every UI tick (builder_update), once the launcher is up (the startup import has had its go by then).
         void tick() {
-            if (state == 2 || launcher_ready_at == 0 || ultramodern::is_game_started()) return;
+            if (!console_setup() || state == Done || launcher_ready_at == 0 || ultramodern::is_game_started()) return;
             Uint32 now = SDL_GetTicks();
             if (now - launcher_ready_at < 1000) return;
-            if (!look_now.exchange(false) && now < next_look) return;
-            next_look = now + 2000;
             bool ready = rom_valid();
-            if (!ready && look()) {
-                ready = true;
-                blitz::stored_rom_changes++;  // the launcher's ROM line
+            if (!ready && state == Up && from_phone()) ready = true;
+            if (!ready && now >= next_look) {
+                next_look = now + 2000;
+                ready = look();
+                // The network came, went or gave this PS5 another address.
+                if (!ready && state == Up && !other_ways && blitz::rom_upload::url() != shown_url && blitz::rom_upload::progress() < 0) show();
             }
             if (ready) {
-                if (state == 1) {
+                if (state == Up) {
+                    state = Done;
+                    blitz::stored_rom_changes++;  // the launcher's ROM line
+                    blitz::rom_upload::stop();
+                    log("no rom: ROM ready, setup goes on");
+                    blitz::firstrun_ui::screen_coming();
                     blitz::firstrun_ui::hide();
-                    launcher_visible(true);
-                    std::string name = blitz::stored_rom_display_name();
-                    blitz::post_status(name.empty() ? std::string("ROM saved") : name + " saved");
-                    log("ps5 no-rom: ROM ready, screen closed");
+                    if (!welcomed()) blitz::firstrun_start("rom-added", -1);
+                    else launcher_visible(true);
                 }
-                state = 2;
+                state = Done;
                 return;
             }
-            if (state == 0) {
+            if (state == NotShown) {
                 if (blitz::firstrun_ui::shown()) return;  // another screen is up: after it
-                log("ps5 no-rom: no ROM in %s, showing how to add one", blitz::rom_drop_folder().string().c_str());
+                log("no rom: none in %s, showing how to add one", console_drop_folder().string().c_str());
+                blitz::rom_upload::start(recompui::file::get_app_folder_path());
                 launcher_visible(false);  // it takes the D-pad otherwise
-                state = 1;
+                state = Up;
                 show();
+                return;
+            }
+            if (int w = want.exchange(0)) {
+                other_ways = w == 2;
+                show();
+            }
+            else if (blitz::rom_upload::progress() != shown_percent) {
+                shown_percent = blitz::rom_upload::progress();
+                blitz::firstrun_ui::update_note(note());
             }
         }
     }
@@ -1460,8 +1531,8 @@ namespace blitz {
         blitz::pak_backups_update();  // Controller Pak Backups' screens (pak_backups.cpp)
         blitz::media_update();        // the Media tab's visibility and the clip list (media.cpp)
         blitz::save_sync_update();    // Save Sync's screens (save_sync.cpp)
-#if defined(BLITZ_PLATFORM_PS5)
-        ps5_no_rom::tick();  // no ROM yet: how to add one
+#if defined(BLITZ_CONSOLE_ROM)
+        console_rom::tick();  // a PS5 with no ROM yet: how to add one
 #endif
 #if defined(BLITZ_IOS)
         // A ROM opened into the app from another (Files' Share → New Blitz): setup's ROM screen takes it as if Load ROM

@@ -37,6 +37,9 @@ STAGE=build/release/stage
 mkdir -p "$LOGS"
 say() { printf '\n== %s\n' "$*"; }
 
+# Six apps, their packages and the tester editions: about 20 GB on the way (docs/HOUSEKEEPING.md).
+if [ -f tools/housekeeping.py ]; then python3 tools/housekeeping.py before --need 20; fi
+
 # The pinned stable PS5 kit goes out as built, so it must be a RELEASE=1 build: a dev build carries this machine's paths
 # and fails release_scan.sh after the long build (2026-11-17: 803, and 789 before it). Checked first.
 STABLE_EBOOT="${PS5_STABLE:-build/ps5_stable/current}/PPSA99961/eboot.bin"
@@ -276,4 +279,11 @@ if [ -z "${RELEASE_NO_TESTER:-}" ]; then
     tools/release/make_tester.sh "$V"
     echo
     echo "Tester editions (Discord #testers only, not the GitHub release): build/release/$V-tester1/"
+fi
+
+# Packaged and scanned: the staging copies and old build folders can go. Never the release's result.
+if [ -f tools/housekeeping.py ]; then
+    say "housekeeping"
+    python3 tools/housekeeping.py clean --apply --finished || true
+    python3 tools/housekeeping.py dedupe --apply || true
 fi

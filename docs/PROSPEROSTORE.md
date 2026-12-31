@@ -217,6 +217,12 @@ Changes needed:
   says to use Blitz Builder → PS5 from the computer app, or to copy the ROM to `/data/blitzrecomp` over FTP. It looks in that
   folder every 2 s (and on **Check Again**), so a ROM copied in is taken without a restart; then the launcher (Play) is back.
   Still to do: a README line for store installs.
+- **2026-12-30:** that screen now shows a QR code first. The phone that scans it gets a page (src/main/rom_upload.cpp, port 8760,
+  a random code in the address, up only while the screen is) and sends the ROM straight to the PS5; then setup goes on by itself.
+  Builder and the drop folder moved to **Other Ways**. Found on the first console run since 1.0.2: a store install on Payload
+  Manager has no FTP server, so Blitz Builder can't reach it. `make ps5-beta` builds the same game as a second title,
+  **New Blitz Beta** (PPSA99962, data in `/data/blitzrecomp-beta`), to try a PS5's first start beside the installed game. On a Mac,
+  `BLITZ_PS5_SETUP=<empty folder>` with a fresh `APP_FOLDER_PATH` runs the same setup.
 - **Icon:** use `icon_member: "PPSA99961/sce_sys/icon0.png"` with `icon_url: null` (the catalog's rule: `icon_url` must be
   null when `icon_member` is set). The zip always has it (the NEW BLITZ 2027 tile, 512x512); nothing to commit.
 - Decide the name and the STABLE/untested policy.

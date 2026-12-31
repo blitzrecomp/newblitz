@@ -35,7 +35,7 @@ Then, from the computer app's **Blitz Builder** (Settings → General), pick whe
 | **Android** phone or handheld | Phone or Handheld → Android: sent over USB ([docs/ANDROID.md](docs/ANDROID.md)) | Tested |
 | **Dual-screen Android** | the same, on two-screen handhelds ([docs/BLITZ_DS.md](docs/BLITZ_DS.md)) | Beta |
 | **iPhone / iPad** | Phone or Handheld → iPhone: saves the `.ipa` with your ROM inside, to install with [Sideloadly](https://sideloadly.io) ([docs/IOS_SIDELOAD.md](docs/IOS_SIDELOAD.md)) | Tested (a free Apple ID works) |
-| **PS5** (jailbroken, etaHEN) | PS5: sent over your network ([docs/PS5_HOMEBREW.md](docs/PS5_HOMEBREW.md)) | Preview |
+| **PS5** (jailbroken) | No computer needed: get it from [RecompStore](https://recompstore.com/game/PPSA99961) and add your ROM from your phone ([below](#sending-to-your-devices)). With etaHEN's FTP server on, the Builder can send it too | Tested |
 | **N64 or an emulator** | N64 or Emulator: writes a `.z64` | Tested |
 
 How each device's send works: [Sending to your devices](#sending-to-your-devices).
@@ -86,8 +86,10 @@ The computer app is the hub. Its Builder carries the device builds and sends eac
 so the device skips the ROM and setup questions and starts ready to play (it only asks about updates and crash
 reports, once). Phones, handhelds and the PS5 have no Builder of their own. Each device needs its own way in:
 
-- **PS5:** a jailbroken console running etaHEN, on the same network. Blitz Builder → PS5, enter the console's
-  address; the Builder sends the game over FTP and starts it.
+- **PS5:** a jailbroken console. Install New Blitz from [RecompStore](https://recompstore.com/game/PPSA99961), or unzip
+  `PPSA99961.zip` from the release page into `/data/homebrew`. Open it, scan the QR code on the TV with a phone on the same network, and
+  pick your ROM; setup goes on by itself. If the console has etaHEN's FTP server on, Blitz Builder → PS5 can send the game, your
+  ROM and your setup from a computer instead. We can't help with jailbreaking a console.
 - **Android:** turn on USB debugging, connect the phone or handheld, and have
   [platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb`) installed. Blitz Builder →
   Phone or Handheld → Android → **Send over USB**. No `adb`? **Save the APK** saves the app with your ROM beside it:

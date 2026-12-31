@@ -2,9 +2,11 @@
 // always shows where Creator Mode is offered (recorder::available); elsewhere only while the recordings folder holds a
 // clip, and then without the recording rows.
 //
-// The Clips row opens a list, newest first, five to a page (as Controller Pak Backups does, pak_backups.cpp); a clip has
-// an actions page: Play, Save to Photos / Gallery, Share and Delete, each only where the platform has it. Every step
-// prints a [media] line.
+// The Clips row opens a list, newest first, each with its picture, game, date, length and size (clip_info.h). Where nothing
+// else gets a clip off the machine (a PS5) the QR code of the clips' page is beside it from the start, choosing a clip asks
+// to delete it, and one button deletes those already sent. Elsewhere a clip has a page: Play, Save to Photos / Gallery, Share
+// and Delete, each only where the platform has it. △ deletes the clip in focus on all of them, after asking. Every step prints
+// a [media] line.
 //
 // The Screenshots row (capture.cpp takes them) says how many there are and where, and opens their folder: a computer's file
 // browser, a phone's Files app at New Blitz's folder, a toast saying where on the PS5. Only a count: no thumbnails.
@@ -19,6 +21,9 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -30,7 +35,10 @@
 #include "os_shell.h"
 #include "recompui/config.h"
 #include "recompui/recompui.h"
+#include "clip_info.h"
+#include "clip_share.h"
 #include "recorder.h"
+#include "stb/stb_image.h"
 #include "ultramodern/ultramodern.hpp"
 
 #if defined(_WIN32)
@@ -46,6 +54,7 @@ extern "C" const char* blitz_hotkey_name(void);  // controllers.cpp: "Select", "
 
 namespace blitz {
     void show_launcher();                                    // main.cpp
+    const char* recorder_stick_name();                       // controllers.cpp: "R3" or "L3"
     void post_status(const std::string& msg);                // notices.cpp
     void firstrun_settings_row(int which);                   // firstrun.cpp
     bool android_add_to_gallery(const std::string& path, const std::string& mime);  // platform_android.cpp
@@ -55,29 +64,32 @@ namespace {
     namespace fs = std::filesystem;
     using blitz::firstrun_ui::Screen;
 
-    constexpr size_t per_page = 5;
+    constexpr size_t most_tiles = 60;  // the newest; the rest once some are gone
     constexpr const char* tab_id = "media";
 
     struct Clip {
         fs::path file;
         std::time_t when = 0;
         double mb = 0;
+        blitz::clip_info::Info info;
     };
 
-    enum Page { None, List, Actions, ConfirmDelete };
+    enum Page { None, List, Actions, ConfirmDelete, ConfirmSent };
     struct State {
         int page = None;
         std::vector<Clip> list;
-        size_t first = 0;  // the list's page
         int chosen = -1;
+        int focus = 0;           // the clip the list opens on
+        bool from_list = false;  // Delete was asked for from the list, not the clip's page
     } st;
 
     std::atomic<bool> request{false};
     std::atomic<bool> rescan{true};  // the tab's visibility and count are looked at on the next tick
     std::atomic<int> pressed{0};
     std::atomic<bool> dirty{false};
-    enum Press { NoPress, Pick, More, Cancel, ToList, ToActions, Play, Save, Share, AskDelete, DoDelete };
+    enum Press { NoPress, Pick, PickDelete, Cancel, ToList, ToActions, Play, Save, Share, AskDelete, DoDelete, AskSent, DoSent };
     int picked = 0;
+    bool sending_clips = false;  // the clips' page is up (clip_share.h)
 
     bool tab_shown = false;
     bool settings_was_open = false;
@@ -126,6 +138,7 @@ namespace {
     std::vector<Clip> find_clips() {
         std::vector<Clip> out;
         std::error_code ec;
+        const std::string recording = blitz::recorder::current_clip();
         for (fs::directory_iterator it(blitz::recorder::recordings_folder(), ec), end; !ec && it != end; it.increment(ec)) {
             const fs::path& p = it->path();
             const std::string ext = p.extension().string();
@@ -133,7 +146,8 @@ namespace {
             std::error_code fec;
             const auto bytes = fs::file_size(p, fec);
             if (fec) continue;
-            out.push_back({p, clip_time(p), double(bytes) / (1024.0 * 1024.0)});
+            if (p.filename() == fs::path(recording).filename()) continue;  // still being written
+            out.push_back({p, clip_time(p), double(bytes) / 1e6, blitz::clip_info::read(p)});  // as phones and the saved toast count
         }
         std::sort(out.begin(), out.end(), [](const Clip& a, const Clip& b) { return a.when != b.when ? a.when > b.when : a.file > b.file; });
         return out;
@@ -175,11 +189,50 @@ namespace {
 
     std::string size_text(double mb) {
         char out[32];
-        snprintf(out, sizeof(out), mb < 10 ? "%.1f MB" : "%.0f MB", mb);
+        if (mb >= 1000) snprintf(out, sizeof(out), "%.1f GB", mb / 1000.0);
+        else snprintf(out, sizeof(out), mb < 10 ? "%.1f MB" : "%.0f MB", mb);
         return out;
     }
 
-    std::string label(const Clip& c) { return when(c.when) + " \xC2\xB7 " + size_text(c.mb); }
+    // "Dec 30, 9:24 PM · 14:39 · 2.2 GB", the date left out where it's the name (a clip without its game).
+    std::string name_of(const Clip& c) { return c.info.title.empty() ? when(c.when) : c.info.title; }
+    std::string line_of(const Clip& c) {
+        std::string out = c.info.title.empty() ? "" : when(c.when) + " \xC2\xB7 ";
+        if (c.info.seconds > 0) out += blitz::clip_info::length(c.info.seconds) + " \xC2\xB7 ";
+        return out + size_text(c.mb);
+    }
+
+    // The picture, queued once for the UI; a new name for each clip.
+    std::string image_of(const Clip& c) {
+        static std::set<std::string> queued;
+        if (c.info.picture.empty()) return "";
+        const std::string src = "?/blitz/clip/" + c.file.stem().string();
+        if (queued.count(src) != 0) return src;
+        std::ifstream in(c.info.picture, std::ios::binary);
+        std::vector<char> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        if (bytes.empty()) return "";
+        // The UI's own loader reads PNG and DDS only. Half the size: it's drawn small.
+        int w = 0, h = 0;
+        stbi_uc* px = stbi_load_from_memory((const stbi_uc*)bytes.data(), (int)bytes.size(), &w, &h, nullptr, 4);
+        if (px == nullptr) return "";
+        const int hw = w / 2, hh = h / 2;
+        std::vector<char> small(size_t(std::max(hw, 0)) * std::max(hh, 0) * 4);
+        for (int y = 0; y < hh; y++) {
+            for (int x = 0; x < hw; x++) {
+                for (int c4 = 0; c4 < 4; c4++) {
+                    const stbi_uc* at = px + (size_t(y) * 2 * w + size_t(x) * 2) * 4 + c4;
+                    small[(size_t(y) * hw + x) * 4 + c4] = (char)((at[0] + at[4] + at[w * 4] + at[w * 4 + 4] + 2) / 4);
+                }
+            }
+        }
+        stbi_image_free(px);
+        if (small.empty()) return "";
+        recompui::queue_image_from_bytes_rgba32(src, small, (uint32_t)hw, (uint32_t)hh);
+        queued.insert(src);
+        return src;
+    }
+
+    size_t sent_count() { return (size_t)std::count_if(st.list.begin(), st.list.end(), [](const Clip& c) { return c.info.sent; }); }
 
     const char* save_name() {
 #if defined(BLITZ_IOS)
@@ -196,6 +249,17 @@ namespace {
         return false;  // Android has no way here yet to hand a file to a player
 #endif
     }
+
+    // The clips' page for a phone or computer (clip_share.h), where nothing else gets them off. BLITZ_CLIPS_WEB=1 shows it elsewhere.
+    bool can_send() {
+#if defined(BLITZ_PLATFORM_PS5)
+        return true;
+#else
+        static const bool asked = getenv("BLITZ_CLIPS_WEB") != nullptr;
+        return asked;
+#endif
+    }
+    constexpr double send_linger = 300;  // seconds the page stays up with nothing asked of it, once its screen's closed
 
     bool can_share() {
 #if defined(BLITZ_IOS)
@@ -259,11 +323,16 @@ namespace {
     std::string creator_how() {
         const std::string hk = blitz_hotkey_name();  // Select unless Settings → Hotkey says R3 or L3 (controllers.cpp)
 #if defined(BLITZ_IOS) || defined(__ANDROID__)
-        return "To open it, hold the menu button (touch controls) or " + hk + " + \xC3\x97 (a controller) for 3 s.";
-#elif defined(_WIN32)
-        return "Hold " + hk + " + \xC3\x97 for 3 s, or press Ctrl+Alt+F12, to start or stop a clip.";
+        return "To open it, hold the menu button (touch controls) or " + hk + " + \xC3\x97 (a controller) for 2 s.";
 #else
-        return "Hold " + hk + " + \xC3\x97 for 3 s, or press Ctrl+Option+F12, to start or stop a clip.";
+        const std::string bar = "In a game, hold " + hk + " + \xC3\x97 for 2 s to turn it on. Then hold " + blitz::recorder_stick_name() + " for the record controls.";
+#    if defined(BLITZ_PLATFORM_PS5)
+        return bar;
+#    elif defined(_WIN32)
+        return bar + " On a keyboard, Ctrl+Alt+F12 starts or stops a clip.";
+#    else
+        return bar + " On a keyboard, Ctrl+Option+F12 starts or stops a clip.";
+#    endif
 #endif
     }
 
@@ -288,26 +357,32 @@ namespace {
                 c.update_option_hidden("clips", !clips_shown);
             }
             c.update_option_description("clips", std::to_string(clips.size()) + (clips.size() == 1 ? " clip" : " clips") +
-                                                     " from Creator Mode, newest first. Play, save, share or delete them." +
+                                                     " from Creator Mode, newest first. " +
+#if defined(BLITZ_PLATFORM_PS5)
+                                                     "Send them to a phone or computer from here. They're in " + blitz::recorder::recordings_folder() + "." +
+                                                     (creator ? "<br /><br />Creator Mode (Beta) records your game. " + creator_how() : std::string()));
+#else
+                                                     "Play, save, share or delete them." +
                                                      (creator ? std::string("<br /><br />Creator Mode (Beta) records clips of your game; so far it's been tested on "
                                                                          "Apple devices (iPhone, Mac). ") + creator_how() : std::string()));
+#endif
             // Not offered (no encoder): the clips alone. The rows shown off Apple are Picture, Size and Format (the rest
             // are added hidden there, and stay so); the heading once it's offered. On Windows the heading, drawn while the
             // tab is on screen, gives the one-time "not tested on Windows yet" note (recorder::windows_first_use; or the
             // first clip's, whichever comes first).
             if ((creator ? 1 : 0) != creator_rows) {
                 creator_rows = creator ? 1 : 0;
-                for (const char* id : {"clip_picture", "size", "format"}) c.update_option_hidden(id, !creator);
+                for (const char* id : {"record_reminder", "clip_picture", "size", "format"}) c.update_option_hidden(id, !creator);
                 if (blitz::media_can_save()) c.update_option_hidden("auto_save", !creator);  // Clips to Photos / Gallery
                 if (creator) {
 #if defined(_WIN32)
-                    recompui::config::set_option_section(tab_id, "auto_save", "CREATOR MODE (BETA)", [] {
+                    recompui::config::set_option_section(tab_id, "record_reminder", "CREATOR MODE (BETA)", [] {
                         if (blitz::recorder::windows_first_use())
                             blitz::post_status("Creator Mode (beta): Not tested on Windows yet. If something goes wrong, tell us on Discord");
                         return std::string();
                     });
 #else
-                    recompui::config::set_option_section(tab_id, "auto_save", "CREATOR MODE (BETA)");
+                    recompui::config::set_option_section(tab_id, "record_reminder", "CREATOR MODE (BETA)");
 #endif
                 }
             }
@@ -331,17 +406,69 @@ namespace {
         else if (recompui::is_context_shown(launcher)) recompui::hide_context(launcher);
     }
 
+    // The clips for the page (any thread): not the one being written.
+    // The clip, its camera's and its notes.
+    bool delete_clip(const fs::path& file) {
+        fs::path cam = file;
+        cam.replace_filename(file.stem().string() + "-cam.mov");
+        std::error_code ec, cec;
+        const bool ok = fs::remove(file, ec) && !ec;
+        if (ok) {
+            fs::remove(cam, cec);
+            blitz::clip_info::remove(file);
+        }
+        fprintf(stderr, "[media] delete %s: %s\n", file.filename().string().c_str(), ok ? "ok" : ec.message().c_str());
+        return ok;
+    }
+
+    // The phone's page: a clip's Delete there (any thread; only one that's on the list, never the one being recorded).
+    bool delete_from_page(const fs::path& file) {
+        const bool ok = delete_clip(file);
+        if (ok) blitz::media_changed();
+        return ok;
+    }
+
+    std::vector<blitz::clip_share::Item> send_list() {
+        std::vector<blitz::clip_share::Item> out;
+        for (const Clip& c : find_clips()) out.push_back({c.file, name_of(c), line_of(c), c.info.picture, c.info.sent});
+        return out;
+    }
+
+    std::string send_url;  // as shown
+    std::string send_note() {
+        std::string name;
+        int percent = 0;
+        if (blitz::clip_share::sending(name, percent)) return "Sending the clip from " + name + ": " + std::to_string(percent) + "%";
+        return "Leave New Blitz open until your downloads finish.";
+    }
+
     void show() {
         Screen s;
         switch (st.page) {
             case List: {
                 s.title = "Clips";
-                s.body = "Your recordings, newest first. Pick one to play, save, share or delete it.";
-                for (size_t i = st.first; i < st.list.size() && i < st.first + per_page; i++) {
-                    int n = (int)i;
-                    s.actions.push_back({label(st.list[i]), [n] { picked = n; press(Pick); }});
+                double mb = 0;
+                for (const Clip& c : st.list) mb += c.mb;
+                const std::string saved = std::to_string(st.list.size()) + (st.list.size() == 1 ? " clip" : " clips") + " saved, " + size_text(mb) + ".";
+                if (can_send()) {
+                    send_url = blitz::clip_share::url();
+                    if (send_url.empty()) s.body = saved + "\nThis PS5 isn't on a network. Connect it in the PS5's settings, then open this again.";
+                    else {
+                        s.body = saved + "\nScan this with your phone, or type the address into a computer's browser on the same network.";
+                        s.qr_url = send_url;
+                        s.qr_caption = send_url.substr(send_url.find("//") + 2);
+                        s.note = send_note();
+                    }
+                    if (const size_t n = sent_count(); n > 0) s.actions.push_back({"Delete Sent Clips (" + std::to_string(n) + ")", [] { press(AskSent); }});
                 }
-                if (st.list.size() > st.first + per_page) s.actions.push_back({"Older", [] { press(More); }});
+                else s.body = saved + "\nNewest first. Choose one to " + (can_play() ? "play, " : "") + (blitz::media_can_save() ? "save, " : "") + (can_share() ? "share " : "") + "or delete it.";
+                for (size_t i = 0; i < st.list.size() && i < most_tiles; i++) {
+                    const int n = (int)i;
+                    const Clip& c = st.list[i];
+                    s.tiles.push_back({image_of(c), c.info.width, c.info.height, name_of(c), line_of(c), c.info.sent ? "SENT" : "",
+                                       [n] { picked = n; press(can_send() ? PickDelete : Pick); }, [n] { picked = n; press(PickDelete); }});
+                }
+                s.tile_focus = std::clamp(st.focus, 0, (int)s.tiles.size() - 1);
                 s.actions.push_back({"Back", [] { press(Cancel); }});
                 s.back = [] { press(Cancel); };
                 s.back_button = false;
@@ -349,8 +476,8 @@ namespace {
             }
             case Actions: {
                 const Clip& c = st.list[(size_t)st.chosen];
-                s.title = when(c.when);
-                s.body = c.file.filename().string() + "\n" + size_text(c.mb);
+                s.title = name_of(c);
+                s.body = line_of(c) + "\n" + c.file.filename().string();
                 if (can_play()) s.actions.push_back({"Play", [] { press(Play); }});
                 if (blitz::media_can_save()) s.actions.push_back({std::string("Save to ") + save_name(), [] { press(Save); }});
                 if (can_share()) s.actions.push_back({"Share", [] { press(Share); }});
@@ -363,12 +490,28 @@ namespace {
             case ConfirmDelete: {
                 const Clip& c = st.list[(size_t)st.chosen];
                 s.title = "Delete this clip?";
-                s.body = "The clip from " + when(c.when) + " is deleted for good, with its camera clip if it has one.";
+                s.body = (c.info.title.empty() ? "The clip from " + when(c.when) : c.info.title + ", from " + when(c.when) + ",") + " is deleted for good" +
+                         (can_send() ? "." : ", with its camera clip if it has one.") + (can_send() && !c.info.sent ? "\nIt hasn't been sent to a phone or computer." : "");
                 s.actions = {
                     {"Delete", [] { press(DoDelete); }},
-                    {"Cancel", [] { press(ToActions); }},
+                    {"Cancel", [] { press(st.from_list ? ToList : ToActions); }},
                 };
-                s.back = [] { press(ToActions); };
+                s.focus = 1;
+                s.back = [] { press(st.from_list ? ToList : ToActions); };
+                s.back_button = false;
+                break;
+            }
+            case ConfirmSent: {
+                const size_t n = sent_count();
+                s.title = "Delete sent clips?";
+                s.body = (n == 1 ? std::string("1 clip has") : std::to_string(n) + " clips have") + " been downloaded from this PS5. Check they're where you want them first: "
+                         "they're deleted from here for good.";
+                s.actions = {
+                    {"Delete", [] { press(DoSent); }},
+                    {"Cancel", [] { press(ToList); }},
+                };
+                s.focus = 1;
+                s.back = [] { press(ToList); };
                 s.back_button = false;
                 break;
             }
@@ -392,6 +535,9 @@ namespace blitz {
     void media_open() { request = true; }
 
     void media_changed() { rescan = true; }
+
+    // The live command CLIPS (dev_input.cpp).
+    void media_live_clips() { request = true; }
 
     // The Screenshots row's button (Settings' own callback, the UI thread).
     void media_open_screenshots() {
@@ -522,18 +668,26 @@ namespace blitz {
             }
             st.page = List;
             dirty = true;
+            if (can_send()) {
+                if (!sending_clips) sending_clips = blitz::clip_share::start(send_list, delete_from_page);
+                fprintf(stderr, "[clips] %s\n", blitz::clip_share::url().c_str());
+            }
         }
         if (int p = pressed.exchange(0); p != NoPress) {
             switch (p) {
                 case Pick:
                     if (picked >= 0 && picked < (int)st.list.size()) {
-                        st.chosen = picked;
+                        st.chosen = st.focus = picked;
                         fprintf(stderr, "[media] picked %s\n", st.list[(size_t)picked].file.filename().string().c_str());
                         st.page = Actions;
                     }
                     break;
-                case More:
-                    st.first += per_page;
+                case PickDelete:
+                    if (picked >= 0 && picked < (int)st.list.size()) {
+                        st.chosen = st.focus = picked;
+                        st.from_list = true;
+                        st.page = ConfirmDelete;
+                    }
                     break;
                 case Cancel:
                     fprintf(stderr, "[media] closed\n");
@@ -558,36 +712,58 @@ namespace blitz {
                     share(st.list[(size_t)st.chosen].file);
                     break;
                 case AskDelete:
-                    // A clip still being written must be left to finish.
-                    if (blitz::recorder::active()) {
-                        post_status("Media: stop recording first");
-                        break;
-                    }
+                    st.from_list = false;
                     st.page = ConfirmDelete;
                     break;
                 case DoDelete: {
-                    const fs::path file = st.list[(size_t)st.chosen].file;
-                    fs::path cam = file;
-                    cam.replace_filename(file.stem().string() + "-cam.mov");
-                    std::error_code ec;
-                    const bool ok = fs::remove(file, ec) && !ec;
-                    std::error_code cec;
-                    fs::remove(cam, cec);  // the facecam's clip, when there is one
-                    fprintf(stderr, "[media] delete %s: %s\n", file.filename().string().c_str(), ok ? "ok" : ec.message().c_str());
+                    const bool ok = delete_clip(st.list[(size_t)st.chosen].file);
                     post_status(ok ? "Media: clip deleted" : "Media: couldn't delete the clip");
                     st.list = find_clips();
                     refresh_tab();
                     st.chosen = -1;
-                    if (st.list.empty()) {
-                        close_screens();
-                    }
-                    else {
-                        if (st.first >= st.list.size()) st.first = (st.list.size() - 1) / per_page * per_page;
-                        st.page = List;
-                    }
+                    if (st.list.empty()) close_screens();
+                    else st.page = List;
+                    break;
+                }
+                case AskSent:
+                    st.page = ConfirmSent;
+                    break;
+                case DoSent: {
+                    size_t gone = 0, left = 0;
+                    for (const Clip& c : st.list) if (c.info.sent) (delete_clip(c.file) ? gone : left)++;
+                    post_status("Media: " + std::to_string(gone) + (gone == 1 ? " clip deleted" : " clips deleted") + (left > 0 ? ", " + std::to_string(left) + " couldn't be" : ""));
+                    st.list = find_clips();
+                    refresh_tab();
+                    st.chosen = -1;
+                    st.focus = 0;
+                    if (st.list.empty()) close_screens();
+                    else st.page = List;
                     break;
                 }
             }
+        }
+        // The clips' page: its screen kept up to date, and closed a while after its last visitor.
+        if (st.page == List && can_send() && !dirty) {
+            static std::string shown_note;
+            if (blitz::clip_share::url() != send_url) dirty = true;
+            else if (blitz::clip_share::changed()) {  // one's been sent, or deleted from the phone
+                if (const int now = blitz::firstrun_ui::tile_focused(); now >= 0) st.focus = now;
+                const std::string on = st.focus >= 0 && st.focus < (int)st.list.size() ? st.list[(size_t)st.focus].file.string() : "";
+                st.list = find_clips();
+                refresh_tab();
+                st.focus = 0;
+                for (size_t i = 0; i < st.list.size(); i++) if (st.list[i].file.string() == on) st.focus = (int)i;
+                if (st.list.empty()) close_screens();
+                else dirty = true;
+            }
+            else if (const std::string n = send_note(); n != shown_note) {
+                shown_note = n;
+                if (!send_url.empty()) blitz::firstrun_ui::update_note(n);
+            }
+        }
+        else if (sending_clips && st.page == None && blitz::clip_share::idle_seconds() > send_linger) {
+            sending_clips = false;
+            blitz::clip_share::stop();
         }
         if (!dirty.exchange(false)) return;
         show();

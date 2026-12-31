@@ -85,6 +85,7 @@ namespace blitz { extern std::atomic_bool background_hold; }  // replay.cpp: the
 #include "ui_kit.h"
 #include "install_expiry.h"
 #include "recorder.h"
+#include "clip_info.h"
 #include "recompui/program_config.h"
 #include "recompui/renderer.h"
 #include "recompui/config.h"
@@ -371,6 +372,8 @@ namespace blitz {
     void toast_hold(bool on);
     int take_status_hold();                       // notices.cpp
     void toast_update();
+    void recorder_bar_update();                     // recorder_bar.cpp: Creator Mode's bar on a controller
+    void record_reminder_update();                  // record_reminder.cpp: "Record this game?" on the matchup screen
     void roster_room_update();  // roster_room.cpp: a phone's way to its browser
     void replay_update();              // replay_screen.cpp
     void settings_hold_update();       // settings_hold.cpp: the game held under Settings
@@ -511,6 +514,9 @@ void update_gfx(void*) {
     if (int h = blitz::take_status_hold(); h != 0) blitz::toast_hold(h == 1);  // a load's notice stays up (notices.cpp)
     blitz::roster_room_update();
     blitz::toast_update();
+    blitz::recorder_bar_update();
+    blitz::clip_info::update();
+    blitz::record_reminder_update();  // before settings_hold_update: its question holds the game
     blitz::replay_update();
     blitz::player1_notice_update();  // first: its notice holds the game as Settings does
     blitz::settings_hold_update();
@@ -2257,6 +2263,7 @@ int main(int argc, char** argv) {
     NFD_Quit();
 #endif
     blitz::recorder::shutdown();  // the in-game recorder's clip, finished (recorder.cpp)
+    blitz::clip_info::finish();   // and its name and picture
     blitz::capture_shutdown();  // finish a clip being recorded
     // Reset Data or Restore a Backup asked for this quit: the folder is cleared (or restored) now, with the game stopped.
     blitz::reset_data_pending(recompui::file::get_app_folder_path(), "quit");

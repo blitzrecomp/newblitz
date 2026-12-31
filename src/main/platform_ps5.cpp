@@ -1,4 +1,5 @@
 // PS5 host services: the functions src/main/macos_support.mm provides on a Mac (docs/PS5_HOMEBREW.md).
+#include "blitz_platform.h"
 #include <filesystem>
 #include "blitz_host.h"
 #include <cstdint>
@@ -191,7 +192,7 @@ extern "C" {
 #include <fcntl.h>
 #include <sys/stat.h>
 extern "C" void blitz_ps5_crumb(const char* step) {
-    int fd = open("/data/blitzrecomp/boot.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int fd = open(BLITZ_PS5_DATA "/boot.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0) return;
     write(fd, step, strlen(step));
     write(fd, "\n", 1);
@@ -223,10 +224,10 @@ namespace {
     }
     void boot_first() {
         std::set_terminate(early_terminate);
-        mkdir("/data/blitzrecomp", 0777);
+        mkdir(BLITZ_PS5_DATA, 0777);
         // The last run's crumbs stay a start longer: a run that hung (a Save & Quit, a resume) is followed by this one.
-        rename("/data/blitzrecomp/boot.log", "/data/blitzrecomp/boot.prev.log");
-        int fd = open("/data/blitzrecomp/boot.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        rename(BLITZ_PS5_DATA "/boot.log", BLITZ_PS5_DATA "/boot.prev.log");
+        int fd = open(BLITZ_PS5_DATA "/boot.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) close(fd);
         blitz_ps5_crumb("preinit (before static constructors)");
         for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGSYS}) signal(sig, early_crash);
@@ -237,7 +238,7 @@ namespace {
 namespace blitz {
     // Copied over FTP (docs/PS5_HOMEBREW.md): a ROM put here is imported at startup.
     // BRANDING: PS5 app folder /data/blitzrecomp (user-visible over FTP)
-    std::filesystem::path rom_drop_folder() { return "/data/blitzrecomp"; }
+    std::filesystem::path rom_drop_folder() { return BLITZ_PS5_DATA; }
     void open_app_folder_in_files(std::function<void(bool)> done) { if (done) done(false); }  // reached over FTP
     // Progress once, at the end.
     bool http_get_progress(const std::string& url, std::string& body, int& status, const std::function<void(uint64_t, uint64_t)>& progress) {

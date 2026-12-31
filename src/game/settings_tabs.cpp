@@ -127,6 +127,11 @@ namespace blitz {
         const char* roll = "Clips to Gallery";
         const char* roll_desc = "Every finished clip is also put in the Gallery. The clip stays in New Blitz's folder too.";
 #endif
+        // Record Reminder (record_reminder.cpp). Shown where Creator Mode is offered (media.cpp refresh_tab); first of the
+        // recording rows, so it carries their heading.
+        c.add_bool_option("record_reminder", "Record Reminder",
+                          "Asks if you want to record each game, if you aren't recording already. It asks on the matchup screen, before the "
+                          "kickoff, and the game waits for your answer. Say yes and the clip saves by itself after the final stats.", false);
         c.add_bool_option("auto_save", roll, std::string(roll_desc) + next, true, !camera_roll);
 #if defined(BLITZ_IOS)
         const char* isolation = " A long press on Creator Mode's mic button picks Voice Isolation.";
@@ -149,13 +154,19 @@ namespace blitz {
                           "and bottom. Fit: always 16:9 and whole; bars beside a 4:3 game. Screen shape: the screen's shape; widescreen "
                           "fills it, a 4:3 game has bars beside it.") + next,
                           {{0, "match", "Match the game"}, {1, "fill", "Fill"}, {2, "fit", "Fit"}, {3, "screen", "Screen shape"}}, 0u);
+#if defined(BLITZ_SOFT_RECORDER)
+        // The software encoder (a PS5): H.264 only, and 4K, the size the game is drawn at there.
+        c.add_enum_option("size", "Size", std::string("The clip's picture size. A whole game is about 1 GB at 1080p, and 2 to 5 GB in 4K.") + next,
+                          {{0, "720", "720p"}, {1, "1080", "1080p"}, {2, "2160", "4K"}}, 1u);
+#else
         c.add_enum_option("size", "Size", std::string("The clip's picture size. 1080p is this device's usual size.") + next,
                           {{0, "720", "720p"}, {1, "1080", "1080p"}}, 1u);
+#endif
         // HEVC by default on Apple (team, 2026-11-29: a game was 6 GB+): 5 Mbit/s at 1080p looks like H.264's 8, about a third
         // of the old 16. Not elsewhere: not every Android or Windows machine has an HEVC encoder.
         c.add_enum_option("format", "Format", std::string("HEVC makes smaller clips (about 2.3 GB an hour at 1080p; H.264 about 3.6). H.264 plays on every "
                           "device; some Windows PCs and older phones can't play HEVC.") + next,
-                          {{0, "h264", "H.264"}, {1, "hevc", "HEVC"}}, apple ? 1u : 0u);
+                          {{0, "h264", "H.264"}, {1, "hevc", "HEVC"}}, apple ? 1u : 0u, blitz::platform::name == std::string_view("PS5"));
         // The CREATOR MODE heading over the recording rows comes from media.cpp refresh_tab, where Creator Mode is offered.
     }
 

@@ -20,6 +20,16 @@ namespace blitz::firstrun_ui {
         std::function<void(bool)> set;     // called on each flip
     };
 
+    // A row of the list beside the words (the Clips screen): a picture, a name, a line under it, and a tick when it's done with.
+    struct Tile {
+        std::string image;                 // a queued image's name ("?/..."), "" for an empty box
+        int image_width = 0, image_height = 0;
+        std::string title, line;
+        std::string badge;                 // "Sent"
+        std::function<void()> pressed;
+        std::function<void()> removed;     // the pad's top button (△), or Delete, on it
+    };
+
     struct Screen {
         std::string eyebrow;               // "SETUP · STEP 2 OF 5"
         std::string title;
@@ -29,6 +39,8 @@ namespace blitz::firstrun_ui {
         std::vector<Check> checks;
         std::vector<std::string> long_text;  // blocks of text in a scrolling box (each block focusable, for the D-pad)
         std::string note;                  // a small line in the accent colour (offline, a count of wrong tries)
+        std::vector<Tile> tiles;           // a scrolling list on the right, the words, the QR code and the buttons on the left
+        int tile_focus = -1;               // the one focused when the screen opens (-1: the buttons, as ever)
         std::vector<Action> actions;       // the first is the default: big; focused when the screen opens
         int focus = 0;                     // unless an earlier answer is (Back keeps what was chosen)
         std::function<void()> back;        // Back: the on-screen button, the cancel key; none on a first screen
@@ -50,9 +62,11 @@ namespace blitz::firstrun_ui {
     // Shows this screen (in place of the one up). Call from the main thread's UI tick, never from a button's own
     // callback: that rebuilds the button it's running in.
     void show(const Screen& screen);
+    void screen_coming();  // before hiding the launcher, or one screen for another: the launcher stays away until show()
     bool update_note(const std::string& text);  // the note's words only, no redraw (a countdown)
     void hide();
     bool shown();
+    int tile_focused();  // the list's row in focus, -1 for none
     // Every UI tick (firstrun.cpp): Esc as Back, which the framework keeps for the game's menu.
     void update();
 }

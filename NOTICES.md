@@ -30,6 +30,8 @@ Build steps: README.md.
 | SDL2 | zlib licence | built by tools/build_deps.sh (tools/deps.sha256) |
 | AppImage type2 runtime (the start of the Linux AppImage) | The AppImage project. MIT | github.com/AppImage/type2-runtime (tools/deps.sha256) |
 | FreeType | The FreeType Project. FreeType License | built by tools/build_deps.sh |
+| x264 (the PS5's Creator Mode) | Copyright (c) 2003-2025 x264 project. GPL-2.0 or later | built by tools/recorder_deps.sh (COPYING in its source) |
+| vo-aacenc 0.1.3 (the PS5's Creator Mode) | Copyright (c) 2003-2009 VisualOn, Martin Storsjö. Apache-2.0 | built by tools/recorder_deps.sh (COPYING in its source) |
 | SDL_GameControllerDB | gabomdq and contributors. zlib licence | recompcontrollerdb.txt (its header names the source) |
 
 Libraries those bring with them, each with its licence text in its own folder under `lib/*/lib`, `lib/*/thirdparty`

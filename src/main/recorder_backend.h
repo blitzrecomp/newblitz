@@ -143,6 +143,9 @@ namespace blitz::recorder {
         virtual bool add_camera(bool preview) { (void)preview; return false; }
 
         virtual Stats stats() const = 0;
+        // The clip can't go on (the disk's full, the encoder stopped): true, and why. The core then ends it at once and tells
+        // the player, rather than at the end of the game.
+        virtual bool failure(std::string& why) const { (void)why; return false; }
         // Called at once when the clip is stopped (with the core's lock held; close follows on another thread): anything
         // that must happen before the caller goes on, such as iOS's background time for finishing the file.
         virtual void will_close() {}
@@ -152,4 +155,6 @@ namespace blitz::recorder {
 
     // This platform's backend, or null if there's none yet (RECORD then says so).
     std::unique_ptr<Backend> make_platform_backend();
+    // The software encoder (recorder_soft.cpp), where it's built in (BLITZ_SOFT_RECORDER: the PS5).
+    std::unique_ptr<Backend> make_soft_backend();
 }

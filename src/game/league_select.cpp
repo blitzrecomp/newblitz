@@ -47,6 +47,7 @@
 #include "ultramodern/ultramodern.hpp"
 
 namespace blitz {
+    bool firstrun_unfinished();  // firstrun.cpp: setup still has questions
     // season_settings.cpp
     extern std::function<void(const char*, recomp::config::ConfigValueVariant, recomp::config::ConfigValueVariant)> season_change_hook;
     extern std::function<void(const std::string&, const std::string&)> league_menu_hook;
@@ -566,7 +567,9 @@ namespace blitz {
         Ask a;
         {
             std::lock_guard lock{mutex};
-            bool quiet = !game || settled;
+            // Before the first game, not until setup is done: one opened as the paks came in sat behind the ROM screen and
+            // had the controller (the PS5's first start, 2026-12-30).
+            bool quiet = game ? settled : !firstrun_unfinished();
             auto it = queue.begin();
             while (it != queue.end() && it->needs_quiet && !quiet) ++it;
             if (it == queue.end()) return;

@@ -329,6 +329,8 @@ namespace {
     };
     ShotJob job;
     std::atomic<bool> shot_busy{false};
+    std::atomic<int64_t> small_since{0};  // small_shot's, asked for then and not here yet
+    std::atomic<void (*)(void*, const uint8_t*, uint32_t, uint32_t, uint32_t)> small_done{nullptr};
 
     // RT64's present thread, the frame's wait just over: copied out and handed to the worker (nothing else done here).
     void shot_done(void*, const uint8_t* bgra, uint32_t width, uint32_t height, uint32_t stride) {
@@ -420,6 +422,20 @@ namespace {
 }
 
 namespace blitz {
+    // A small picture of the game for a clip's notes (clip_info.cpp): any thread; done is called on RT64's present thread.
+    // False, and nothing taken, while a screenshot's being taken or the last small one isn't here yet. A screenshot asked for meanwhile takes its place.
+    bool small_shot(uint32_t max_edge, void (*done)(void*, const uint8_t*, uint32_t, uint32_t, uint32_t)) {
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (shot_busy.load() || now - small_since.load() < 2000) return false;
+        small_since = now;
+        small_done = done;
+        blitz_rt64_shot_request(max_edge, [](void* user, const uint8_t* bgra, uint32_t width, uint32_t height, uint32_t stride) {
+            small_since = 0;
+            if (auto f = small_done.load()) f(user, bgra, width, height, stride);
+        }, nullptr);
+        return true;
+    }
+
     // F12, a controller's capture button, hotkey + × (controllers.cpp), the live SHOT: any thread; returns at once.
     void capture_screenshot() {
         if (shot_busy.exchange(true)) {
